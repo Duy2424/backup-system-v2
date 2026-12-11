@@ -166,7 +166,7 @@ export function overviewView(ctx) {
         "aria-label": "Tiến độ", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(j.progress) }, fill);
       const pct = h("div", { class: "job-live-pct num", text: pending ? "" : `${j.progress}%` });
       const msg = h("div", { class: "job-live-msg", text: pending ? (ag ? "Đang chờ agent nhận việc…" :
-        "Agent chưa kết nối — tác vụ sẽ chạy ngay khi agent online.") : j.message });
+        "Agent chưa kết nối, tác vụ sẽ tự chạy khi agent kết nối lại.") : j.message });
       const foot = h("span", { class: "subtle num", text: j.started_at
         ? `Bắt đầu ${fmtRelative(j.started_at)} · đã chạy ${fmtDuration(secondsBetween(j.started_at))}`
         : `Tạo ${fmtRelative(j.created_at)}` });
@@ -187,7 +187,7 @@ export function overviewView(ctx) {
       ? h("ul", { class: "list" }, ov.jobs.slice(0, 6).map((x) => h("li", { class: "list-item" },
         statusPill(x.status),
         h("div", { class: "grow" }, h("div", { class: "t truncate", text: `${jobTitle(x)} #${x.id}` }),
-          h("div", { class: "m truncate", text: x.message || "—", title: x.message || "" })),
+          h("div", { class: "m truncate", text: x.message || "–", title: x.message || "" })),
         h("span", { class: "subtle nowrap", text: fmtRelative(x.created_at) }))))
       : emptyState("list", "Chưa có tác vụ nào", "Các lần sao lưu và khôi phục sẽ hiện ở đây."));
 
@@ -200,7 +200,7 @@ export function overviewView(ctx) {
               b.components.length === ALL_COMPONENTS.length ? "Toàn bộ" : b.components.map(compLabel).join(", ")]
               .filter(Boolean).join(" · "))),
         h("a", { class: "btn btn-sm", href: `#/ban-sao-luu/${b.id}` }, icon("restore", "ico-sm"), "Khôi phục"))))
-      : emptyState("archive", "Chưa có bản sao lưu", "Bản đầu tiên chứa toàn bộ dữ liệu đã chọn.",
+      : emptyState("archive", "Chưa có bản sao lưu", "Lần đầu sẽ sao lưu đầy đủ mọi dữ liệu bạn chọn.",
         h("a", { class: "btn btn-primary", href: "#/sao-luu" }, icon("upload"), "Tạo bản sao lưu")));
   }
 
@@ -225,7 +225,7 @@ export function backupView(ctx) {
   const filesCheck = checks.make("files");
   const netGrid = h("div", { class: "check-grid" }, NET.map((c) => checks.make(c)));
   const fullNote = h("div", { class: "info-note", style: { marginTop: "16px" } }, icon("info"),
-    h("div", { text: "Khi chọn toàn bộ, agent sao lưu thêm CSDL SQL Server (nếu có) và các khoá Windows Registry quan trọng." }));
+    h("div", { text: "Chọn toàn bộ thì agent sao lưu luôn CSDL SQL Server (nếu máy có) và các khoá Registry quan trọng." }));
   const summary = h("div", { class: "muted" });
   const submit = h("button", { class: "btn btn-primary", type: "submit" }, icon("upload"), "Bắt đầu sao lưu");
 
@@ -235,7 +235,7 @@ export function backupView(ctx) {
     const job = await startBackup(ctx, { components: comps, paths: selected.has("files") ? [...paths] : [] }, submit);
     if (job) location.hash = "#/";
   } },
-    pageHead("Sao lưu", "Chọn những gì cần sao lưu. Dữ liệu được nén và mã hoá trên máy agent trước khi gửi về kho."),
+    pageHead("Sao lưu", "Chọn dữ liệu cần sao lưu. Agent nén và mã hoá ngay trên máy rồi mới gửi về kho."),
     h("section", { class: "panel" },
       h("div", { class: "panel-head" }, h("h2", { text: "Thành phần" }), seg),
       h("div", { class: "panel-body" },
@@ -276,7 +276,7 @@ export function backupsView(ctx, param) {
   const count = h("span", { class: "subtle" });
   const body = h("div", {}, skeletonRows(4));
   const el = h("div", { class: "view" },
-    pageHead("Bản sao lưu", "Chọn một bản để xem chi tiết và khôi phục. Nên chạy thử trước để xem những gì sẽ thay đổi.",
+    pageHead("Bản sao lưu", "Bấm vào một bản để xem chi tiết hoặc khôi phục. Nên chạy thử trước để biết file nào sẽ bị thay đổi.",
       count, h("div", { class: "search" }, icon("search", "ico-sm"), search)),
     h("section", { class: "panel" }, body));
   let all = [];
@@ -297,10 +297,10 @@ export function backupsView(ctx, param) {
     const delCb = h("input", { type: "checkbox" });
     const sysOpt = h("label", { class: "check-row option" }, sysCb, h("span", {},
       h("span", { class: "t", text: "Áp dụng lại cấu hình mạng và hệ thống" }),
-      h("span", { class: "d", style: { display: "block" }, text: "IP, tường lửa, route… đặt lại như lúc sao lưu. Kết nối có thể bị gián đoạn vài giây." })));
+      h("span", { class: "d", style: { display: "block" }, text: "Đưa IP, tường lửa, route… về như lúc sao lưu. Mạng có thể chập chờn vài giây." })));
     const delOpt = h("label", { class: "check-row option" }, delCb, h("span", {},
       h("span", { class: "t", text: "Xoá file không có trong bản sao lưu" }),
-      h("span", { class: "d", style: { display: "block" }, text: "File tạo sau thời điểm sao lưu trong các thư mục này sẽ bị xoá. Mặc định tắt." })));
+      h("span", { class: "d", style: { display: "block" }, text: "File mới tạo sau lần sao lưu này sẽ bị xoá khỏi các thư mục. Mặc định không bật." })));
     const dryBtn = h("button", { class: "btn", type: "button" }, icon("eye"), "Chạy thử");
     const goBtn = h("button", { class: "btn btn-primary", type: "button" }, icon("restore"), "Khôi phục…");
 
@@ -395,7 +395,7 @@ export function backupsView(ctx, param) {
     count.textContent = all.length ? `${rows.length}/${all.length} bản` : "";
     if (!all.length) {
       body.replaceChildren(emptyState("archive", "Chưa có bản sao lưu nào",
-        "Sau lần sao lưu đầu tiên, các bản sẽ hiện ở đây để khôi phục khi cần.",
+        "Sao lưu xong, các bản sẽ nằm ở đây để bạn khôi phục khi cần.",
         h("a", { class: "btn btn-primary", href: "#/sao-luu" }, icon("upload"), "Tạo bản sao lưu")));
       return;
     }
@@ -453,7 +453,7 @@ export function jobsView(ctx) {
 
   function render(jobs) {
     if (!jobs.length) {
-      body.replaceChildren(emptyState("list", "Chưa có tác vụ nào", "Tác vụ được tạo khi bạn bấm sao lưu/khôi phục hoặc khi đến giờ của lịch."));
+      body.replaceChildren(emptyState("list", "Chưa có tác vụ nào", "Tác vụ xuất hiện khi bạn bấm sao lưu, khôi phục hoặc khi tới giờ chạy lịch."));
       return;
     }
     body.replaceChildren(h("div", { class: "table-wrap" }, h("table", { class: "table" },
@@ -479,7 +479,7 @@ export function jobsView(ctx) {
           h("td", {}, activeJob && j.status === "running"
             ? h("div", {}, h("div", { class: "bar" }, h("i", { style: { transform: `scaleX(${j.progress / 100})` } })),
               h("div", { class: "subtle truncate", style: { marginTop: "4px", maxWidth: "48ch" }, text: j.message }))
-            : h("span", { class: "muted", text: j.message || "—" })),
+            : h("span", { class: "muted", text: j.message || "–" })),
           h("td", { class: "actions" }, action));
       })))));
   }
@@ -514,7 +514,7 @@ export function schedulesView(ctx) {
   const formWrap = h("div");
   const body = h("div", {}, skeletonRows(3));
   const el = h("div", { class: "view" },
-    pageHead("Lịch sao lưu", "Server tự tạo tác vụ khi đến giờ; agent thực hiện ngay nếu đang kết nối.", addBtn),
+    pageHead("Lịch sao lưu", "Đến giờ, server tự tạo tác vụ và agent chạy luôn nếu đang kết nối.", addBtn),
     formWrap, h("section", { class: "panel" }, body));
 
   addBtn.addEventListener("click", () => { formWrap.hidden = false; addBtn.hidden = true; formWrap.replaceChildren(scheduleForm()); formWrap.querySelector("input").focus(); });
@@ -588,7 +588,7 @@ export function schedulesView(ctx) {
   function render(list) {
     if (!list.length) {
       body.replaceChildren(emptyState("clock", "Chưa có lịch nào",
-        "Đặt lịch để sao lưu tự động, ví dụ toàn bộ dữ liệu lúc 02:00 mỗi đêm khi không ai dùng máy."));
+        "Thêm lịch để máy tự sao lưu, chẳng hạn 2 giờ sáng mỗi ngày khi không ai dùng máy."));
       return;
     }
     body.replaceChildren(h("div", { class: "table-wrap" }, h("table", { class: "table" },

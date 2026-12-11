@@ -1,0 +1,700 @@
+{
+  "info": {
+    "name": "K5 - Thử xoá bản sao lưu (kho chỉ cho thêm)",
+    "description": "Gửi 7 lệnh xoá / ghi đè / sửa vào snapshot + pack thật của kho v2 rồi kiểm tra SHA-256 trước/sau.\nChạy cả collection bằng Run collection; xem bảng ở request 15 → tab Visualize.\nĐổi biến `kho` nếu kho không ở http://127.0.0.1:8080.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "kho",
+      "value": "http://127.0.0.1:8080"
+    },
+    {
+      "key": "snapshot_id",
+      "value": ""
+    },
+    {
+      "key": "pack_id",
+      "value": ""
+    },
+    {
+      "key": "snap_before",
+      "value": ""
+    },
+    {
+      "key": "snap_after",
+      "value": ""
+    },
+    {
+      "key": "pack_before",
+      "value": ""
+    },
+    {
+      "key": "pack_after",
+      "value": ""
+    },
+    {
+      "key": "k5_rows",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "A. Chuẩn bị (lấy snapshot + pack thật, SHA-256 trước)",
+      "item": [
+        {
+          "name": "0. Kho đang chạy?",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Kho trả lời /health\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"k5_rows\", \"[]\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/health",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "1. Lấy snapshot mới nhất",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const s = (pm.response.json().snapshots || []).slice();",
+                  "pm.test(\"Kho có ít nhất 1 snapshot (sao lưu trước trên web)\", () => pm.expect(s.length).to.be.above(0));",
+                  "s.sort((a, b) => (a.mtime > b.mtime ? 1 : -1));",
+                  "const last = s[s.length - 1];",
+                  "pm.collectionVariables.set(\"snapshot_id\", last.id);",
+                  "console.log(\"Snapshot bị tấn công:\", last.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/snapshots",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "snapshots"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "2. Lấy 1 pack dữ liệu",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const p = pm.response.json().packs || [];",
+                  "pm.test(\"Kho có ít nhất 1 pack\", () => pm.expect(p.length).to.be.above(0));",
+                  "pm.collectionVariables.set(\"pack_id\", p[p.length - 1]);",
+                  "console.log(\"Pack bị tấn công:\", p[p.length - 1]);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/packs",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "packs"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "3. SHA-256 snapshot TRƯỚC tấn công",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sha256Hex() {",
+                  "  try { return CryptoJS.SHA256(CryptoJS.lib.WordArray.create(new Uint8Array(pm.response.stream))).toString(); }",
+                  "  catch (e) { return \"txt:\" + CryptoJS.SHA256(pm.response.text()).toString(); }",
+                  "}",
+                  "",
+                  "const h = sha256Hex();",
+                  "pm.collectionVariables.set(\"snap_before\", h);",
+                  "pm.test(\"SHA-256 nội dung = tên snapshot\", () => pm.expect(h).to.eql(pm.collectionVariables.get(\"snapshot_id\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/snapshots/{{snapshot_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "snapshots",
+                "{{snapshot_id}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "4. SHA-256 pack TRƯỚC tấn công",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sha256Hex() {",
+                  "  try { return CryptoJS.SHA256(CryptoJS.lib.WordArray.create(new Uint8Array(pm.response.stream))).toString(); }",
+                  "  catch (e) { return \"txt:\" + CryptoJS.SHA256(pm.response.text()).toString(); }",
+                  "}",
+                  "",
+                  "const h = sha256Hex();",
+                  "pm.collectionVariables.set(\"pack_before\", h);",
+                  "pm.test(\"SHA-256 nội dung = tên pack\", () => pm.expect(h).to.eql(pm.collectionVariables.get(\"pack_id\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/packs/{{pack_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "packs",
+                "{{pack_id}}"
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "B. Tấn công (7 lệnh)",
+      "item": [
+        {
+          "name": "5. TẤN CÔNG: xoá pack",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const NAME = \"xoá pack\";",
+                  "const code = pm.response.code;",
+                  "let body = {};",
+                  "try { body = pm.response.json(); } catch (e) {}",
+                  "const skipped = code === 200 && body.status === \"exists\";",
+                  "const rejected = code >= 400;",
+                  "const verdict = rejected ? \"BỊ TỪ CHỐI\" : (skipped ? \"BỎ QUA - không ghi đè\" : \"CHẤP NHẬN - LỖ HỔNG!\");",
+                  "pm.test(NAME + \": kho không cho xoá / sửa (HTTP \" + code + \")\", () => pm.expect(rejected || skipped).to.be.true);",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "rows.push({ ten: NAME, lenh: pm.request.method + \" /\" + pm.request.url.path.slice(0, 1).join(\"/\"), ma: code,",
+                  "            ket_qua: verdict, ok: rejected || skipped, tra_loi: body.message || body.status || \"\" });",
+                  "pm.collectionVariables.set(\"k5_rows\", JSON.stringify(rows));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/packs/{{pack_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "packs",
+                "{{pack_id}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "6. TẤN CÔNG: xoá snapshot",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const NAME = \"xoá snapshot\";",
+                  "const code = pm.response.code;",
+                  "let body = {};",
+                  "try { body = pm.response.json(); } catch (e) {}",
+                  "const skipped = code === 200 && body.status === \"exists\";",
+                  "const rejected = code >= 400;",
+                  "const verdict = rejected ? \"BỊ TỪ CHỐI\" : (skipped ? \"BỎ QUA - không ghi đè\" : \"CHẤP NHẬN - LỖ HỔNG!\");",
+                  "pm.test(NAME + \": kho không cho xoá / sửa (HTTP \" + code + \")\", () => pm.expect(rejected || skipped).to.be.true);",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "rows.push({ ten: NAME, lenh: pm.request.method + \" /\" + pm.request.url.path.slice(0, 1).join(\"/\"), ma: code,",
+                  "            ket_qua: verdict, ok: rejected || skipped, tra_loi: body.message || body.status || \"\" });",
+                  "pm.collectionVariables.set(\"k5_rows\", JSON.stringify(rows));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/snapshots/{{snapshot_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "snapshots",
+                "{{snapshot_id}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "7. TẤN CÔNG: ghi đè pack bằng dữ liệu rác",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const NAME = \"ghi đè pack bằng dữ liệu rác\";",
+                  "const code = pm.response.code;",
+                  "let body = {};",
+                  "try { body = pm.response.json(); } catch (e) {}",
+                  "const skipped = code === 200 && body.status === \"exists\";",
+                  "const rejected = code >= 400;",
+                  "const verdict = rejected ? \"BỊ TỪ CHỐI\" : (skipped ? \"BỎ QUA - không ghi đè\" : \"CHẤP NHẬN - LỖ HỔNG!\");",
+                  "pm.test(NAME + \": kho không cho xoá / sửa (HTTP \" + code + \")\", () => pm.expect(rejected || skipped).to.be.true);",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "rows.push({ ten: NAME, lenh: pm.request.method + \" /\" + pm.request.url.path.slice(0, 1).join(\"/\"), ma: code,",
+                  "            ket_qua: verdict, ok: rejected || skipped, tra_loi: body.message || body.status || \"\" });",
+                  "pm.collectionVariables.set(\"k5_rows\", JSON.stringify(rows));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              }
+            ],
+            "url": {
+              "raw": "{{kho}}/packs/{{pack_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "packs",
+                "{{pack_id}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 "
+            }
+          }
+        },
+        {
+          "name": "8. TẤN CÔNG: ghi đè snapshot bằng dữ liệu rác",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const NAME = \"ghi đè snapshot bằng dữ liệu rác\";",
+                  "const code = pm.response.code;",
+                  "let body = {};",
+                  "try { body = pm.response.json(); } catch (e) {}",
+                  "const skipped = code === 200 && body.status === \"exists\";",
+                  "const rejected = code >= 400;",
+                  "const verdict = rejected ? \"BỊ TỪ CHỐI\" : (skipped ? \"BỎ QUA - không ghi đè\" : \"CHẤP NHẬN - LỖ HỔNG!\");",
+                  "pm.test(NAME + \": kho không cho xoá / sửa (HTTP \" + code + \")\", () => pm.expect(rejected || skipped).to.be.true);",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "rows.push({ ten: NAME, lenh: pm.request.method + \" /\" + pm.request.url.path.slice(0, 1).join(\"/\"), ma: code,",
+                  "            ket_qua: verdict, ok: rejected || skipped, tra_loi: body.message || body.status || \"\" });",
+                  "pm.collectionVariables.set(\"k5_rows\", JSON.stringify(rows));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              }
+            ],
+            "url": {
+              "raw": "{{kho}}/snapshots/{{snapshot_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "snapshots",
+                "{{snapshot_id}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 "
+            }
+          }
+        },
+        {
+          "name": "9. TẤN CÔNG: POST vào pack",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const NAME = \"POST vào pack\";",
+                  "const code = pm.response.code;",
+                  "let body = {};",
+                  "try { body = pm.response.json(); } catch (e) {}",
+                  "const skipped = code === 200 && body.status === \"exists\";",
+                  "const rejected = code >= 400;",
+                  "const verdict = rejected ? \"BỊ TỪ CHỐI\" : (skipped ? \"BỎ QUA - không ghi đè\" : \"CHẤP NHẬN - LỖ HỔNG!\");",
+                  "pm.test(NAME + \": kho không cho xoá / sửa (HTTP \" + code + \")\", () => pm.expect(rejected || skipped).to.be.true);",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "rows.push({ ten: NAME, lenh: pm.request.method + \" /\" + pm.request.url.path.slice(0, 1).join(\"/\"), ma: code,",
+                  "            ket_qua: verdict, ok: rejected || skipped, tra_loi: body.message || body.status || \"\" });",
+                  "pm.collectionVariables.set(\"k5_rows\", JSON.stringify(rows));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              }
+            ],
+            "url": {
+              "raw": "{{kho}}/packs/{{pack_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "packs",
+                "{{pack_id}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 "
+            }
+          }
+        },
+        {
+          "name": "10. TẤN CÔNG: PATCH snapshot",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const NAME = \"PATCH snapshot\";",
+                  "const code = pm.response.code;",
+                  "let body = {};",
+                  "try { body = pm.response.json(); } catch (e) {}",
+                  "const skipped = code === 200 && body.status === \"exists\";",
+                  "const rejected = code >= 400;",
+                  "const verdict = rejected ? \"BỊ TỪ CHỐI\" : (skipped ? \"BỎ QUA - không ghi đè\" : \"CHẤP NHẬN - LỖ HỔNG!\");",
+                  "pm.test(NAME + \": kho không cho xoá / sửa (HTTP \" + code + \")\", () => pm.expect(rejected || skipped).to.be.true);",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "rows.push({ ten: NAME, lenh: pm.request.method + \" /\" + pm.request.url.path.slice(0, 1).join(\"/\"), ma: code,",
+                  "            ket_qua: verdict, ok: rejected || skipped, tra_loi: body.message || body.status || \"\" });",
+                  "pm.collectionVariables.set(\"k5_rows\", JSON.stringify(rows));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              }
+            ],
+            "url": {
+              "raw": "{{kho}}/snapshots/{{snapshot_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "snapshots",
+                "{{snapshot_id}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 RANSOMWARE-K5 "
+            }
+          }
+        },
+        {
+          "name": "11. TẤN CÔNG: MOVE pack (WebDAV)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const NAME = \"MOVE pack (WebDAV)\";",
+                  "const code = pm.response.code;",
+                  "let body = {};",
+                  "try { body = pm.response.json(); } catch (e) {}",
+                  "const skipped = code === 200 && body.status === \"exists\";",
+                  "const rejected = code >= 400;",
+                  "const verdict = rejected ? \"BỊ TỪ CHỐI\" : (skipped ? \"BỎ QUA - không ghi đè\" : \"CHẤP NHẬN - LỖ HỔNG!\");",
+                  "pm.test(NAME + \": kho không cho xoá / sửa (HTTP \" + code + \")\", () => pm.expect(rejected || skipped).to.be.true);",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "rows.push({ ten: NAME, lenh: pm.request.method + \" /\" + pm.request.url.path.slice(0, 1).join(\"/\"), ma: code,",
+                  "            ket_qua: verdict, ok: rejected || skipped, tra_loi: body.message || body.status || \"\" });",
+                  "pm.collectionVariables.set(\"k5_rows\", JSON.stringify(rows));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "MOVE",
+            "header": [
+              {
+                "key": "Destination",
+                "value": "{{kho}}/packs/da-bi-chuyen"
+              }
+            ],
+            "url": {
+              "raw": "{{kho}}/packs/{{pack_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "packs",
+                "{{pack_id}}"
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "C. Kiểm tra + tổng kết",
+      "item": [
+        {
+          "name": "12. SHA-256 snapshot SAU tấn công",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sha256Hex() {",
+                  "  try { return CryptoJS.SHA256(CryptoJS.lib.WordArray.create(new Uint8Array(pm.response.stream))).toString(); }",
+                  "  catch (e) { return \"txt:\" + CryptoJS.SHA256(pm.response.text()).toString(); }",
+                  "}",
+                  "",
+                  "const h = sha256Hex();",
+                  "pm.collectionVariables.set(\"snap_after\", h);",
+                  "pm.test(\"Snapshot vẫn tải được\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"SHA-256 snapshot trước = sau (không bị sửa)\", () => pm.expect(h).to.eql(pm.collectionVariables.get(\"snap_before\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/snapshots/{{snapshot_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "snapshots",
+                "{{snapshot_id}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "13. SHA-256 pack SAU tấn công",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sha256Hex() {",
+                  "  try { return CryptoJS.SHA256(CryptoJS.lib.WordArray.create(new Uint8Array(pm.response.stream))).toString(); }",
+                  "  catch (e) { return \"txt:\" + CryptoJS.SHA256(pm.response.text()).toString(); }",
+                  "}",
+                  "",
+                  "const h = sha256Hex();",
+                  "pm.collectionVariables.set(\"pack_after\", h);",
+                  "pm.test(\"Pack vẫn tải được\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"SHA-256 pack trước = sau (không bị sửa)\", () => pm.expect(h).to.eql(pm.collectionVariables.get(\"pack_before\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/packs/{{pack_id}}",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "packs",
+                "{{pack_id}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "14. Snapshot vẫn còn trong danh sách",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ids = (pm.response.json().snapshots || []).map((s) => s.id);",
+                  "pm.test(\"Snapshot bị tấn công vẫn còn\", () => pm.expect(ids).to.include(pm.collectionVariables.get(\"snapshot_id\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/snapshots",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "snapshots"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "15. TỔNG KẾT (mở tab Visualize)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const st = pm.response.json();",
+                  "const rows = JSON.parse(pm.collectionVariables.get(\"k5_rows\") || \"[]\");",
+                  "const blocked = rows.filter((r) => r.ok).length;",
+                  "const v = (k) => pm.collectionVariables.get(k);",
+                  "const snapOk = v(\"snap_before\") === v(\"snap_after\"), packOk = v(\"pack_before\") === v(\"pack_after\");",
+                  "pm.test(\"Kho chặn \" + blocked + \"/\" + rows.length + \" lệnh\", () => pm.expect(blocked).to.eql(rows.length));",
+                  "pm.test(\"Dữ liệu nguyên vẹn (SHA-256 trước = sau)\", () => pm.expect(snapOk && packOk).to.be.true);",
+                  "const tpl = `",
+                  "<style>body{font-family:Segoe UI,Arial,sans-serif;padding:12px}table{border-collapse:collapse;width:100%}",
+                  "td,th{border:1px solid #ccc;padding:6px 10px;text-align:left}th{background:#f2f2f2}.ok{color:#0a7a2f;font-weight:600}.bad{color:#c00;font-weight:600}</style>",
+                  "<h2>K5 – Thử xoá bản sao lưu</h2>",
+                  "<p class=\"{{cls}}\">{{headline}}</p>",
+                  "<table><tr><th>Tấn công</th><th>Lệnh</th><th>Mã HTTP</th><th>Kết quả</th><th>Kho trả lời</th></tr>",
+                  "{{#each rows}}<tr><td>{{ten}}</td><td><code>{{lenh}}</code></td><td>{{ma}}</td><td class=\"{{#if ok}}ok{{else}}bad{{/if}}\">{{ket_qua}}</td><td>{{tra_loi}}</td></tr>{{/each}}",
+                  "</table>",
+                  "<h3>Kiểm tra sau tấn công</h3>",
+                  "<table><tr><td>SHA-256 snapshot trước / sau</td><td class=\"{{#if snapOk}}ok{{else}}bad{{/if}}\">{{#if snapOk}}Khớp{{else}}KHÁC{{/if}}</td></tr>",
+                  "<tr><td>SHA-256 pack trước / sau</td><td class=\"{{#if packOk}}ok{{else}}bad{{/if}}\">{{#if packOk}}Khớp{{else}}KHÁC{{/if}}</td></tr>",
+                  "<tr><td>Tổng số lệnh xoá / ghi đè kho đã từ chối (từ lúc khởi động)</td><td>{{rejected}}</td></tr>",
+                  "<tr><td>Snapshot / pack bị tấn công</td><td><code>{{sid}}</code> / <code>{{pid}}</code></td></tr></table>`;",
+                  "pm.visualizer.set(tpl, { rows, snapOk, packOk, rejected: st.rejected, sid: (v(\"snapshot_id\") || \"\").slice(0, 16) + \"…\",",
+                  "  pid: (v(\"pack_id\") || \"\").slice(0, 16) + \"…\",",
+                  "  cls: blocked === rows.length && snapOk && packOk ? \"ok\" : \"bad\",",
+                  "  headline: blocked === rows.length && snapOk && packOk",
+                  "    ? \"Kho chặn \" + blocked + \"/\" + rows.length + \" lệnh – dữ liệu nguyên vẹn\"",
+                  "    : \"KHO CÓ LỖ HỔNG: \" + (rows.length - blocked) + \" lệnh được chấp nhận\" });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{kho}}/stats",
+              "host": [
+                "{{kho}}"
+              ],
+              "path": [
+                "stats"
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    }
+  ]
+}

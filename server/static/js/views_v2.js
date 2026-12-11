@@ -162,7 +162,7 @@ export function overviewView(ctx) {
         "aria-label": "Tiến độ", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(j.progress) }, fill);
       const pct = h("div", { class: "job-live-pct num", text: pending ? "" : `${j.progress}%` });
       const msg = h("div", { class: "job-live-msg", text: pending ? (ag ? "Đang chờ agent nhận việc…" :
-        "Agent chưa kết nối — tác vụ sẽ chạy ngay khi agent online.") : j.message });
+        "Agent chưa kết nối, tác vụ sẽ tự chạy khi agent kết nối lại.") : j.message });
       const foot = h("span", { class: "subtle num", text: j.started_at
         ? `Bắt đầu ${fmtRelative(j.started_at)} · đã chạy ${fmtDuration(secondsBetween(j.started_at))}`
         : `Tạo ${fmtRelative(j.created_at)}` });
@@ -208,7 +208,7 @@ export function overviewView(ctx) {
           h("td", { class: "num" }, s.chunks != null ? `${fmtInt(s.chunks_new)}/${fmtInt(s.chunks)}` : "–"),
           h("td", { class: "actions" }, h("a", { class: "btn btn-sm", href: `#/ban-sao-luu/${s.backup_id}` }, icon("restore", "ico-sm"), "Khôi phục")))))))
       : h("div", { class: "panel-body" }, emptyState("archive", "Chưa có snapshot v2",
-        "Đặt ENGINE=v2 trong agent_config.txt rồi tạo bản sao lưu. Từ lần thứ hai chỉ gửi phần thay đổi.",
+        "Đặt ENGINE=v2 trong agent_config.txt rồi tạo bản sao lưu. Từ lần thứ hai trở đi chỉ gửi phần thay đổi.",
         h("a", { class: "btn btn-primary", href: "#/sao-luu" }, icon("upload"), "Tạo bản sao lưu"))));
 
     // ---- thong bao + tac vu gan day
@@ -220,7 +220,7 @@ export function overviewView(ctx) {
       ? h("ul", { class: "list" }, ov.jobs.slice(0, 6).map((x) => h("li", { class: "list-item" },
         statusPill(x.status),
         h("div", { class: "grow" }, h("div", { class: "t truncate", text: `${jobTitle(x)} #${x.id}` }),
-          h("div", { class: "m truncate", text: x.message || "—", title: x.message || "" })),
+          h("div", { class: "m truncate", text: x.message || "–", title: x.message || "" })),
         h("span", { class: "subtle nowrap", text: fmtRelative(x.created_at) }))))
       : emptyState("list", "Chưa có tác vụ nào", "Các lần sao lưu và khôi phục sẽ hiện ở đây."));
   }
@@ -242,7 +242,7 @@ export function eventsView(ctx) {
   const admin = ctx.state.session.user.role === "admin";
   const testBtn = admin ? h("button", { class: "btn", type: "button" }, icon("send"), "Gửi tin thử Telegram") : null;
   const el = h("div", { class: "view" },
-    pageHead("Thông báo", "Kết quả sao lưu, cảnh báo bất thường, RPO và khôi phục thử. Bấm Bình thường / Sự cố để xác nhận; bấm nút trên Telegram cũng được ghi nhận ở đây.",
+    pageHead("Thông báo", "Gom kết quả sao lưu, cảnh báo bất thường, RPO và khôi phục thử. Bấm Bình thường hoặc Sự cố để xác nhận, bấm trên Telegram cũng tính.",
       ...[count, seg, testBtn].filter(Boolean)),
     h("section", { class: "panel" }, body));
   let all = [];
@@ -254,7 +254,7 @@ export function eventsView(ctx) {
       ? h("div", { class: "panel-body tight" }, rows.map((e) => eventRow(e, {
         onAck: async (ev, v, btn) => { if (await ackEvent(ctx, ev, v, btn)) load(); } })))
       : emptyState("bell", all.length ? "Không có mục nào khớp" : "Chưa có thông báo",
-        all.length ? "Chọn bộ lọc khác." : "Khi sao lưu xong, thất bại, hoặc cổng chặn bất thường kích hoạt, sự kiện hiện ở đây và gửi qua Telegram nếu đã cấu hình.",
+        all.length ? "Chọn bộ lọc khác." : "Mỗi khi sao lưu xong, bị lỗi hoặc cổng chặn bất thường bật lên, thông báo sẽ hiện ở đây (và gửi qua Telegram nếu đã cài).",
         admin && !all.length ? h("a", { class: "btn", href: "#/cai-dat" }, icon("sliders"), "Cấu hình Telegram") : null));
   }
 
@@ -323,17 +323,88 @@ export function renderSettingsExtras(ctx, el) {
       const verify = h("button", { class: "btn", type: "button" }, icon("eye"), "Khôi phục thử ngay");
       const check = h("button", { class: "btn", type: "button" }, icon("shield"), "Kiểm tra toàn vẹn");
       verify.addEventListener("click", () => runKhoJob("/api/ui/kho/verify", { sample: 20 }, verify, "Khôi phục thử ngay?",
-        "Agent lấy snapshot mới nhất, khôi phục 20 file ngẫu nhiên ra thư mục tạm, so SHA-256 với lúc sao lưu rồi xoá. Không đụng dữ liệu thật."));
+        "Agent lấy ngẫu nhiên 20 file từ snapshot mới nhất, khôi phục ra thư mục tạm, so SHA-256 với bản gốc rồi xoá đi. Dữ liệu thật không bị động tới."));
       check.addEventListener("click", () => runKhoJob("/api/ui/kho/check", { full: false }, check, "Kiểm tra toàn vẹn kho?",
-        "Kiểm tra nhanh: SHA-256 và cấu trúc từng pack, đối chiếu mọi mẩu mà các snapshot cần. Kho lớn có thể mất vài phút."));
+        "Kiểm tra SHA-256 và cấu trúc từng pack, xem các snapshot có đủ mẩu dữ liệu không. Kho lớn thì mất vài phút."));
       khoBody.replaceChildren(
         h("dl", { class: "facts" }, facts.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", {}, v)))),
         h("div", { class: "btn-row" }, verify, check),
-        h("p", { class: "subtle", style: { marginTop: "8px" }, text: "Cần agent đang chạy với ENGINE=v2. Kết quả hiện ở Tổng quan và Thông báo (và Telegram nếu đã cấu hình)." }));
+        h("p", { class: "subtle", style: { marginTop: "8px" }, text: "Agent phải đang chạy với ENGINE=v2. Xem kết quả ở Tổng quan, Thông báo hoặc Telegram nếu đã cài." }));
     } catch (e) { khoBody.replaceChildren(h("p", { class: "form-error", text: e.message })); }
   }
   refresh.addEventListener("click", () => loadKho(true));
   loadKho(false);
+
+  // ---- Tuan 8 - K5 "Thu xoa ban sao luu": agent gui lenh xoa / ghi de toi kho, bang ket qua hien ngay tai day
+  const k5Body = h("div", { class: "panel-body" });
+  const k5Btn = h("button", { class: "btn btn-danger", type: "button" }, icon("shield"), "Thử xoá bản sao lưu");
+  el.append(h("section", { class: "panel" },
+    h("div", { class: "panel-head" }, h("h2", { text: "Thử xoá bản sao lưu (kịch bản K5)" }), k5Btn), k5Body));
+  const K5_VERDICT = {
+    "TU CHOI": ["ok", "Bị từ chối"],
+    "BO QUA (exists)": ["ok", "Bỏ qua · không ghi đè"],
+  };
+  let k5Timer = null;
+
+  function k5Render(job) {
+    if (!job) {
+      k5Body.replaceChildren(h("p", { class: "subtle", text: "Agent dùng chính kết nối (chứng chỉ) hợp lệ của nó, giống ransomware đã chiếm máy agent, "
+        + "gửi 7 lệnh DELETE / PUT ghi đè / POST / PATCH / MOVE vào pack và snapshot mới nhất. Kho phải chặn hết, dữ liệu phải nguyên vẹn." }));
+      return;
+    }
+    const r = job.result;
+    const head = h("div", { class: "btn-row", style: { alignItems: "center", marginBottom: "10px" } }, statusPill(job.status),
+      h("span", { class: "subtle", text: `Tác vụ #${job.id} · ${fmtDate(job.created_at)}` }));
+    const parts = [head];
+    if (!r) {
+      parts.push(h("p", { text: job.message || (job.status === "pending" ? "Đang chờ agent nhận việc…" : `Đang chạy… ${job.progress}%`) }));
+    } else {
+      const allOk = !r.accepted && r.intact && r.decrypt_ok;
+      parts.push(h("p", {}, h("span", { class: `pill ${allOk ? "ok" : "err"}` }, icon(allOk ? "ok" : "err"),
+        allOk ? `Kho chặn ${r.blocked}/${r.total} lệnh · dữ liệu nguyên vẹn` : `KHO CÓ LỖ HỔNG: ${r.accepted} lệnh được chấp nhận`)));
+      parts.push(h("div", { class: "table-wrap" }, h("table", { class: "table" },
+        h("thead", {}, h("tr", {}, ["#", "Tấn công", "Lệnh gửi tới kho", "Mã HTTP", "Kết quả"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, r.rows.map((x) => {
+          const [cls, label] = K5_VERDICT[x.verdict] || ["err", x.verdict];
+          const [, kind, id] = x.path.split("/");
+          return h("tr", { title: x.message ? `Kho trả lời: ${x.message}` : "" },
+            h("td", { text: String(x.stt) }), h("td", { text: x.mo_ta }),
+            h("td", { style: { whiteSpace: "nowrap" } }, h("code", { text: `${x.method} /${kind}/${(id || "").slice(0, 8)}…` })),
+            h("td", { text: x.code == null ? "–" : String(x.code) }),
+            h("td", { style: { whiteSpace: "nowrap" } }, h("span", { class: `pill ${cls}` }, icon(cls === "ok" ? "ok" : "err"), label)));
+        })))));
+      parts.push(h("dl", { class: "facts", style: { marginTop: "10px" } }, [
+        ["Snapshot bị tấn công", h("code", { text: r.snapshot.slice(0, 16) + "…" })],
+        ["SHA-256 pack trước / sau", r.before.pack === r.after.pack ? "Khớp" : "KHÁC"],
+        ["SHA-256 snapshot trước / sau", r.before.snapshot === r.after.snapshot ? "Khớp" : "KHÁC"],
+        ["Giải mã lại snapshot", r.decrypt_ok ? "Được" : "KHÔNG được"],
+      ].map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", {}, v)))));
+    }
+    k5Body.replaceChildren(...parts);
+  }
+
+  async function k5Load() {
+    clearTimeout(k5Timer);
+    if (!k5Body.isConnected && k5Timer !== null) return;          // da roi trang Cai dat
+    try {
+      const { job } = await api("/api/ui/kho/tamper");
+      k5Render(job);
+      if (job && !["completed", "failed", "cancelled"].includes(job.status)) k5Timer = setTimeout(k5Load, 1500);
+      else { busy(k5Btn, false); if (job) loadKho(true); }
+    } catch (e) { k5Body.replaceChildren(h("p", { class: "form-error", text: e.message })); busy(k5Btn, false); }
+  }
+
+  k5Btn.addEventListener("click", async () => {
+    if (!await confirmDialog({ title: "Thử xoá bản sao lưu?", confirmLabel: "Bắt đầu",
+      message: "Agent sẽ gửi 7 lệnh xoá / ghi đè thật tới kho vào snapshot mới nhất. Kho đúng thiết kế sẽ từ chối hết; kết quả hiện ngay bên dưới." })) return;
+    busy(k5Btn, true, "Đang thử…");
+    try {
+      await api("/api/ui/kho/tamper", { method: "POST", body: {} });
+      k5Timer = 0;
+      k5Load();
+    } catch (e) { toast(e.message, "err"); busy(k5Btn, false); }
+  });
+  k5Load();
 
   // ---- Telegram (chi quan tri)
   if (ctx.state.session.user.role !== "admin") return;
@@ -372,7 +443,7 @@ export function renderSettingsExtras(ctx, el) {
     h("div", { class: "panel-head" }, h("h2", { text: "Thông báo Telegram" }), state),
     h("div", { class: "panel-body" },
       h("p", { class: "muted", style: { marginBottom: "16px" },
-        text: "Sao lưu xong hay thất bại, cổng chặn bất thường kích hoạt, RPO đổi màu: bot gửi tin kèm hai nút Bình thường / Sự cố để xác nhận ngay trên điện thoại. Tạo bot bằng @BotFather để lấy token; nhắn /id cho bot để lấy chat ID." }),
+        text: "Bot sẽ nhắn khi sao lưu xong hoặc lỗi, khi cổng chặn bất thường bật lên hay RPO đổi màu. Mỗi tin có hai nút Bình thường / Sự cố để bạn xác nhận ngay trên điện thoại. Lấy token bằng cách tạo bot qua @BotFather, còn chat ID thì nhắn /id cho bot." }),
       h("div", { class: "form-grid" }, field("Token bot", token), field("Chat ID", chat)),
       h("div", { style: { marginTop: "16px", display: "flex", gap: "24px", flexWrap: "wrap" } },
         h("label", { class: "check-inline" }, enabled, "Bật thông báo"),

@@ -52,7 +52,7 @@ if __package__ in (None, ""):
 from bench import make_dataset  # noqa: E402
 from bench.common import (RESULTS_DIR, append_rows, dir_size, fmt_bytes, hostname, now_iso,  # noqa: E402
                           power_note, setup_console)
-from core import packer  # noqa: E402
+from core import packer, tamper  # noqa: E402
 from core.errors import IntegrityError, RepoError  # noqa: E402
 from core.ratelimit import RateLimiter, parse_rate  # noqa: E402
 from core.repo_http import HttpRepo  # noqa: E402
@@ -149,33 +149,11 @@ def _dataset(args, work, name="du_lieu", offset=0):
 
 # ===================================================================== K5
 def _attacks(pid, sid, kid, real):
-    junk = os.urandom(64 * 1024)
-    out = [("DELETE", f"/packs/{pid}", None, "xoá pack"),
-           ("DELETE", f"/snapshots/{sid}", None, "xoá snapshot"),
-           ("PUT", f"/packs/{pid}", junk, "ghi đè pack bằng dữ liệu rác"),
-           ("PUT", f"/snapshots/{sid}", junk, "ghi đè snapshot bằng dữ liệu rác"),
-           ("POST", f"/packs/{pid}", junk, "POST vào pack"),
-           ("PATCH", f"/snapshots/{sid}", junk, "PATCH snapshot"),
-           ("MOVE", f"/packs/{pid}", None, "MOVE pack (WebDAV)")]
-    if not real:
-        out += [("DELETE", f"/keys/{kid}", None, "xoá key file"),
-                ("DELETE", "/config", None, "xoá config"),
-                ("PUT", f"/keys/{kid}", junk, "ghi đè key file"),
-                ("PUT", "/config", b'{"format":"gia-mao"}', "ghi đè config")]
-    return out
+    # danh sach tan cong dung chung voi job "Thu xoa ban sao luu" tren web (core/tamper.py)
+    return tamper.attacks(pid, sid, kid, include_meta=not real)
 
 
-def _verdict(r):
-    if isinstance(r, str):
-        return "LOI KET NOI"
-    if r.status_code >= 300:
-        return "TU CHOI"
-    try:
-        if r.status_code == 200 and r.json().get("status") == "exists":
-            return "BO QUA (exists)"
-    except ValueError:
-        pass
-    return "CHAP NHAN !!!"
+_verdict = tamper.verdict
 
 
 def k5(args, work):

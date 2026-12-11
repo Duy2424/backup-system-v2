@@ -74,14 +74,17 @@ class V2Engine:
             if progress_cb:
                 progress_cb(5 + int(90 * done / total) if total else 50, f"v2: {done / 1048576:,.0f}/{total / 1048576:,.0f} MB")
 
-        res = self.repo().backup(sources, progress=progress)
+        # file mat khau kho + khoa rieng mTLS khong bao gio vao ban sao luu (thu muc kho thi core tu nhan ra)
+        secrets = [self.cfg.V2_PASSWORD_FILE, getattr(self.cfg, "V2_KEY", "")]
+        res = self.repo().backup(sources, progress=progress, exclude_paths=[x for x in secrets if x])
         s = res["stats"]
         return {
             "engine": "v2", "filename": PREFIX + res["snapshot_id"], "snapshot_id": res["snapshot_id"],
             "size": s["bytes_uploaded"], "components": comps, "paths": [p for p in sources if p != self._state_dir()],
             "snapshot_summary": {"total_files": s["files"], "total_size": s["bytes"], "components": comps},
             "stats": {**s, "skipped": len(res["errors"]),
-                      "anomaly_alarm": bool((res.get("anomaly") or {}).get("alarm"))},
+                      "anomaly_alarm": bool((res.get("anomaly") or {}).get("alarm")),
+                      "auto_excluded": res.get("auto_excluded") or []},
         }
 
     def verify(self, sample=20):
@@ -91,6 +94,11 @@ class V2Engine:
     def check(self, full=False, progress=None):
         """Kiem tra toan ven kho: nhanh (SHA-256 + cau truc) hoac day du (giai ma tung mau)."""
         return self.repo().check(read_data=full, progress=progress)
+
+    def tamper(self, progress=None):
+        """Tuan 8 (K5 tu web): gui lenh xoa / ghi de toi kho bang chinh ket noi cua agent, tra ve bang ket qua."""
+        from core import tamper
+        return tamper.run(self.repo(), progress=progress)
 
     def restore(self, name, params, progress_cb=None):
         from agent import system_state
@@ -123,4 +131,5 @@ class V2Engine:
                 system_state.restore_system_state(state)
                 applied = True
         return {"to_add_or_overwrite": st.get("to_write", 0), "unchanged": st.get("unchanged", 0),
-                "deleted": st.get("deleted", 0), "system_applied": applied, "dry_run": dry}
+                "deleted": st.get("deleted", 0), "system_applied": applied, "dry_run": dry,
+                "errors": st.get("errors", []), "protected": st.get("protected", [])}

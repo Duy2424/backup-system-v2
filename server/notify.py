@@ -135,11 +135,15 @@ def job_finished(job, host=None, user_id=None):
         return None
     if jt == "backup":
         if st == "completed":
+            if "TỰ BỎ QUA" in msg:               # agent.AUTO_EXCLUDED_MARK: nguon chua thu muc kho / file bi mat
+                return notify("backup", f"Sao lưu xong, có cảnh báo{where}", msg, "warn", user_id, buttons=False)
             return notify("backup", f"Sao lưu xong{where}", msg, "ok", user_id, buttons=False)
         if "BẤT THƯỜNG" in msg.upper() or "BAT THUONG" in msg.upper():
             return notify("anomaly", f"CỔNG CHẶN BẤT THƯỜNG: đã dừng sao lưu{where}", msg, "err", user_id)
         return notify("backup", f"Sao lưu THẤT BẠI{where}", msg, "err", user_id)
     if jt == "restore":
+        if st == "completed" and "KHÔNG GHI ĐƯỢC" in msg:   # agent.RESTORE_FAILED_MARK
+            return notify("restore", f"Khôi phục xong, có file lỗi{where}", msg, "warn", user_id)
         return notify("restore", ("Khôi phục xong" if st == "completed" else "Khôi phục THẤT BẠI") + where, msg,
                       "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
     if jt == "verify":
@@ -147,6 +151,10 @@ def job_finished(job, host=None, user_id=None):
                       "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
     if jt == "check":
         return notify("kho", ("Kiểm tra kho: toàn vẹn" if st == "completed" else "Kiểm tra kho: CÓ LỖI") + where, msg,
+                      "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
+    if jt == "tamper":
+        return notify("kho", ("Thử xoá bản sao lưu: kho đã chặn" if st == "completed"
+                              else "Thử xoá bản sao lưu: KHO CÓ LỖ HỔNG / LỖI") + where, msg,
                       "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
     return None
 

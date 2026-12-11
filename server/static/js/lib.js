@@ -153,7 +153,8 @@ export const JOB_STATUS = {
   failed: { label: "Thất bại", cls: "err", icon: "err" },
   cancelled: { label: "Đã huỷ", cls: "", icon: "stop" },
 };
-export const JOB_TYPE = { backup: "Sao lưu", restore: "Khôi phục", verify: "Khôi phục thử", check: "Kiểm tra kho" };
+export const JOB_TYPE = { backup: "Sao lưu", restore: "Khôi phục", verify: "Khôi phục thử", check: "Kiểm tra kho",
+  tamper: "Thử xoá bản sao lưu" };
 
 export function statusPill(status) {
   const s = JOB_STATUS[status] || { label: status, cls: "", icon: "info" };
@@ -166,6 +167,7 @@ export function jobTitle(j) {
   if (j.type === "restore") return j.params && j.params.dry_run ? "Chạy thử khôi phục" : "Khôi phục";
   if (j.type === "verify") return j.params && j.params.schedule_id ? "Khôi phục thử theo lịch" : "Khôi phục thử";
   if (j.type === "check") return "Kiểm tra kho";
+  if (j.type === "tamper") return "Thử xoá bản sao lưu";
   return j.params && j.params.schedule_id ? "Sao lưu theo lịch" : "Sao lưu";
 }
 

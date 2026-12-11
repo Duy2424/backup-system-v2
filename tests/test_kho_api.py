@@ -156,3 +156,26 @@ def test_ghi_log_subject_chung_chi_client(kho, caplog):
     with caplog.at_level(logging.INFO, logger="kho"):
         requests.get(f"{kho.url}/health", headers={"X-Client-Subject": "CN=laptop-duy"})
     assert any("CN=laptop-duy GET /health -> 200" in m for m in caplog.messages)
+
+
+# ---------------------------------------------------------------- tuan 8: K5 tu web (job "tamper") + Postman
+def test_get_packs_chi_doc_liet_ke_dung_pack(kho, data):
+    repo = init_repo(http(kho.url), PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
+    repo.backup([str(data)])
+    packs = requests.get(f"{kho.url}/packs").json()["packs"]
+    from core.repo_local import LocalRepo
+    assert packs and packs == LocalRepo(kho.root).list_packs()
+    for pid in packs:
+        assert hashlib.sha256(requests.get(f"{kho.url}/packs/{pid}").content).hexdigest() == pid
+    assert requests.delete(f"{kho.url}/packs").status_code == 405
+
+
+def test_tamper_run_kho_that_chan_7_lenh_du_lieu_nguyen_ven(kho, data):
+    from core import tamper
+    init_repo(http(kho.url), PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT).backup([str(data)])
+    repo = Repository.open(http(kho.url, retries=0), PASSWORD)
+    r = tamper.run(repo)
+    assert (r["total"], r["blocked"], r["accepted"]) == (7, 7, 0)
+    assert r["intact"] and r["decrypt_ok"] and r["before"] == r["after"]
+    assert {x["verdict"] for x in r["rows"]} <= {"TU CHOI", "BO QUA (exists)"}
+    assert requests.get(f"{kho.url}/stats").json()["rejected"] >= 6

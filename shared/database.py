@@ -17,7 +17,7 @@ from datetime import datetime
 
 from shared import config
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -191,6 +191,9 @@ def init_db(admin_password=None):
             conn.execute("ALTER TABLE backups ADD COLUMN host TEXT")
         if "job_type" not in _columns(conn, "schedules"):
             conn.execute("ALTER TABLE schedules ADD COLUMN job_type TEXT DEFAULT 'backup'")
+        # --- tuan 8: ket qua co cau truc cua job (vd bang "Thu xoa ban sao luu") ---
+        if "result" not in _columns(conn, "jobs"):
+            conn.execute("ALTER TABLE jobs ADD COLUMN result TEXT")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -338,7 +341,8 @@ def backup_stats(user_id):
 
 # ===================================================================== jobs
 
-_JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested"}
+_JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested",
+             "result"}
 ACTIVE = ("pending", "running")
 
 
@@ -384,6 +388,12 @@ def list_jobs(user_id, limit=20):
     with get_db() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM jobs WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+
+def latest_job(user_id, job_type):
+    with get_db() as conn:
+        return _one(conn, "SELECT * FROM jobs WHERE user_id=? AND job_type=? ORDER BY id DESC LIMIT 1",
+                    (user_id, job_type))
 
 
 def active_job(user_id):

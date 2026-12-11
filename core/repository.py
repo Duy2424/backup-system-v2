@@ -30,7 +30,7 @@ from core import FORMAT_VERSION, anomaly, packer
 from core.chunker import ChunkerParams, iter_chunks
 from core.crypto import Keys, key_id, make_key_file, open_key_file, sha256_hex
 from core.errors import Cancelled, IntegrityError, NotFound, RepoError, WrongPassword
-from core.scanner import FileCache, make_matcher, scan
+from core.scanner import FileCache, looks_like_repo, make_matcher, scan
 from shared.snapshot import long_path, root_names
 
 log = logging.getLogger("core")
@@ -182,16 +182,24 @@ class Repository:
 
     # ================================================================= backup
     def backup(self, paths, host=None, user=None, tags=(), parent="auto", excludes=(),
-               progress=None, cancel=None, when=None, gate=True, thresholds=None, canaries=None, force=False):
-        """when: thoi diem ghi vao snapshot (mac dinh bay gio; test/nhap du lieu cu dung)."""
+               progress=None, cancel=None, when=None, gate=True, thresholds=None, canaries=None, force=False,
+               exclude_paths=()):
+        """when: thoi diem ghi vao snapshot (mac dinh bay gio; test/nhap du lieu cu dung).
+        exclude_paths: duong dan tuyet doi luon bo qua (file mat khau kho, khoa rieng mTLS...). Thu muc co bo cuc
+        kho v2 (ke ca chinh kho nay neu la LocalRepo) luon bi bo qua; danh sach tra ve o res["auto_excluded"]."""
         t0 = time.perf_counter()
         sources = [os.path.abspath(p) for p in paths]
         host, user = host or platform.node(), user or getpass.getuser()
-        errors = []
+        errors, auto_excluded = [], []
+        excl = list(exclude_paths) + ([str(self.backend.root)] if getattr(self.backend, "root", None) else [])
         entries = list(scan(sources, make_matcher(excludes),
-                            on_error=lambda p, e: errors.append({"path": p, "error": str(e)})))
+                            on_error=lambda p, e: errors.append({"path": p, "error": str(e)}),
+                            exclude_paths=excl, on_skip=lambda p, r: auto_excluded.append({"path": p, "reason": r})))
+        for x in auto_excluded:
+            log.warning("Tự bỏ qua %s (%s)", x["path"], "thư mục kho sao lưu" if x["reason"] == "repo" else "file bí mật")
         if not entries:
-            raise RepoError("Không có gì để sao lưu (đường dẫn không tồn tại?)")
+            raise RepoError("Không có gì để sao lưu (đường dẫn không tồn tại?)"
+                            + (" - mọi nguồn đều là thư mục kho / file bí mật" if auto_excluded else ""))
 
         parent_id, parent_snap = None, None
         if parent == "auto":
@@ -316,6 +324,8 @@ class Repository:
             "parent": parent_id, "tags": list(tags), "chunker": self.params.to_dict(),
             "stats": st, "tree": tree, "errors": errors[:500],
         }
+        if auto_excluded:
+            snap["auto_excluded"] = auto_excluded
         if anomaly_report is not None:
             snap["anomaly"] = {k: v for k, v in anomaly_report.items() if k != "examples"}
         sid, snap_size = self.save_snapshot(snap)          # luon la buoc CUOI
@@ -324,7 +334,8 @@ class Repository:
                  st["chunks_new"], st["chunks"], st["packs_new"])
         st["seconds"] = round(time.perf_counter() - t0, 3)
         prog.final("xong")
-        return {"snapshot_id": sid, "parent": parent_id, "stats": st, "errors": errors, "anomaly": anomaly_report}
+        return {"snapshot_id": sid, "parent": parent_id, "stats": st, "errors": errors, "anomaly": anomaly_report,
+                "auto_excluded": auto_excluded}
 
     # ================================================================= duyet / restore
     def ls(self, snapshot_id, prefix=None):
@@ -342,6 +353,9 @@ class Repository:
         in_place  : khoi phuc VE VI TRI CU (thu muc nguon ghi trong snapshot); file khong doi
                     (cung size + mtime, hoac cung SHA-256) duoc bo qua.
         delete_extra (chi in_place): xoa file hien co ma snapshot khong co - mac dinh TAT.
+        Loi GHI FILE cuc bo (file dang bi chuong trinh khac mo, khong co quyen...) KHONG dung ca lan khoi phuc:
+        bo qua file do, ghi vao st["errors"] [{path, error}] va lam tiep. Loi kho / du lieu (IntegrityError,
+        mat ket noi) van dung ngay.
         dry_run   : chi dem, khong ghi/xoa gi.
         partial   : (mac dinh = co include) chi tai index + dung mau can (Range), khong tai ca pack.
         """
@@ -383,9 +397,20 @@ class Repository:
             return False
 
         files = [e for e in tree if e["type"] == "file"]
+        protected = []
+        if in_place:
+            # Snapshot cu lo chua ca thu muc KHO (sao luu nham ca o dia): khong bao gio ghi de / xoa vao kho dang
+            # chay - mat pack moi hon snapshot, va file log cua kho dang bi khoa.
+            repo_dirs = _RepoDirs()
+            keep = [e for e in files if not repo_dirs.inside(dest_of(e["path"]))]
+            protected = sorted({repo_dirs.root_of(dest_of(e["path"])) for e in files} - {None})
+            if protected:
+                log.warning("Không khôi phục vào thư mục kho: %s", ", ".join(protected))
+            files = keep
+            tree = [e for e in tree if e["type"] == "file" or not repo_dirs.inside(dest_of(e["path"]), True)]
         todo = [e for e in files if not (in_place and unchanged(dest_of(e["path"]), e))]
         st = {"files": 0, "dirs": 0, "bytes": 0, "unchanged": len(files) - len(todo), "deleted": 0,
-              "to_write": len(todo)}
+              "to_write": len(todo), "errors": [], "protected": protected}
         ids = list(dict.fromkeys(h for e in todo for h in e["chunks"]))
         loc = {}
         for i in range(0, len(ids), LOCATE_BATCH):
@@ -418,17 +443,24 @@ class Repository:
                     raise IntegrityError(f"{e['path']}: kích thước khôi phục {size} != {e['size']}")
                 if e.get("sha256") and fh.hexdigest() != e["sha256"]:
                     raise IntegrityError(f"{e['path']}: SHA-256 sau khôi phục không khớp lúc sao lưu")
-                st["verified"] = st.get("verified", 0) + bool(e.get("sha256"))
                 _make_writable(dest)
                 os.replace(long_path(tmp), long_path(dest))
-            except BaseException:
+            except BaseException as err:
                 try:
                     os.remove(long_path(tmp))
                 except OSError:
                     pass
+                if _local_file_error(err):
+                    log.warning("Không ghi được %s: %s", dest, err)
+                    st["errors"].append({"path": dest, "error": _short_os_error(err)})
+                    continue
                 raise
-            os.utime(long_path(dest), ns=(e["mtime_ns"], e["mtime_ns"]))
-            _set_attrs(dest, e.get("attrs", 0))
+            st["verified"] = st.get("verified", 0) + bool(e.get("sha256"))
+            try:
+                os.utime(long_path(dest), ns=(e["mtime_ns"], e["mtime_ns"]))
+                _set_attrs(dest, e.get("attrs", 0))
+            except OSError:
+                pass
             st["files"] += 1
             st["bytes"] += size
         if in_place and delete_extra:
@@ -437,10 +469,15 @@ class Repository:
             for cur in scan(scope, make_matcher()):
                 in_scope = not include or cur.path == include.strip("/") or cur.path.startswith(include.strip("/") + "/")
                 if cur.type == "file" and in_scope and cur.path not in wanted:
-                    st["deleted"] += 1
                     if not dry_run:
-                        _make_writable(cur.abs)
-                        os.remove(long_path(cur.abs))
+                        try:
+                            _make_writable(cur.abs)
+                            os.remove(long_path(cur.abs))
+                        except OSError as err:
+                            log.warning("Không xoá được %s: %s", cur.abs, err)
+                            st["errors"].append({"path": cur.abs, "error": "không xoá được: " + _short_os_error(err)})
+                            continue
+                    st["deleted"] += 1
         if not dry_run:
             for e in reversed(tree):             # mtime thu muc dat sau cung (ghi file lam doi mtime)
                 if e["type"] == "dir":
@@ -582,6 +619,47 @@ class _RangeFetcher:
         blob = self.repo.backend.get_pack(pack_id, e.offset, e.offset + e.length)
         self.bytes_read += len(blob)
         return self.repo.keys.decrypt_chunk(e.id, blob, e.raw_length)
+
+
+class _RepoDirs:
+    """Hoi nhanh 'duong dan nay co nam trong mot thu muc kho v2 khong' (nho ket qua theo thu muc)."""
+
+    def __init__(self):
+        self._memo = {}
+
+    def root_of(self, path, is_dir=False):
+        d = os.path.normcase(os.path.abspath(path if is_dir else os.path.dirname(path)))
+        seen = []
+        while True:
+            if d in self._memo:
+                found = self._memo[d]
+                break
+            seen.append(d)
+            if looks_like_repo(d):
+                found = d
+                break
+            parent = os.path.dirname(d)
+            if parent == d:
+                found = None
+                break
+            d = parent
+        for x in seen:
+            self._memo[x] = found
+        return found
+
+    def inside(self, path, is_dir=False):
+        return self.root_of(path, is_dir) is not None
+
+
+def _local_file_error(err):
+    """Loi he dieu hanh khi ghi/doi ten MOT file dich (co ten file) - khac loi mang/kho (khong co filename)."""
+    return isinstance(err, OSError) and getattr(err, "filename", None) is not None
+
+
+def _short_os_error(err):
+    if isinstance(err, PermissionError) or getattr(err, "winerror", None) in (5, 32, 33):
+        return f"đang bị chương trình khác mở hoặc không có quyền ghi ({err.strerror or err})"
+    return str(err.strerror or err)
 
 
 def _make_writable(path):

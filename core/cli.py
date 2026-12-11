@@ -111,10 +111,20 @@ def cmd_backup(args):
 def cmd_restore(args):
     repo = Repository.open(_backend(args), _password(args))
     sid = repo.resolve(args.snapshot)
-    st = repo.restore(sid, args.target, include=args.include, progress=None if args.quiet else _progress)
+    if not args.in_place and not args.target:
+        raise SystemExit("Cần --target <thư mục> hoặc --in-place")
+    st = repo.restore(sid, None if args.in_place else args.target, include=args.include,
+                      in_place=args.in_place, delete_extra=args.delete_extra,
+                      progress=None if args.quiet else _progress)
     if not args.quiet:
         sys.stderr.write("\n")
-    print(f"Khôi phục {sid[:12]} -> {args.target}: {vn_int(st['files'])} file, {vn_int(st['dirs'])} thư mục, "
+    if args.in_place:
+        print(f"  về vị trí cũ: {vn_int(st['unchanged'])} file không đổi (bỏ qua), xoá {vn_int(st['deleted'])} file thừa")
+        for d in st.get("protected", []):
+            print(f"  ! không khôi phục vào thư mục kho: {d}")
+    for x in st.get("errors", []):
+        print(f"  ! KHÔNG GHI ĐƯỢC {x['path']}: {x['error']}")
+    print(f"Khôi phục {sid[:12]} -> {'vị trí cũ' if args.in_place else args.target}: {vn_int(st['files'])} file, {vn_int(st['dirs'])} thư mục, "
           f"{vn_mb(st['bytes'])}, tải {vn_mb(st['bytes_downloaded'])} từ {st['packs_read']} pack, "
           f"{vn_int(st.get('verified', 0))} file khớp SHA-256, {vn_num(st['seconds'], 2)} giây")
 
@@ -254,8 +264,11 @@ def main(argv=None):
 
     p = sub.add_parser("restore", parents=[common], help="khôi phục")
     p.add_argument("snapshot", nargs="?", default="latest", help="ID (hoặc vài ký tự đầu) / latest")
-    p.add_argument("--target", required=True, help="thư mục đích")
+    p.add_argument("--target", help="thư mục đích (hoặc dùng --in-place)")
     p.add_argument("--include", help="chỉ khôi phục đường dẫn này (vd du_lieu/van_ban)")
+    p.add_argument("--in-place", action="store_true", help="khôi phục về đúng vị trí cũ (bỏ qua file không đổi)")
+    p.add_argument("--delete-extra", action="store_true",
+                   help="(với --in-place) xoá file hiện có mà snapshot không có, trong phạm vi --include")
     p.add_argument("--quiet", action="store_true")
     p.set_defaults(fn=cmd_restore)
 

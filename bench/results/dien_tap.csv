@@ -8,3 +8,11 @@
 2026-10-21T09:13:32+07:00,v2 K8,3,0.239,,0,18503076,Duy2424,,,sửa 1 bit: snapshot,seed=2026 size=30MB nguon=pin11% file=snapshots/5dc94cd43022 offset=14889 check_nhanh=BAT(0.06s) check_day_du=BAT(0.24s) khoi_phuc=TU CHOI(0.00s) loi='snapshot 5dc94cd43022: SHA-256 không khớp tên' sau_khi_tra_byte=sach
 2026-10-21T09:13:47+07:00,v2 K7,1,1.405,,28356452,,Duy2424,40529229,415,không giới hạn (đối chứng),seed=2027 size=40MB nguon=pin10% kho=stub-127.0.0.1 khong_gioi_han toc_do_tb=19.2 MiB/s toc_do_luc_gui=45.5 MiB/s thoi_gian_gui=0.59s
 2026-10-21T09:14:07+07:00,v2 K7,2,7.040,,29395661,,Duy2424,41968816,422,giới hạn 4MB/s,seed=2028 size=40MB nguon=pin10% kho=stub-127.0.0.1 gioi_han=4MB/s toc_do_tb=4.0 MiB/s lech=-0.4% toc_do_luc_gui=4.7 MiB/s thoi_gian_gui=6.01s
+2026-12-02T08:28:18+07:00,v2 K5,1,0.005,,0,,Duy2424,,,xoá pack: DELETE packs,seed=1796174895 size=5MB nguon=pin67% kho=that ma=405 ket_qua=TU CHOI
+2026-12-02T08:28:18+07:00,v2 K5,2,0.006,,0,,Duy2424,,,xoá snapshot: DELETE snapshots,seed=1796174895 size=5MB nguon=pin67% kho=that ma=405 ket_qua=TU CHOI
+2026-12-02T08:28:18+07:00,v2 K5,3,0.007,,0,,Duy2424,,,ghi đè pack bằng dữ liệu rác: PUT packs,seed=1796174895 size=5MB nguon=pin67% kho=that ma=200 ket_qua=BO QUA (exists)
+2026-12-02T08:28:18+07:00,v2 K5,4,0.006,,0,,Duy2424,,,ghi đè snapshot bằng dữ liệu rác: PUT snapshots,seed=1796174895 size=5MB nguon=pin67% kho=that ma=400 ket_qua=TU CHOI
+2026-12-02T08:28:18+07:00,v2 K5,5,0.006,,0,,Duy2424,,,POST vào pack: POST packs,seed=1796174895 size=5MB nguon=pin67% kho=that ma=405 ket_qua=TU CHOI
+2026-12-02T08:28:18+07:00,v2 K5,6,0.006,,0,,Duy2424,,,PATCH snapshot: PATCH snapshots,seed=1796174895 size=5MB nguon=pin67% kho=that ma=405 ket_qua=TU CHOI
+2026-12-02T08:28:18+07:00,v2 K5,7,0.008,,0,,Duy2424,,,MOVE pack (WebDAV): MOVE packs,seed=1796174895 size=5MB nguon=pin67% kho=that ma=405 ket_qua=TU CHOI
+2026-12-02T08:28:21+07:00,v2 K5,8,2.164,,0,,Duy2424,,,sau tấn công: tải lại + khôi phục,seed=1796174895 size=5MB nguon=pin67% kho=that chap_nhan=0 nguyen_ven=co snapshot_con=co digest=khop

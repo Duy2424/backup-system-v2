@@ -5,6 +5,10 @@ Quet thu muc cho v2.
   hoa thuong), tra ve Entry cho ca thu muc (de khoi phuc thu muc rong) lan file:
   path tuong doi dang "<ten goc>/a/b.txt", size, mtime_ns, attrs (thuoc tinh file Windows).
 - Ho tro duong dan > 260 ky tu (tien to \\\\?\\).
+- Tu BO QUA (tuan 8): thu muc trong giong mot KHO v2 (thu muc `keys/` + file `config` dinh dang backup-system-v2)
+  va cac duong dan trong `exclude_paths` (vd file mat khau kho, khoa rieng chung chi mTLS).
+  Sao luu kho vao chinh no lam kho phinh ra moi lan, va mang theo ca chia khoa giai ma -> khong bao gio lam.
+  Moi muc bi bo qua duoc bao qua on_skip(path, ly_do) de hien canh bao cho nguoi dung.
 - FileCache: tra lai danh sach chunk cua file KHONG doi (cung path + size + mtime_ns) tu snapshot
   truoc -> khong can doc lai file.
 """
@@ -47,9 +51,41 @@ def _entry(rel, abs_path, st, typ):
                  st.st_mtime_ns, getattr(st, "st_file_attributes", 0))
 
 
-def scan(paths, matcher=None, on_error=None):
+SKIP_REPO = "repo"            # thu muc la mot kho v2
+SKIP_PATH = "excluded"        # nam trong exclude_paths (file mat khau, khoa rieng...)
+
+
+REPO_FORMAT_MARK = b'"format": "backup-system-v2"'      # dong dau file config cua kho (repository.CONFIG_FORMAT)
+
+
+def looks_like_repo(path):
+    """Thu muc la mot kho v2 (LocalRepo / thu muc cua kho HTTP): co keys/ va file config cua he thong nay."""
+    lp = long_path(str(path))
+    cfg = os.path.join(lp, "config")
+    if not (os.path.isdir(os.path.join(lp, "keys")) and os.path.isfile(cfg)):
+        return False
+    try:
+        with open(cfg, "rb") as f:
+            return REPO_FORMAT_MARK in f.read(256)
+    except OSError:
+        return False
+
+
+def _norm(p):
+    return os.path.normcase(os.path.abspath(strip_long(str(p))))
+
+
+def scan(paths, matcher=None, on_error=None, exclude_paths=(), on_skip=None):
     """Sinh Entry theo thu tu tat dinh (thu muc truoc noi dung cua no, ten sap xep)."""
     matcher = matcher or make_matcher()
+    excl = {_norm(p) for p in exclude_paths if p}
+
+    def skipped(path, is_dir):
+        reason = SKIP_REPO if is_dir and looks_like_repo(path) else (SKIP_PATH if _norm(path) in excl else None)
+        if reason and on_skip:
+            on_skip(strip_long(path), reason)
+        return reason is not None
+
     for base, name in zip(paths, root_names(paths)):
         lp = long_path(base)
         try:
@@ -57,6 +93,8 @@ def scan(paths, matcher=None, on_error=None):
         except OSError as e:
             if on_error:
                 on_error(base, e)
+            continue
+        if skipped(base, not _stat.S_ISREG(st.st_mode)):
             continue
         if _stat.S_ISREG(st.st_mode):
             yield _entry(name, lp, st, "file")
@@ -76,9 +114,9 @@ def scan(paths, matcher=None, on_error=None):
             for e in items:
                 try:
                     if e.is_dir(follow_symlinks=False):
-                        if not matcher.skip_dir(e.name, e.path):
+                        if not matcher.skip_dir(e.name, e.path) and not skipped(e.path, True):
                             subdirs.append(e)
-                    elif e.is_file(follow_symlinks=False) and not matcher.skip_file(e.name):
+                    elif e.is_file(follow_symlinks=False) and not matcher.skip_file(e.name)                             and not (excl and skipped(e.path, False)):
                         yield _entry(f"{rel_d}/{e.name}", e.path, e.stat(follow_symlinks=False), "file")
                 except OSError as err:
                     if on_error:

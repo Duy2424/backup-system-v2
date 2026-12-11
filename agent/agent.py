@@ -26,6 +26,10 @@ from shared.text import vn_int, vn_mb, vn_num  # noqa: E402
 from agent import backup_logic, folder_browser, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
+# Cum tu trong message job -> server/notify.py doi muc thong bao sang "warn" (job van "completed")
+AUTO_EXCLUDED_MARK = "TỰ BỎ QUA"           # sao luu: gap thu muc kho / file bi mat trong nguon
+RESTORE_FAILED_MARK = "KHÔNG GHI ĐƯỢC"     # khoi phuc: vai file dang bi chuong trinh khac mo
+
 log = logging.getLogger("agent")
 
 
@@ -100,8 +104,15 @@ def handle_backup(api, job):
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không gửi gì lên kho: {'; '.join(e.report['reasons'])}") from None
         api.backup_done(job["id"], payload)
         s = payload["stats"]
-        return (f"Sao lưu v2 xong: {vn_int(s['files'])} file, mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
-                f"gửi {vn_mb(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
+        msg = (f"Sao lưu v2 xong: {vn_int(s['files'])} file, mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
+               f"gửi {vn_mb(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
+        if s.get("auto_excluded"):
+            what = {"repo": "thư mục kho sao lưu", "excluded": "file bí mật: mật khẩu kho / khoá riêng"}
+            msg += (f". {AUTO_EXCLUDED_MARK} {len(s['auto_excluded'])} mục (không bao giờ sao lưu kho vào chính nó "
+                    f"hay chìa khoá giải mã): "
+                    + "; ".join(f"{x['path']} ({what.get(x['reason'], x['reason'])})" for x in s["auto_excluded"][:5])
+                    + ". Nên bỏ chúng khỏi danh sách thư mục sao lưu")
+        return msg
     result = backup_logic.perform_backup(user, paths=params.get("paths"),
                                          components=params.get("components"), progress_cb=rep)
     api.backup_done(job["id"], {
@@ -123,8 +134,17 @@ def handle_restore(api, job):
     if is_v2_name(params["filename"]):
         r = v2_engine().restore(params["filename"], params, progress_cb=rep)
         head = "Chạy thử" if r["dry_run"] else "Khôi phục v2 xong"
-        return (f"{head}: ghi {vn_int(r['to_add_or_overwrite'])}, giữ nguyên {vn_int(r['unchanged'])}, "
-                f"xoá {vn_int(r['deleted'])}" + ("; đã áp cấu hình hệ thống" if r["system_applied"] else ""))
+        errs = r.get("errors") or []
+        msg = (f"{head}: ghi {vn_int(r['to_add_or_overwrite'] - len(errs))}, giữ nguyên {vn_int(r['unchanged'])}, "
+               f"xoá {vn_int(r['deleted'])}" + ("; đã áp cấu hình hệ thống" if r["system_applied"] else ""))
+        if r.get("protected"):
+            msg += f"; không đụng tới thư mục kho trong bản sao lưu: {', '.join(r['protected'][:3])}"
+        if errs:
+            msg += (f". {RESTORE_FAILED_MARK} {vn_int(len(errs))} file (đã bỏ qua, phần còn lại vẫn khôi phục): "
+                    + "; ".join(f"{x['path']} - {x['error']}" for x in errs[:3])
+                    + (f"; … và {vn_int(len(errs) - 3)} file khác" if len(errs) > 3 else "")
+                    + ". Đóng chương trình đang mở các file đó rồi khôi phục lại")
+        return msg
 
     def progress(p, m):
         rep(p, m)
@@ -179,7 +199,25 @@ def handle_check(api, job):
     return msg + " - toàn vẹn"
 
 
-HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle_verify, "check": handle_check}
+def handle_tamper(api, job):
+    """Tuan 8 - K5 tu web: agent (giong ransomware tren may agent, co chung chi hop le) gui lenh xoa / ghi de
+    toi snapshot moi nhat. Bang tung lenh gui len server (jobs.result) -> trang Cai dat ve bang ket qua."""
+    rep = Reporter(api, job["id"])
+    eng = _need_v2()
+    rep(5, "Đang gửi lệnh xoá / ghi đè tới kho…", force=True)
+    r = eng.tamper(progress=lambda n, t, m: rep(10 + int(70 * n / t) if t else 50, f"Lệnh {n + 1}/{t}: {m}"))
+    rep(90, "Đang kiểm tra lại dữ liệu kho…", force=True)
+    api.update(job["id"], result=r)
+    msg = (f"Kho chặn {r['blocked']}/{r['total']} lệnh xoá / ghi đè vào snapshot {r['snapshot'][:12]} · "
+           f"dữ liệu {'nguyên vẹn' if r['intact'] else 'ĐÃ BỊ ĐỔI'} (SHA-256 trước/sau "
+           f"{'khớp' if r['intact'] else 'KHÁC'}), giải mã lại {'được' if r['decrypt_ok'] else 'KHÔNG được'}")
+    if r["accepted"] or not r["intact"] or not r["decrypt_ok"]:
+        raise RuntimeError("KHO BỊ XOÁ / SỬA ĐƯỢC: " + msg)
+    return msg
+
+
+HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle_verify, "check": handle_check,
+            "tamper": handle_tamper}
 
 
 def run_job(api, job):

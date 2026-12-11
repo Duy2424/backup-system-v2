@@ -99,7 +99,8 @@ def job_out(j):
             "completed_at": ts(j.get("completed_at")), "updated_at": ts(j.get("updated_at")),
             "cancel_requested": bool(j.get("cancel_requested")),
             "params": {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
-                                         "target_dir", "restore_system", "schedule_id") if k in p}}
+                                         "target_dir", "restore_system", "schedule_id") if k in p},
+            "result": _loads(j.get("result"), None)}
 
 
 def backup_out(b):
@@ -471,6 +472,18 @@ def create_app(start_scheduler=False):
         d = request.get_json(silent=True) or {}
         return _v2_job("check", {"full": bool(d.get("full"))})
 
+    # tuan 8: K5 tu web - agent gui lenh xoa / ghi de toi kho, bang ket qua hien ngay tren trang Cai dat
+    @app.post("/api/ui/kho/tamper")
+    @ui_auth()
+    def ui_kho_tamper():
+        return _v2_job("tamper", {})
+
+    @app.get("/api/ui/kho/tamper")
+    @ui_auth()
+    def ui_kho_tamper_last():
+        j = database.latest_job(g.user["id"], "tamper")
+        return jsonify({"job": job_out(j) if j else None})
+
     # ---------------------------------------------------------------- lich
     def _own_schedule(sid):
         s = scheduler.get_schedule(sid)
@@ -729,6 +742,10 @@ def create_app(start_scheduler=False):
                 upd["progress"] = max(0, min(int(d.get("progress") or 0), 100))
             if "message" in d:
                 upd["message"] = str(d.get("message") or "")[:1000]
+            if isinstance(d.get("result"), dict):          # bang ket qua (vd thu xoa), toi da ~64 KB
+                raw = json.dumps(d["result"], ensure_ascii=False)
+                if len(raw) <= 65536:
+                    upd["result"] = raw
         if d.get("completed") and j["status"] not in TERMINAL:
             upd["completed_at"] = database.now_iso()
         if upd:

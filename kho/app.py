@@ -4,6 +4,7 @@ Hop dong: docs/repo-format.md muc 10.
 
   POST /chunks/missing          hoi kho thieu mau nao                  -> {"missing": [...]}
   PUT  /packs/<id>              nhan pack: SHA-256(body) = id, kiem tra cau truc KHONG can khoa (muc 6.3)
+  GET  /packs                   danh sach pack_id (chi doc - giong GET /data/ cua restic rest-server; tuan 8: Postman K5)
   GET  /packs/<id>              tra pack, ho tro Range (bytes=a-b, bytes=-N) de khoi phuc 1 file
   PUT  /snapshots/<id>          nhan snapshot - client luon goi SAU CUNG
   GET  /snapshots               danh sach snapshot (id, size, mtime)
@@ -170,6 +171,10 @@ def create_app(root, repo=None):
         if r == "exists":
             return jsonify({"status": "exists"}), 200
         return r
+
+    @app.get("/packs")
+    def list_packs():
+        return jsonify({"packs": repo.list_packs()})
 
     @app.get("/packs/<pid>")
     def get_pack(pid):
