@@ -99,6 +99,10 @@ RPO_HOURS = float(_env("BACKUP_RPO_HOURS", "24"))
 TELEGRAM_TOKEN = _env("BACKUP_TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = _env("BACKUP_TELEGRAM_CHAT_ID", "")
 
+# ===== SAO LUU FILE KIEU SAO CHEP (gop y cua thay) =====
+# Thanh phan "files" khong con dong goi vao .bkup: agent chep nguyen file/thu muc ra noi nguoi dung chon.
+COPY_MODES = ("replace", "new")      # replace = thay the ban cu; new = luu ban moi them ngay gio vao ten
+
 # ===== THANH PHAN BACKUP =====
 # Tick muc nao thi chi backup/restore muc do; tick het = backup toan bo.
 BACKUP_COMPONENTS = [
@@ -110,6 +114,9 @@ BACKUP_COMPONENTS = [
     "route",      # Persistent route
     "portproxy",  # netsh portproxy
     "defender",   # Windows Defender
+    "router",     # May Windows lam router: IP forwarding, NAT, ARP tinh, persistent route IPv4+IPv6, RRAS
+    "wifi",       # Profile Wi-Fi (netsh wlan export)
+    "proxy",      # Proxy WinHTTP + proxy nguoi dung
     "files",      # Thu muc nguoi dung tu chon
 ]
 

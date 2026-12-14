@@ -404,6 +404,28 @@ pre.snippet { margin: var(--sp-3) 0 0; padding: var(--sp-3) var(--sp-4); backgro
 .kv dt { color: var(--ink-2); }
 .kv dd { margin: 0; word-break: break-all; }
 
+/* ------------------------------------------------------------------ mang: profile + router (gop y cua thay) */
+.picker-list .is-file .ico { color: var(--ink-3); }
+.copy-preview { margin-top: var(--sp-3); }
+.copy-preview code { color: var(--ink-2); }
+.row-editor { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-bottom: var(--sp-2); }
+.row-editor .input { flex: 1 1 150px; min-width: 0; }
+.row-editor > code { flex: 1 1 220px; min-width: 0; }
+.check-row.inline { display: inline-flex; align-items: center; gap: 6px; padding: 0 var(--sp-2); }
+.job-box { margin-top: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); background: var(--surface); }
+.job-box-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: var(--fs-sm); }
+pre.snippet.result { max-height: 380px; overflow: auto; white-space: pre; }
+pre.snippet.diff .add { color: var(--ok); background: var(--ok-bg); display: block; }
+pre.snippet.diff .del { color: var(--err); background: var(--err-bg); display: block; }
+pre.snippet.diff .hunk { color: var(--ink-3); display: block; }
+.ok-text { color: var(--ok); }
+.err-text { color: var(--err); }
+.router-card { margin-bottom: var(--sp-5); }
+.router-title { display: flex; align-items: center; gap: var(--sp-3); }
+.router-title > .ico { width: 28px; height: 28px; color: var(--accent, var(--ink-2)); }
+.btn.danger { color: var(--err); }
+.table td .mono { font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+
 /* ------------------------------------------------------------------ man hinh hep (laptop nho / cua so thu nho) */
 @media (max-width: 960px) {
   .app { grid-template-columns: 64px minmax(0, 1fr); }

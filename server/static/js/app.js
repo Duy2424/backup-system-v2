@@ -2,6 +2,7 @@
 import { api, ApiError, busy, field, fmtRelative, h, icon, jobTitle, setCsrf, statusPill, toast } from "./lib.js";
 import { backupView, backupsView, jobsView, schedulesView, settingsView, usersView } from "./views.js";
 import { eventsView, overviewView } from "./views_v2.js";
+import { networkView } from "./views_net.js";
 
 const root = document.getElementById("app");
 const bus = new EventTarget();
@@ -11,6 +12,7 @@ const ROUTES = [
   { path: "", title: "Tổng quan", icon: "home", view: overviewView },
   { path: "sao-luu", title: "Sao lưu", icon: "upload", view: backupView },
   { path: "ban-sao-luu", title: "Bản sao lưu", icon: "archive", view: backupsView },
+  { path: "mang", title: "Mạng", icon: "network", view: networkView },
   { path: "tac-vu", title: "Tác vụ", icon: "list", view: jobsView },
   { path: "thong-bao", title: "Thông báo", icon: "bell", view: eventsView },
   { path: "lich", title: "Lịch", icon: "clock", view: schedulesView },

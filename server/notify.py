@@ -8,6 +8,7 @@ cau hinh bot Telegram, gui tin kem 2 nut **Binh thuong** / **Su co** de quan tri
   nhan /start hoac /id -> tra loi chat id (de dan vao Cai dat). Khong tu dong gan chat id (ai cung co the nhan bot).
 """
 import html
+import json
 import logging
 import re
 import threading
@@ -148,6 +149,23 @@ def job_finished(job, host=None, user_id=None):
     if jt == "check":
         return notify("kho", ("Kiểm tra kho: toàn vẹn" if st == "completed" else "Kiểm tra kho: CÓ LỖI") + where, msg,
                       "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
+    ok = st == "completed"
+    params = job.get("params")
+    if isinstance(params, str):
+        try:
+            params = json.loads(params or "{}")
+        except ValueError:
+            params = {}
+    params = params or {}
+    if jt == "router_backup":
+        return notify("router", f"Sao lưu router {params.get('router_name', '')}: " + ("xong" if ok else "THẤT BẠI"), msg,
+                      "ok" if ok else "err", user_id, buttons=not ok)
+    if jt == "router_restore":
+        return notify("router", f"Khôi phục router {params.get('router_name', '')}: " + ("xong" if ok else "THẤT BẠI"), msg,
+                      "ok" if ok else "err", user_id, buttons=not ok)
+    if jt == "net_apply" and not params.get("dry_run"):
+        return notify("network", f"Áp profile mạng '{params.get('profile_name', '')}': " + ("xong" if ok else "THẤT BẠI") + where,
+                      msg, "ok" if ok else "err", user_id, buttons=not ok)
     return None
 
 

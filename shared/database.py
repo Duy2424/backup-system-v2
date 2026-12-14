@@ -17,7 +17,7 @@ from datetime import datetime
 
 from shared import config
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -176,6 +176,53 @@ def init_db(admin_password=None):
             key TEXT PRIMARY KEY,
             value TEXT
         );
+        -- gop y cua thay: nhieu profile mang (them / xoa / ap), thiet bi router MikroTik + ban sao luu cua no
+        CREATE TABLE IF NOT EXISTS network_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            source TEXT NOT NULL DEFAULT 'manual',
+            host TEXT,
+            components TEXT,
+            state TEXT NOT NULL,
+            created_at TIMESTAMP,
+            updated_at TIMESTAMP,
+            UNIQUE (user_id, name),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS routers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            vendor TEXT NOT NULL DEFAULT 'mikrotik',
+            host TEXT NOT NULL,
+            port INTEGER NOT NULL DEFAULT 22,
+            username TEXT NOT NULL,
+            password_sealed TEXT,
+            host_key TEXT,
+            info TEXT,
+            created_at TIMESTAMP,
+            UNIQUE (user_id, name),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS router_backups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            router_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            identity TEXT,
+            version TEXT,
+            rsc_file TEXT,
+            rsc_size INTEGER DEFAULT 0,
+            rsc_sha256 TEXT,
+            bin_file TEXT,
+            bin_size INTEGER DEFAULT 0,
+            bin_sha256 TEXT,
+            created_at TIMESTAMP,
+            FOREIGN KEY (router_id) REFERENCES routers(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_router_backups ON router_backups(router_id, id);
         """)
         # --- migration tu CSDL v1 ---
         if "cancel_requested" not in _columns(conn, "jobs"):
@@ -191,6 +238,11 @@ def init_db(admin_password=None):
             conn.execute("ALTER TABLE backups ADD COLUMN host TEXT")
         if "job_type" not in _columns(conn, "schedules"):
             conn.execute("ALTER TABLE schedules ADD COLUMN job_type TEXT DEFAULT 'backup'")
+        # --- v4: ket qua chi tiet cua job (ke hoach ap profile mang, dau ra router); tuy chon lich (noi luu file) ---
+        if "result" not in _columns(conn, "jobs"):
+            conn.execute("ALTER TABLE jobs ADD COLUMN result TEXT")
+        if "options" not in _columns(conn, "schedules"):
+            conn.execute("ALTER TABLE schedules ADD COLUMN options TEXT")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -338,7 +390,7 @@ def backup_stats(user_id):
 
 # ===================================================================== jobs
 
-_JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested"}
+_JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested", "result"}
 ACTIVE = ("pending", "running")
 
 

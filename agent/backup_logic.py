@@ -126,7 +126,7 @@ def _safe_name(s):
     return re.sub(r"[^A-Za-z0-9_-]", "_", s)[:40] or "user"
 
 
-def perform_backup(user, paths=None, backup_type="full", components=None, progress_cb=None):
+def perform_backup(user, paths=None, backup_type="full", components=None, progress_cb=None, full=None):
     """
     Backup chon loc theo thanh phan. Tra ve dict:
       {success, filename, size, sha256, components, snapshot_summary, stats}
@@ -148,7 +148,8 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
     comps = [c for c in (components or config.BACKUP_COMPONENTS) if c in config.BACKUP_COMPONENTS]
     comps = comps or list(config.BACKUP_COMPONENTS)
     do_files = "files" in comps
-    is_full = set(comps) >= set(config.BACKUP_COMPONENTS)
+    # full: agent bao nguoi dung da chon TOAN BO (phan file da chep rieng ra noi chi dinh) -> van kem SQL + Registry
+    is_full = full if full is not None else set(comps) >= set(config.BACKUP_COMPONENTS)
     backup_type = "full" if is_full else "selected"
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")

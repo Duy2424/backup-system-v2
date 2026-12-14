@@ -216,6 +216,9 @@ def login(client, user="admin", pw="admin-pass-123"):
     return r
 
 
+FILES_JOB = {"components": ["files"], "paths": ["C:/Data"], "dest": "E:/Backup"}   # file: bat buoc nguon + noi luu
+
+
 def test_dang_nhap_csrf_va_header_bao_mat(env):
     c = env.app.test_client()
     assert login(c, pw="sai").status_code == 401
@@ -223,12 +226,12 @@ def test_dang_nhap_csrf_va_header_bao_mat(env):
     assert r.status_code == 200
     csrf = r.get_json()["csrf"]
     assert "Content-Security-Policy" in r.headers
-    assert c.post("/api/ui/backups", json={"components": ["files"]}).status_code == 403     # thieu CSRF
-    r = c.post("/api/ui/backups", json={"components": ["files"]}, headers={"X-CSRF-Token": csrf})
+    assert c.post("/api/ui/backups", json=FILES_JOB).status_code == 403     # thieu CSRF
+    r = c.post("/api/ui/backups", json=FILES_JOB, headers={"X-CSRF-Token": csrf})
     assert r.status_code == 201
     assert c.get("/api/ui/overview").get_json()["active_job"]["status"] == "pending"
     # bam 2 lan -> khong tao job trung
-    r2 = c.post("/api/ui/backups", json={"components": ["files"]}, headers={"X-CSRF-Token": csrf})
+    r2 = c.post("/api/ui/backups", json=FILES_JOB, headers={"X-CSRF-Token": csrf})
     assert r2.status_code == 409 and r2.get_json()["error"] == "duplicate"
 
 

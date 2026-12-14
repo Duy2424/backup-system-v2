@@ -44,18 +44,19 @@ def compute_next_run(schedule_type, interval_hours, time_of_day, day_of_week, fr
 
 
 def create_schedule(user_id, name, schedule_type, interval_hours, time_of_day, day_of_week,
-                    backup_paths, components=None, job_type="backup"):
+                    backup_paths, components=None, job_type="backup", options=None):
     if job_type not in JOB_TYPES:
         raise ValueError(f"job_type khong hop le: {job_type}")
     nxt = compute_next_run(schedule_type, interval_hours, time_of_day, day_of_week).isoformat(timespec="seconds")
     with database.get_db() as conn:
         cur = conn.execute(
             """INSERT INTO schedules (user_id, name, schedule_type, interval_hours, time_of_day, day_of_week,
-                                      backup_paths, components, enabled, next_run, created_at, job_type)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+                                      backup_paths, components, enabled, next_run, created_at, job_type, options)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)""",
             (user_id, name, schedule_type, interval_hours, time_of_day, day_of_week,
              json.dumps(backup_paths, ensure_ascii=False) if backup_paths else None,
-             json.dumps(components) if components else None, nxt, database.now_iso(), job_type))
+             json.dumps(components) if components else None, nxt, database.now_iso(), job_type,
+             json.dumps(options, ensure_ascii=False) if options else None))
         return cur.lastrowid
 
 
@@ -102,8 +103,12 @@ def job_params(s):
             return None
     if (s.get("job_type") or "backup") == "verify":
         return {"sample": 20, "schedule_id": s["id"]}
-    return {"paths": _load(s.get("backup_paths")), "components": _load(s.get("components")),
-            "schedule_id": s["id"]}
+    p = {"paths": _load(s.get("backup_paths")), "components": _load(s.get("components")),
+         "schedule_id": s["id"]}
+    opts = _load(s.get("options")) or {}          # sao luu file kieu sao chep: noi luu + che do
+    if opts.get("dest"):
+        p.update(dest=opts["dest"], copy_mode=opts.get("copy_mode") or "replace")
+    return p
 
 
 def _mark_run(s, now):
