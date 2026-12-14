@@ -4,7 +4,7 @@ import {
   field, fmtBytes, fmtDate, fmtDuration, fmtInt, fmtRelative, h, icon, jobTitle, secondsBetween, skeletonRows,
   statusPill, store, toast,
 } from "./lib.js";
-import { pickFolder } from "./picker.js";
+import { pickFile, pickFolder } from "./picker.js";
 import { renderSettingsExtras } from "./views_v2.js";
 
 const PRESET_KEY = "bks-last-backup";
@@ -46,26 +46,79 @@ export async function startBackup(ctx, preset, btn) {
   }
 }
 
-function folderEditor(paths, onChange, defaultPaths) {
-  const wrap = h("div");
-  const render = () => {
-    const items = paths.map((p, i) => h("li", {},
-      icon("folder", "ico-sm"), h("code", { text: p, title: p }),
+// Gop y cua thay: sao luu file = CHEP nguyen file/thu muc ra noi chi dinh; da co ban cu thi thay the hoac luu ban moi.
+const looksFile = (p) => /\.[A-Za-z0-9]{1,8}$/.test(p.replace(/[\\/]+$/, ""));
+const baseName = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+
+export function copyEditor(opts, onChange) {
+  // opts = { paths: [], dest: "", copy_mode: "replace" | "new" } - sua truc tiep
+  opts.paths = opts.paths || [];
+  opts.copy_mode = opts.copy_mode === "new" ? "new" : "replace";
+  const wrap = h("div", { class: "copy-editor" });
+  const destInput = h("input", { class: "input", value: opts.dest || "", placeholder: "vd E:\\Backup  (hoặc E:\\Backup\\baocao.docx khi chỉ chép 1 file)",
+    "aria-label": "Nơi lưu", oninput: () => { opts.dest = destInput.value.trim(); preview(); onChange(); } });
+  const destPick = h("button", { class: "btn", type: "button", onclick: async () => {
+    const p = await pickFolder({ title: "Chọn thư mục để lưu bản sao lưu", initial: opts.dest || "" });
+    if (p) { destInput.value = p; opts.dest = p; preview(); onChange(); }
+  } }, icon("folder", "ico-sm"), "Chọn…");
+  const modeSeg = h("div", { class: "segmented", role: "radiogroup", "aria-label": "Khi đã có bản cũ" },
+    [["replace", "Thay thế bản cũ"], ["new", "Lưu thành bản mới"]].map(([v, l]) => h("label", {},
+      h("input", { type: "radio", name: `cmode-${Math.random().toString(36).slice(2)}`, value: v, checked: opts.copy_mode === v,
+        onchange: () => { opts.copy_mode = v; preview(); onChange(); } }), h("span", { text: l }))));
+  const srcBox = h("div");
+  const prev = h("ul", { class: "path-list copy-preview" });
+
+  function preview() {
+    const d = (opts.dest || "").replace(/[\\/]+$/, "");
+    if (!d || !opts.paths.length) { prev.replaceChildren(); prev.hidden = true; return; }
+    prev.hidden = false;
+    const exact = opts.paths.length === 1 && looksFile(opts.paths[0]) && looksFile(d);
+    const stamp = "_<ngày giờ>";
+    prev.replaceChildren(...opts.paths.map((p) => {
+      const name = baseName(p);
+      const isF = looksFile(p);
+      let target = exact ? d : `${d}\\${name}`;
+      if (opts.copy_mode === "new" && !exact) {
+        target = isF ? `${d}\\${name.replace(/(\.[^.]+)$/, `${stamp}$1`)}` : `${d}\\${name}${stamp}`;
+      }
+      return h("li", {}, icon(isF ? "file" : "folder", "ico-sm"), h("code", { text: `${name}  →  ${target}${isF ? "" : "\\"}`, title: target }));
+    }));
+  }
+
+  function renderSources() {
+    const items = opts.paths.map((p, i) => h("li", {},
+      icon(looksFile(p) ? "file" : "folder", "ico-sm"), h("code", { text: p, title: p }),
       h("button", { class: "btn btn-ghost btn-sm btn-icon", type: "button", "aria-label": `Bỏ ${p}`,
-        onclick: () => { paths.splice(i, 1); render(); onChange(); } }, icon("x", "ico-sm"))));
-    const add = h("button", { class: "btn btn-sm", type: "button", onclick: async () => {
-      const p = await pickFolder({ initial: paths[paths.length - 1] || "" });
-      if (p && !paths.includes(p)) { paths.push(p); render(); onChange(); }
-    } }, icon("plus", "ico-sm"), "Thêm thư mục…");
-    wrap.replaceChildren(
-      paths.length ? h("ul", { class: "path-list" }, items)
-        : h("div", { class: "info-note", style: { marginTop: "12px" } }, icon("info"),
-          h("div", {}, "Chưa chọn thư mục: agent sẽ dùng thư mục mặc định ",
-            h("code", { text: (defaultPaths || []).join(", ") || "trong cấu hình agent" }), ".")),
-      h("div", { style: { marginTop: "12px" } }, add));
-  };
-  render();
+        onclick: () => { opts.paths.splice(i, 1); renderSources(); onChange(); } }, icon("x", "ico-sm"))));
+    const addDir = h("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+      const p = await pickFolder({ initial: opts.paths[opts.paths.length - 1] || "" });
+      if (p && !opts.paths.includes(p)) { opts.paths.push(p); renderSources(); onChange(); }
+    } }, icon("folder", "ico-sm"), "Thêm thư mục…");
+    const addFile = h("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+      const last = opts.paths[opts.paths.length - 1] || "";
+      const p = await pickFile({ initial: looksFile(last) ? last.replace(/[\\/][^\\/]*$/, "") : last });
+      if (p && !opts.paths.includes(p)) { opts.paths.push(p); renderSources(); onChange(); }
+    } }, icon("file", "ico-sm"), "Thêm file…");
+    srcBox.replaceChildren(
+      opts.paths.length ? h("ul", { class: "path-list" }, items)
+        : h("div", { class: "info-note", style: { marginTop: "12px" } }, icon("info"), h("div", { text: "Chưa chọn file hoặc thư mục nào để sao lưu." })),
+      h("div", { class: "btn-row", style: { marginTop: "12px" } }, addDir, addFile));
+    preview();
+  }
+  renderSources();
+  wrap.append(
+    h("div", { class: "label", style: { marginTop: "12px" } }, "Nguồn"), srcBox,
+    h("div", { class: "field", style: { marginTop: "16px" } }, h("label", { text: "Nơi lưu (trên máy agent)" }),
+      h("div", { class: "input-row" }, destInput, destPick),
+      h("span", { class: "hint", text: "Thư mục vẫn lưu thành thư mục, file vẫn giữ nguyên đuôi (.docx, .xlsx…) – không đóng gói." })),
+    h("div", { class: "field", style: { marginTop: "12px" } }, h("span", { class: "label" }, "Nếu nơi lưu đã có bản cũ"), modeSeg,
+      h("span", { class: "hint", text: "Thay thế: chép xong bản mới mới xoá bản cũ (lỗi giữa chừng vẫn còn bản cũ). Bản mới: thêm ngày giờ vào tên, giữ bản cũ." })),
+    prev);
   return wrap;
+}
+
+export function copyReady(opts) {
+  return !!(opts.paths && opts.paths.length && opts.dest);
 }
 
 function componentChecks(selected, onChange, { compact = false } = {}) {
@@ -213,7 +266,8 @@ export function overviewView(ctx) {
 export function backupView(ctx) {
   const saved = store.get(PRESET_KEY, null);
   const selected = new Set(saved ? saved.components : ALL_COMPONENTS);
-  const paths = saved && saved.paths ? [...saved.paths] : [];
+  const copy = { paths: saved && saved.paths ? [...saved.paths] : [], dest: (saved && saved.dest) || "",
+    copy_mode: (saved && saved.copy_mode) || "replace" };
   const checks = componentChecks(selected, () => update());
 
   const presets = [["all", "Toàn bộ"], ["data", "Chỉ dữ liệu"], ["net", "Chỉ cấu hình hệ thống"], ["custom", "Tuỳ chọn"]];
@@ -232,14 +286,16 @@ export function backupView(ctx) {
   const form = h("form", { class: "view", onsubmit: async (e) => {
     e.preventDefault();
     const comps = ALL_COMPONENTS.filter((c) => selected.has(c));
-    const job = await startBackup(ctx, { components: comps, paths: selected.has("files") ? [...paths] : [] }, submit);
+    const body = { components: comps };
+    if (selected.has("files")) Object.assign(body, { paths: [...copy.paths], dest: copy.dest, copy_mode: copy.copy_mode });
+    const job = await startBackup(ctx, body, submit);
     if (job) location.hash = "#/";
   } },
-    pageHead("Sao lưu", "Chọn những gì cần sao lưu. Dữ liệu được nén và mã hoá trên máy agent trước khi gửi về kho."),
+    pageHead("Sao lưu", "File và thư mục được chép nguyên dạng ra nơi bạn chọn. Cấu hình mạng, router và hệ thống được nén, mã hoá rồi gửi về kho."),
     h("section", { class: "panel" },
       h("div", { class: "panel-head" }, h("h2", { text: "Thành phần" }), seg),
       h("div", { class: "panel-body" },
-        h("fieldset", {}, h("legend", {}, icon("folder", "ico-sm"), "Dữ liệu"), filesCheck, filesBox),
+        h("fieldset", {}, h("legend", {}, icon("folder", "ico-sm"), "File và thư mục"), filesCheck, filesBox),
         h("fieldset", {}, h("legend", {}, icon("network", "ico-sm"), "Cấu hình mạng và hệ thống"), netGrid),
         fullNote)),
     h("div", { class: "sticky-foot" }, summary, submit));
@@ -258,11 +314,13 @@ export function backupView(ctx) {
     const which = full ? "all" : n === 1 && selected.has("files") ? "data"
       : !selected.has("files") && NET.every((c) => selected.has(c)) ? "net" : "custom";
     form.querySelectorAll("input[name=preset]").forEach((r) => { r.checked = r.value === which; });
-    filesBox.replaceChildren(selected.has("files") ? folderEditor(paths, () => update(), ctx.state.session.default_paths) : "");
+    if (selected.has("files") && !filesBox.firstChild) filesBox.replaceChildren(copyEditor(copy, () => update()));
+    if (!selected.has("files")) filesBox.replaceChildren();
     fullNote.hidden = !full;
-    submit.disabled = n === 0;
+    const needCopy = selected.has("files") && !copyReady(copy);
+    submit.disabled = n === 0 || needCopy;
     const parts = [`${n}/${ALL_COMPONENTS.length} thành phần`];
-    if (selected.has("files")) parts.push(paths.length ? `${paths.length} thư mục` : "thư mục mặc định");
+    if (selected.has("files")) parts.push(needCopy ? "chọn nguồn và nơi lưu" : `${copy.paths.length} mục → ${copy.dest}`);
     if (!agentOnline(ctx.state.overview)) parts.push("agent chưa kết nối (tác vụ sẽ chờ)");
     summary.textContent = n ? parts.join(" · ") : "Chọn ít nhất một thành phần";
   }
@@ -334,7 +392,8 @@ export function backupsView(ctx, param) {
       if (!dry) {
         const items = [];
         if (hasFiles) items.push(other ? `Chép toàn bộ ${fmtInt(b.files)} file vào ${target}` :
-          "Ghi lại các file bị thiếu hoặc khác so với bản sao lưu");
+          b.kind === "copy" ? `Chép lại từ ${(b.copy || {}).dest} các file bị thiếu hoặc khác về vị trí gốc` :
+            "Ghi lại các file bị thiếu hoặc khác so với bản sao lưu");
         if (payload.delete_extra) items.push("XOÁ các file không có trong bản sao lưu");
         if (payload.restore_system) items.push("Đặt lại cấu hình mạng/hệ thống như lúc sao lưu");
         const ok = await confirmDialog({ title: "Khôi phục từ bản sao lưu?",
@@ -362,7 +421,30 @@ export function backupsView(ctx, param) {
     return box;
   }
 
+  function copyDetail(b) {
+    const c = b.copy || {};
+    const st = b.stats || {};
+    const facts = [
+      ["Kiểu", "Sao chép ra nơi chỉ định"],
+      ["Nơi lưu", h("code", { text: c.dest || "–" })],
+      ["Chế độ", c.mode === "new" ? "Lưu thành bản mới" : "Thay thế bản cũ"],
+      ["Số file", fmtInt(b.files)],
+      ["Dung lượng", fmtBytes(b.source_bytes)],
+      ["Thời gian chạy", st.seconds != null ? fmtDuration(st.seconds) : "–"],
+    ];
+    if (c.skipped) facts.push(["File bỏ qua", `${fmtInt(c.skipped)} (không đọc được)`]);
+    return h("tr", { class: "detail" }, h("td", { colspan: "6" }, h("div", { class: "detail-grid" },
+      h("div", {},
+        h("dl", { class: "facts" }, facts.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", {}, v)))),
+        h("div", { style: { marginTop: "16px" } }, h("div", { class: "label", style: { marginBottom: "6px" } }, "Đã chép"),
+          h("ul", { class: "path-list" }, (c.items || []).map((it) => h("li", {}, icon(it.kind === "file" ? "file" : "folder", "ico-sm"),
+            h("code", { text: `${it.source}  →  ${it.target}`, title: it.target }),
+            it.replaced ? h("span", { class: "chip", text: "thay bản cũ" }) : null))))),
+      restoreBox(b))));
+  }
+
   function detailRow(b) {
+    if (b.kind === "copy") return copyDetail(b);
     const st = b.stats || {};
     const facts = [
       ["Tên file", h("code", { text: b.filename })],
@@ -408,7 +490,8 @@ export function backupsView(ctx, param) {
       const open = b.id === openId;
       const tr = h("tr", { class: `row-click${open ? " open" : ""}`, tabindex: "0", "aria-expanded": String(open) },
         h("td", { class: "tnum nowrap" }, fmtDate(b.created_at)),
-        h("td", {}, compSummary(b.components)),
+        h("td", {}, b.kind === "copy" ? h("span", { class: "chips" }, h("span", { class: "chip", text: "Sao chép file" }),
+          h("code", { class: "truncate subtle", style: { maxWidth: "220px" }, text: `→ ${(b.copy || {}).dest || ""}` })) : compSummary(b.components)),
         h("td", { class: "num" }, fmtInt(b.files)),
         h("td", { class: "num" }, fmtBytes(b.size)),
         h("td", {}, statusPill(b.status)),
@@ -521,7 +604,7 @@ export function schedulesView(ctx) {
 
   function scheduleForm() {
     const selected = new Set(ALL_COMPONENTS);
-    const paths = [];
+    const copy = { paths: [], dest: "", copy_mode: "replace" };
     const checks = componentChecks(selected, () => sync(), { compact: true });
     const name = h("input", { class: "input", required: true, maxlength: "80", placeholder: "vd Sao lưu hằng đêm" });
     // tuan 6: lich co the la "khoi phuc thu" (agent khoi phuc vai file ngau nhien, so SHA-256, bao ket qua)
@@ -548,9 +631,10 @@ export function schedulesView(ctx) {
       fTime.hidden = stype() === "hourly";
       fDow.hidden = stype() !== "weekly";
       fHours.hidden = stype() !== "hourly";
-      filesBox.replaceChildren(selected.has("files") ? folderEditor(paths, () => {}, ctx.state.session.default_paths) : "");
+      if (selected.has("files") && !filesBox.firstChild) filesBox.replaceChildren(copyEditor(copy, () => sync()));
+      if (!selected.has("files")) filesBox.replaceChildren();
       compsField.hidden = jkind() === "verify";
-      submit.disabled = jkind() === "backup" && selected.size === 0;
+      submit.disabled = jkind() === "backup" && (selected.size === 0 || (selected.has("files") && !copyReady(copy)));
     }
 
     const compsField = h("fieldset", { style: { marginTop: "20px" } }, h("legend", {}, "Thành phần"),
@@ -564,7 +648,7 @@ export function schedulesView(ctx) {
         await api("/api/ui/schedules", { method: "POST", body: {
           name: name.value.trim(), job_type: jkind(), schedule_type: stype(), time_of_day: time.value, day_of_week: Number(dow.value),
           interval_hours: Number(hours.value), components: ALL_COMPONENTS.filter((c) => selected.has(c)),
-          paths: selected.has("files") ? paths : [] } });
+          ...(selected.has("files") ? { paths: copy.paths, dest: copy.dest, copy_mode: copy.copy_mode } : {}) } });
         toast("Đã thêm lịch");
         formWrap.hidden = true; addBtn.hidden = false;
         load();

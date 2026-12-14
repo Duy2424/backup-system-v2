@@ -16,9 +16,9 @@ import json
 import sys
 from dataclasses import dataclass, field
 
-from agent import network_advanced, system_state, winexec
+from agent import network_advanced, router_win, system_state, winexec
 
-NET_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "defender"]
+NET_COMPONENTS = system_state.NETWORK_COMPONENTS
 
 
 def _mac(m):
@@ -136,7 +136,64 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         if d.get("realtime_enabled") != current_state.get("defender", {}).get("realtime_enabled"):
             steps.append(Step("defender", "Windows Defender", [f"realtime -> {d.get('realtime_enabled')}"],
                               ["Set-MpPreference ..."], (lambda: system_state.restore_defender_state(d))))
+    steps += _router_steps(backup_state, current_state, comps, mapping or {})
     return steps, warnings
+
+
+def _rename_alias(items, mapping):
+    """Doi ten card trong forwarding/ARP/route theo --map (card cu -> card moi)."""
+    return [dict(x, alias=mapping.get(x.get("alias"), x.get("alias"))) for x in items or []]
+
+
+def _router_steps(b, c, comps, mapping):
+    """Buoc ap cho router (forwarding/NAT/ARP/route IPv4+IPv6), Wi-Fi, proxy - chi phan KHAC hien tai."""
+    steps = []
+    if "router" in comps and b.get("router"):
+        br, cr = dict(b["router"]), c.get("router") or {}
+        for k in ("forwarding", "arp_static", "routes"):
+            br[k] = _rename_alias(br.get(k), mapping)
+        cur_f = {(f.get("alias"), f.get("family")): str(f.get("forwarding", "")).lower() for f in cr.get("forwarding") or []}
+        fwd = [f for f in br.get("forwarding") or []
+               if cur_f.get((f.get("alias"), f.get("family"))) not in (None, str(f.get("forwarding", "")).lower())]
+        sub = {"forwarding": fwd}
+        if int(br.get("ip_enable_router") or 0) != int(cr.get("ip_enable_router") or 0):
+            sub["ip_enable_router"] = br.get("ip_enable_router")
+        changes = [f"{f['family'].upper()} '{f['alias']}': forwarding -> {f.get('forwarding')}" for f in fwd]
+        if "ip_enable_router" in sub:
+            changes.append(f"IPEnableRouter -> {sub['ip_enable_router']}")
+        if fwd or "ip_enable_router" in sub:
+            steps.append(Step("router", "Định tuyến: IP forwarding", changes,
+                              _preview(router_win.restore_forwarding, sub),
+                              (lambda s=sub: router_win.restore_forwarding(s))))
+        for key, title, ident, fn in (
+                ("nat", "NAT (New-NetNat)", ("name",), lambda v: router_win.restore_nat(v, cr)),
+                ("nat_static", "Ánh xạ cổng NAT", ("nat", "protocol", "external_port"), lambda v: router_win.restore_nat(v, cr)),
+                ("arp_static", "ARP tĩnh", ("alias", "ip"), router_win.restore_arp),
+                ("routes", "Persistent route IPv4 + IPv6 (theo card)", ("prefix", "next_hop", "alias"),
+                 lambda v: router_win.restore_routes(v, cr))):
+            have = {tuple(str(x.get(i)) for i in ident) for x in cr.get(key) or []}
+            add = [x for x in br.get(key) or [] if tuple(str(x.get(i)) for i in ident) not in have]
+            if not add:
+                continue
+            sub = {key: add}
+            label = [" ".join(str(x.get(i, "")) for i in ident if x.get(i) not in (None, "")) for x in add[:10]]
+            steps.append(Step("router", f"{title}: {len(add)} mục", label, _preview(fn, sub), (lambda f=fn, s=sub: f(s))))
+    if "wifi" in comps and b.get("wifi"):
+        have = {w.get("name") for w in c.get("wifi") or []}
+        add = [w for w in b["wifi"] if w.get("name") not in have]
+        if add:
+            steps.append(Step("wifi", f"Wi-Fi: thêm {len(add)} profile",
+                              [f"{w['name']}" + ("" if w.get("has_key") else " (không có mật khẩu)") for w in add],
+                              [f'netsh wlan add profile filename="<{w["name"]}.xml>" user=all' for w in add],
+                              (lambda a=add: router_win.restore_wifi(a))))
+    if "proxy" in comps and b.get("proxy") and b["proxy"] != c.get("proxy"):
+        p = b["proxy"]
+        w, u = p.get("winhttp") or {}, p.get("user") or {}
+        steps.append(Step("proxy", "Proxy",
+                          [f"WinHTTP -> {'truy cập thẳng' if w.get('direct', True) else w.get('server')}",
+                           f"Người dùng -> {u.get('server') if u.get('enable') else 'tắt'}"],
+                          _preview(router_win.restore_proxy, p), (lambda: router_win.restore_proxy(p))))
+    return steps
 
 
 def render(steps, warnings):

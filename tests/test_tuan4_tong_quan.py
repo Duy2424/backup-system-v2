@@ -203,5 +203,6 @@ def test_lich_khoi_phuc_thu_hang_tuan(env):
     assert job["job_type"] == "verify" and json.loads(job["params"])["sample"] == 20
     r = s.post(f"{env.url}/api/ui/schedules/{sc['id']}/run")
     assert r.status_code == 201 and r.json()["job"]["type"] == "verify"
-    r = s.post(f"{env.url}/api/ui/schedules", json={"name": "SL", "schedule_type": "daily", "components": ["files"]})
+    r = s.post(f"{env.url}/api/ui/schedules", json={"name": "SL", "schedule_type": "daily", "components": ["files"],
+                                                   "paths": ["C:/Data"], "dest": "E:/Backup"})
     assert r.json()["schedule"]["job_type"] == "backup"

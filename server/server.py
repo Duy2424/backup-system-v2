@@ -10,6 +10,7 @@ Laptop chi can mo trinh duyet toi http://<IP Tailscale cua PC>:5000 de dieu khie
 
 Chay:  python -m server            (hoac server\\start_server.bat)
 """
+import base64
 import hashlib
 import hmac
 import json
@@ -33,7 +34,7 @@ from flask import Flask, g, jsonify, render_template, request, send_file, sessio
 
 from shared import config, database  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
-from server import monitor, notify, scheduler  # noqa: E402
+from server import monitor, netstore, notify, scheduler  # noqa: E402
 
 log = logging.getLogger("server")
 
@@ -99,7 +100,14 @@ def job_out(j):
             "completed_at": ts(j.get("completed_at")), "updated_at": ts(j.get("updated_at")),
             "cancel_requested": bool(j.get("cancel_requested")),
             "params": {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
-                                         "target_dir", "restore_system", "schedule_id") if k in p}}
+                                         "target_dir", "restore_system", "schedule_id", "dest", "copy_mode",
+                                         "profile_id", "profile_name", "name", "router_id", "router_name",
+                                         "router_backup_id", "mode", "binary") if k in p},
+            "result": j.get("result") or None}
+
+
+def backup_kind(filename):
+    return "copy" if filename.startswith("copy_") else "v2" if filename.startswith("v2-") else "bkup"
 
 
 def backup_out(b):
@@ -108,7 +116,8 @@ def backup_out(b):
             "created_at": ts(b.get("created_at")), "backup_type": b.get("backup_type"),
             "components": ss.get("components") or [], "files": ss.get("total_files"),
             "source_bytes": ss.get("total_size"), "paths": _loads(b.get("paths"), []) or [],
-            "stats": _loads(b.get("stats"), {}) or {}}
+            "stats": _loads(b.get("stats"), {}) or {}, "kind": backup_kind(b["filename"]),
+            "copy": ss.get("copy")}
 
 
 def schedule_out(s):
@@ -118,7 +127,7 @@ def schedule_out(s):
             "day_of_week": s.get("day_of_week"), "enabled": bool(s.get("enabled")),
             "paths": p.get("paths") or [], "components": p.get("components") or list(config.BACKUP_COMPONENTS),
             "last_run": ts(s.get("last_run")), "next_run": ts(s.get("next_run")),
-            "job_type": s.get("job_type") or "backup"}
+            "job_type": s.get("job_type") or "backup", "dest": p.get("dest"), "copy_mode": p.get("copy_mode")}
 
 
 def agent_out(a):
@@ -169,6 +178,28 @@ def _paths(value):
                                                                    for p in value):
         raise ApiError(400, "Danh sách thư mục không hợp lệ", "bad_paths")
     return [p.strip() for p in value]
+
+
+_DEST_RE = re.compile(r"^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|/)")    # C:\..., \\may\share..., /...
+
+
+def _copy_options(data, comps):
+    """Sao luu file kieu sao chep: noi luu (bat buoc) + che do khi da co ban cu."""
+    if "files" not in comps:
+        return {}
+    dest = data.get("dest")
+    if not isinstance(dest, str) or not dest.strip():
+        raise ApiError(400, "Chọn nơi lưu bản sao lưu file (thư mục, hoặc tên file nếu chỉ chép 1 file)", "no_dest")
+    dest = dest.strip()
+    if len(dest) > 1024 or not _DEST_RE.match(dest) or any(c in dest for c in '<>|?*"'):
+        raise ApiError(400, "Nơi lưu phải là đường dẫn đầy đủ, vd E:\\Backup", "bad_dest")
+    mode = data.get("copy_mode") or "replace"
+    if mode not in config.COPY_MODES:
+        raise ApiError(400, "Chọn: thay thế bản cũ hoặc lưu thành bản mới", "bad_mode")
+    paths = _paths(data.get("paths"))
+    if not paths:
+        raise ApiError(400, "Chọn ít nhất một file hoặc thư mục nguồn", "no_paths")
+    return {"paths": paths, "dest": dest, "copy_mode": mode}
 
 
 def _reject_duplicate(user_id, job_type, params):
@@ -386,8 +417,7 @@ def create_app(start_scheduler=False):
     def ui_backup_create():
         data = _body()
         comps = _components(data.get("components"))
-        paths = _paths(data.get("paths")) if "files" in comps else None
-        params = {"components": comps, "paths": paths}
+        params = {"components": comps, "paths": None, **_copy_options(data, comps)}
         _reject_duplicate(g.user["id"], "backup", params)
         jid = database.create_job(g.user["id"], "backup", params)
         return jsonify({"job": job_out(database.get_job(jid))}), 201
@@ -407,6 +437,8 @@ def create_app(start_scheduler=False):
         params = {"filename": b["filename"], "dry_run": bool(data.get("dry_run")),
                   "delete_extra": bool(data.get("delete_extra")), "target_dir": target,
                   "restore_system": bool(data.get("restore_system", True))}
+        if backup_kind(b["filename"]) == "copy":       # ban sao chep: agent chep nguoc tu noi luu
+            params["copy_items"] = (backup_out(b).get("copy") or {}).get("items") or []
         _reject_duplicate(g.user["id"], "restore", params)
         jid = database.create_job(g.user["id"], "restore", params, backup_id=backup_id)
         return jsonify({"job": job_out(database.get_job(jid))}), 201
@@ -416,6 +448,14 @@ def create_app(start_scheduler=False):
     def ui_jobs():
         limit = min(max(int(request.args.get("limit", 30)), 1), 200)
         return jsonify({"jobs": [job_out(j) for j in database.list_jobs(g.user["id"], limit)]})
+
+    @app.get("/api/ui/jobs/<int:job_id>")
+    @ui_auth()
+    def ui_job_get(job_id):
+        j = database.get_job(job_id)
+        if not j or j["user_id"] != g.user["id"]:
+            raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
+        return jsonify({"job": job_out(j)})
 
     @app.post("/api/ui/jobs/<int:job_id>/cancel")
     @ui_auth()
@@ -500,9 +540,10 @@ def create_app(start_scheduler=False):
         dow = int(d.get("day_of_week") or 0) % 7
         jt = d.get("job_type") if d.get("job_type") in scheduler.JOB_TYPES else "backup"
         comps = _components(d.get("components") or config.BACKUP_COMPONENTS) if jt == "backup" else []
-        paths = _paths(d.get("paths")) if "files" in comps else None
-        sid = scheduler.create_schedule(g.user["id"], name, stype, max(1, min(hours, 720)), tod, dow, paths, comps,
-                                        job_type=jt)
+        opts = _copy_options(d, comps)
+        sid = scheduler.create_schedule(g.user["id"], name, stype, max(1, min(hours, 720)), tod, dow, opts.get("paths"),
+                                        comps, job_type=jt,
+                                        options={k: opts[k] for k in ("dest", "copy_mode")} if opts else None)
         return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid))}), 201
 
     @app.post("/api/ui/schedules/<int:sid>/toggle")
@@ -525,6 +566,212 @@ def create_app(start_scheduler=False):
         _own_schedule(sid)
         scheduler.delete_schedule(sid)
         return jsonify({"ok": True})
+
+    # ================================================================ MANG (gop y cua thay): profile + router MikroTik
+    def _net_err(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except netstore.InputError as e:
+            raise ApiError(400, str(e), "bad_input") from None
+
+    def _own_profile(pid):
+        p = netstore.get_profile(pid)
+        if not p or p["user_id"] != g.user["id"]:
+            raise ApiError(404, "Không tìm thấy profile", "not_found")
+        return p
+
+    def _own_router(rid):
+        r = netstore.get_router(rid)
+        if not r or r["user_id"] != g.user["id"]:
+            raise ApiError(404, "Không tìm thấy thiết bị", "not_found")
+        return r
+
+    def _net_job(job_type, params):
+        _reject_duplicate(g.user["id"], job_type, params)
+        jid = database.create_job(g.user["id"], job_type, params)
+        return jsonify({"job": job_out(database.get_job(jid))}), 201
+
+    @app.get("/api/ui/net/profiles")
+    @ui_auth()
+    def ui_profiles():
+        return jsonify({"profiles": [netstore.profile_out(p) for p in netstore.list_profiles(g.user["id"])],
+                        "components": netstore.PROFILE_COMPONENTS})
+
+    @app.get("/api/ui/net/profiles/<int:pid>")
+    @ui_auth()
+    def ui_profile_get(pid):
+        return jsonify({"profile": netstore.profile_out(_own_profile(pid), full=True)})
+
+    @app.post("/api/ui/net/profiles")
+    @ui_auth()
+    def ui_profile_create():
+        """mode: capture (agent chup cau hinh hien tai) | manual (form) | import (noi dung JSON)."""
+        d = _body()
+        name = _net_err(netstore.check_name, d.get("name"))
+        desc = str(d.get("description") or "").strip()[:300]
+        mode = d.get("mode")
+        if netstore.name_taken(g.user["id"], name):
+            raise ApiError(409, f"Đã có profile tên '{name}'", "exists")
+        if mode == "capture":
+            comps = [c for c in (d.get("components") or netstore.PROFILE_COMPONENTS) if c in netstore.PROFILE_COMPONENTS]
+            if not comps:
+                raise ApiError(400, "Chọn ít nhất một thành phần", "no_components")
+            return _net_job("net_capture", {"name": name, "description": desc, "components": comps})
+        if mode == "manual":
+            state = _net_err(netstore.manual_state, d)
+        elif mode == "import":
+            state = d.get("state")
+        else:
+            raise ApiError(400, "Kiểu tạo profile không hợp lệ", "bad_mode")
+        pid = _net_err(netstore.save_profile, g.user["id"], name, state, mode, desc)
+        return jsonify({"profile": netstore.profile_out(netstore.get_profile(pid))}), 201
+
+    @app.patch("/api/ui/net/profiles/<int:pid>")
+    @ui_auth()
+    def ui_profile_update(pid):
+        p = _own_profile(pid)
+        d = _body()
+        name = _net_err(netstore.check_name, d["name"]) if "name" in d else None
+        if name and netstore.name_taken(g.user["id"], name, except_id=pid):
+            raise ApiError(409, f"Đã có profile tên '{name}'", "exists")
+        if d.get("adapters") is not None or d.get("routes") is not None:      # sua noi dung (kieu nhap tay)
+            _net_err(netstore.save_profile, g.user["id"], p["name"], _net_err(netstore.manual_state, d), "manual",
+                     profile_id=pid)
+        netstore.update_profile_meta(pid, name, str(d["description"]).strip()[:300] if "description" in d else None)
+        return jsonify({"profile": netstore.profile_out(netstore.get_profile(pid))})
+
+    @app.post("/api/ui/net/profiles/<int:pid>/recapture")
+    @ui_auth()
+    def ui_profile_recapture(pid):
+        p = _own_profile(pid)
+        return _net_job("net_capture", {"name": p["name"], "profile_id": pid,
+                                        "components": json.loads(p.get("components") or "[]") or netstore.PROFILE_COMPONENTS})
+
+    @app.delete("/api/ui/net/profiles/<int:pid>")
+    @ui_auth()
+    def ui_profile_delete(pid):
+        _own_profile(pid)
+        netstore.delete_profile(pid)
+        return jsonify({"ok": True})
+
+    @app.post("/api/ui/net/profiles/<int:pid>/apply")
+    @ui_auth()
+    def ui_profile_apply(pid):
+        p = _own_profile(pid)
+        d = request.get_json(silent=True) or {}
+        mapping = d.get("map") or {}
+        if not isinstance(mapping, dict) or len(mapping) > 32 or not all(
+                isinstance(k, str) and isinstance(v, str) and 0 < len(k) < 129 and len(v) < 129 for k, v in mapping.items()):
+            raise ApiError(400, "Ghép card không hợp lệ", "bad_map")
+        only = [c for c in (d.get("components") or []) if c in netstore.PROFILE_COMPONENTS] or None
+        return _net_job("net_apply", {"profile_id": pid, "profile_name": p["name"], "dry_run": bool(d.get("dry_run")),
+                                      "map": {k: v for k, v in mapping.items() if v and v != k}, "components": only})
+
+    @app.get("/api/ui/net/routers")
+    @ui_auth()
+    def ui_routers():
+        return jsonify({"routers": [netstore.router_out(r, last) for r, last in netstore.list_routers(g.user["id"])]})
+
+    @app.post("/api/ui/net/routers")
+    @ui_auth()
+    def ui_router_create():
+        d = _net_err(netstore.check_router_input, _body())
+        rid = _net_err(netstore.create_router, g.user["id"], d, app.config["SECRET_KEY"])
+        return jsonify({"router": netstore.router_out(netstore.get_router(rid))}), 201
+
+    @app.patch("/api/ui/net/routers/<int:rid>")
+    @ui_auth()
+    def ui_router_update(rid):
+        _own_router(rid)
+        d = _net_err(netstore.check_router_input, _body(), need_password=False)
+        netstore.update_router(rid, d, app.config["SECRET_KEY"])
+        return jsonify({"router": netstore.router_out(netstore.get_router(rid))})
+
+    @app.delete("/api/ui/net/routers/<int:rid>")
+    @ui_auth()
+    def ui_router_delete(rid):
+        _own_router(rid)
+        netstore.delete_router(rid)
+        return jsonify({"ok": True})
+
+    @app.post("/api/ui/net/routers/<int:rid>/test")
+    @ui_auth()
+    def ui_router_test(rid):
+        r = _own_router(rid)
+        return _net_job("router_test", {"router_id": rid, "router_name": r["name"]})
+
+    @app.post("/api/ui/net/routers/<int:rid>/backup")
+    @ui_auth()
+    def ui_router_backup(rid):
+        r = _own_router(rid)
+        d = request.get_json(silent=True) or {}
+        return _net_job("router_backup", {"router_id": rid, "router_name": r["name"], "binary": d.get("binary", True) is not False})
+
+    @app.get("/api/ui/net/routers/<int:rid>/backups")
+    @ui_auth()
+    def ui_router_backups(rid):
+        _own_router(rid)
+        return jsonify({"backups": [netstore.router_backup_out(b) for b in netstore.list_router_backups(rid)]})
+
+    def _own_router_backup(bid):
+        b = netstore.get_router_backup(bid)
+        if not b or b["user_id"] != g.user["id"]:
+            raise ApiError(404, "Không tìm thấy bản sao lưu router", "not_found")
+        return b
+
+    @app.get("/api/ui/net/router-backups/<int:bid>/rsc")
+    @ui_auth()
+    def ui_router_rsc(bid):
+        b = _own_router_backup(bid)
+        text = netstore.read_rsc(b)
+        if text is None:
+            raise ApiError(404, "File cấu hình không còn trong kho", "missing")
+        return jsonify({"text": text, "backup": netstore.router_backup_out(b)})
+
+    @app.get("/api/ui/net/router-backups/<int:bid>/download/<kind>")
+    @ui_auth()
+    def ui_router_download(bid, kind):
+        b = _own_router_backup(bid)
+        if kind not in ("rsc", "backup"):
+            raise ApiError(404, "Không có loại file này", "not_found")
+        path = netstore.backup_path(b, "rsc" if kind == "rsc" else "bin")
+        if not path:
+            raise ApiError(404, "File không còn trong kho", "missing")
+        r = netstore.get_router(b["router_id"]) or {}
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", (b.get("identity") or r.get("name") or "router"))[:40]
+        return send_file(path, as_attachment=True, max_age=0, mimetype="application/octet-stream",
+                         download_name=f"{name}_{str(b['created_at'])[:10]}_{b['id']}.{kind}")
+
+    @app.get("/api/ui/net/router-backups/<int:bid>/diff")
+    @ui_auth()
+    def ui_router_diff(bid):
+        b = _own_router_backup(bid)
+        other = request.args.get("with", "")
+        if other.isdigit():
+            a = _own_router_backup(int(other))
+        else:
+            prev = [x for x in netstore.list_router_backups(b["router_id"], 1000) if x["id"] < b["id"]]
+            if not prev:
+                raise ApiError(404, "Đây là bản sao lưu đầu tiên của router này - chưa có bản nào để so sánh", "no_prev")
+            a = prev[0]
+        ta, tb = netstore.read_rsc(a), netstore.read_rsc(b)
+        if ta is None or tb is None:
+            raise ApiError(404, "File cấu hình không còn trong kho", "missing")
+        res = netstore.diff_rsc(ta, tb, f"#{a['id']} {str(a['created_at'])[:16]}", f"#{b['id']} {str(b['created_at'])[:16]}")
+        return jsonify({**res, "old": netstore.router_backup_out(a), "new": netstore.router_backup_out(b)})
+
+    @app.post("/api/ui/net/router-backups/<int:bid>/restore")
+    @ui_auth()
+    def ui_router_restore(bid):
+        b = _own_router_backup(bid)
+        mode = (request.get_json(silent=True) or {}).get("mode")
+        if mode not in ("import", "binary"):
+            raise ApiError(400, "Chọn cách khôi phục: nhập script .rsc hoặc nạp bản .backup", "bad_mode")
+        if mode == "binary" and not b.get("bin_file"):
+            raise ApiError(400, "Bản này không có file .backup", "no_binary")
+        r = _own_router(b["router_id"])
+        return _net_job("router_restore", {"router_id": r["id"], "router_name": r["name"], "router_backup_id": bid,
+                                           "mode": mode})
 
     # ---------------------------------------------------------------- tai khoan
     @app.get("/api/ui/me")
@@ -707,7 +954,43 @@ def create_app(start_scheduler=False):
         job["params"] = _loads(job.get("params"), {}) or {}
         job["_user"] = {"id": u["id"], "username": u["username"], "token": u["token"],
                         "encryption_key": u["encryption_key"]}
+        try:
+            _attach_secrets(job)
+        except (netstore.InputError, ApiError) as e:
+            database.update_job(job["id"], status="failed", message=f"Lỗi: {getattr(e, 'message', str(e))}",
+                                completed_at=database.now_iso())
+            return jsonify({"job": None})
         return jsonify({"job": job})
+
+    def _attach_secrets(job):
+        """Du lieu nhay cam / lon chi gan luc agent nhan job, KHONG luu trong bang jobs:
+        noi dung profile mang, mat khau router, file cau hinh router can khoi phuc."""
+        p, uid = job["params"], g.agent_user["id"]
+        if job["job_type"] == "net_apply":
+            prof = netstore.get_profile(int(p.get("profile_id") or 0))
+            if not prof or prof["user_id"] != uid:
+                raise ApiError(404, "Profile đã bị xoá")
+            job["_profile"] = json.loads(prof["state"])
+        if job["job_type"] in ("router_test", "router_backup", "router_restore"):
+            r = netstore.get_router(int(p.get("router_id") or 0))
+            if not r or r["user_id"] != uid:
+                raise ApiError(404, "Thiết bị router đã bị xoá")
+            job["_router"] = netstore.conn_params(r, app.config["SECRET_KEY"])
+        if job["job_type"] == "router_restore":
+            b = netstore.get_router_backup(int(p.get("router_backup_id") or 0))
+            if not b or b["user_id"] != uid:
+                raise ApiError(404, "Bản sao lưu router đã bị xoá")
+            if p.get("mode") == "binary":
+                path = netstore.backup_path(b, "bin")
+                if not path:
+                    raise ApiError(404, "File .backup không còn trong kho")
+                with open(path, "rb") as f:
+                    job["_payload"] = {"binary_b64": base64.b64encode(f.read()).decode()}
+            else:
+                text = netstore.read_rsc(b)
+                if text is None:
+                    raise ApiError(404, "File .rsc không còn trong kho")
+                job["_payload"] = {"rsc": text}
 
     def _agent_job(job_id):
         j = database.get_job(job_id)
@@ -729,6 +1012,8 @@ def create_app(start_scheduler=False):
                 upd["progress"] = max(0, min(int(d.get("progress") or 0), 100))
             if "message" in d:
                 upd["message"] = str(d.get("message") or "")[:1000]
+            if "result" in d:
+                upd["result"] = str(d.get("result") or "")[:65536] or None
         if d.get("completed") and j["status"] not in TERMINAL:
             upd["completed_at"] = database.now_iso()
         if upd:
@@ -767,6 +1052,23 @@ def create_app(start_scheduler=False):
             database.update_job(job_id, backup_id=bid)
             _after_backup(g.agent_user["id"])
             return jsonify({"ok": True, "backup_id": bid})
+        if d.get("engine") == "copy":
+            # sao luu file kieu sao chep: du lieu nam o noi nguoi dung chon tren may agent; server luu danh sach muc
+            cp = d.get("copy") or {}
+            items = [{k: it.get(k) for k in ("source", "kind", "target", "replaced", "files", "bytes")}
+                     for it in (cp.get("items") or [])[:50]]
+            name = f"copy_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id}"
+            ss = {"components": ["files"], "total_files": int(cp.get("files") or 0), "total_size": int(cp.get("bytes") or 0),
+                  "copy": {"dest": str(cp.get("dest") or "")[:1024], "mode": cp.get("mode"), "items": items,
+                           "skipped": len(cp.get("skipped") or [])}}
+            bid = database.create_backup_record(g.agent_user["id"], name, [it["source"] for it in items], "selected")
+            database.update_backup(bid, size=int(cp.get("bytes") or 0), status="completed",
+                                   host=(request.headers.get("X-Agent-Host") or "")[:100] or None,
+                                   snapshot_summary=json.dumps(ss, ensure_ascii=False),
+                                   stats=json.dumps(dict(d.get("stats") or {}, engine="copy"), ensure_ascii=False))
+            database.update_job(job_id, backup_id=bid)
+            _after_backup(g.agent_user["id"])
+            return jsonify({"ok": True, "backup_id": bid})
         if not FILENAME_RE.match(filename):
             raise ApiError(400, "Tên file không hợp lệ", "bad_filename")
         path = os.path.join(user_dir(g.agent_user["id"]), filename)
@@ -785,6 +1087,54 @@ def create_app(start_scheduler=False):
         database.update_job(job_id, backup_id=bid)
         _after_backup(g.agent_user["id"])
         return jsonify({"ok": True, "backup_id": bid})
+
+    @app.post("/api/jobs/<int:job_id>/net_profile")
+    @agent_auth
+    def api_net_profile(job_id):
+        j = _agent_job(job_id)
+        if j["job_type"] != "net_capture":
+            raise ApiError(400, "Job không phải chụp profile", "bad_job")
+        p = _loads(j.get("params"), {}) or {}
+        d = request.get_json(silent=True) or {}
+        host = (request.headers.get("X-Agent-Host") or "")[:100] or None
+        prof = netstore.get_profile(int(p.get("profile_id") or 0)) if p.get("profile_id") else None
+        try:
+            if prof and prof["user_id"] == g.agent_user["id"]:
+                pid = netstore.save_profile(g.agent_user["id"], prof["name"], d.get("state"), "capture", host=host,
+                                            profile_id=prof["id"])
+            else:
+                pid = netstore.save_profile(g.agent_user["id"], p.get("name") or "Profile", d.get("state"), "capture",
+                                            p.get("description") or "", host=host)
+        except netstore.InputError as e:
+            raise ApiError(400, str(e), "bad_input") from None
+        return jsonify({"ok": True, "profile_id": pid, "name": netstore.get_profile(pid)["name"]})
+
+    def _agent_router_job(job_id, types):
+        j = _agent_job(job_id)
+        if j["job_type"] not in types:
+            raise ApiError(400, "Job không phải việc router", "bad_job")
+        p = _loads(j.get("params"), {}) or {}
+        r = netstore.get_router(int(p.get("router_id") or 0))
+        if not r or r["user_id"] != g.agent_user["id"]:
+            raise ApiError(404, "Thiết bị router đã bị xoá", "not_found")
+        return r
+
+    @app.post("/api/jobs/<int:job_id>/router_info")
+    @agent_auth
+    def api_router_info(job_id):
+        r = _agent_router_job(job_id, ("router_test", "router_backup", "router_restore"))
+        netstore.set_router_seen(r["id"], (request.get_json(silent=True) or {}).get("info"))
+        return jsonify({"ok": True})
+
+    @app.post("/api/jobs/<int:job_id>/router_done")
+    @agent_auth
+    def api_router_done(job_id):
+        r = _agent_router_job(job_id, ("router_backup",))
+        try:
+            bid = netstore.save_router_backup(g.agent_user["id"], r["id"], request.get_json(silent=True) or {})
+        except (netstore.InputError, ValueError) as e:
+            raise ApiError(400, str(e), "bad_input") from None
+        return jsonify({"ok": True, "router_backup_id": bid})
 
     # ---------------------------------------------------------------- webhook thong bao (tuan 6)
     # python -m core verify|backup --notify-url http://127.0.0.1:5000/api/notify?token=<AGENT_TOKEN>

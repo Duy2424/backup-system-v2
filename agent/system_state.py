@@ -18,13 +18,14 @@ import json
 import logging
 import platform
 
-from agent import network_advanced
+from agent import network_advanced, router_win
 from agent.winexec import IS_WINDOWS, run_cmd, run_ps, safe_arg
 
 log = logging.getLogger("agent.system")
 HOSTS_PATH = r"C:\Windows\System32\drivers\etc\hosts"
 
-NETWORK_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "defender"]
+NETWORK_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "defender",
+                      "router", "wifi", "proxy"]
 
 
 # ===================================================================== ghi nhan
@@ -253,6 +254,8 @@ def capture_system_state(components=None):
         na["port_proxy"] = network_advanced.parse_portproxy(data.get("portproxy_text") or "")
     if na:
         state["network_advanced"] = na
+    # router / wifi / proxy (gop y cua thay): 1 tien trinh PowerShell rieng, chi khi duoc chon
+    state.update(router_win.capture(comps))
     return state
 
 
@@ -362,6 +365,8 @@ def restore_system_state(state):
             log.error("Khoi phuc %s loi: %s", label, e)
     if state.get("network_advanced"):
         network_advanced.restore_network_advanced(state["network_advanced"])
+    if any(k in state for k in router_win.COMPONENTS):
+        router_win.restore(state)
 
 
 def compare_system_state(backup_state, current_state):
@@ -394,6 +399,7 @@ def compare_system_state(backup_state, current_state):
     if backup_state.get("network_advanced") and current_state.get("network_advanced"):
         diffs += network_advanced.compare_network_advanced(backup_state["network_advanced"],
                                                            current_state["network_advanced"])
+    diffs += router_win.compare(backup_state, current_state)
     return diffs
 
 

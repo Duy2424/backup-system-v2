@@ -23,7 +23,7 @@ import requests  # noqa: E402
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from shared.text import vn_int, vn_mb, vn_num  # noqa: E402
-from agent import backup_logic, folder_browser, restore_logic  # noqa: E402
+from agent import backup_logic, file_copy, folder_browser, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
 log = logging.getLogger("agent")
@@ -57,8 +57,18 @@ class ServerApi:
             return {}
 
     def backup_done(self, job_id, payload):
-        r = self.s.post(f"{self.url}/api/jobs/{job_id}/backup_done", json=payload, timeout=30)
-        r.raise_for_status()
+        self.post(job_id, "backup_done", payload)
+
+    def post(self, job_id, action, payload, timeout=60):
+        """Gui ket qua cua job len server (net_profile, router_info, router_done...)."""
+        r = self.s.post(f"{self.url}/api/jobs/{job_id}/{action}", json=payload, timeout=timeout)
+        if not r.ok:
+            try:
+                msg = r.json().get("message") or r.text
+            except ValueError:
+                msg = r.text
+            raise RuntimeError(f"Server từ chối ({r.status_code}): {msg[:300]}")
+        return r.json()
 
 
 class Reporter:
@@ -89,9 +99,9 @@ def v2_engine():
     return _v2
 
 
-def handle_backup(api, job):
+def _legacy_backup(api, job, rep):
+    """Cach truoc gop y: file dong goi chung vao .bkup (v1) hoac kho v2."""
     user, params = job["_user"], job.get("params") or {}
-    rep = Reporter(api, job["id"])
     if config.ENGINE == "v2":
         from core.anomaly import AnomalyDetected
         try:
@@ -114,11 +124,70 @@ def handle_backup(api, job):
             f"{vn_num(s['seconds'])} giây" + (f", bỏ qua {s['skipped']} file" if s["skipped"] else ""))
 
 
+def _scaled(rep, start, end):
+    """Tien do cua 1 phan viec (0-100) -> doan [start, end] cua ca job."""
+    return lambda p, m: rep(start + (end - start) * min(max(p, 0), 100) / 100, m)
+
+
+def handle_backup(api, job):
+    """
+    Gop y cua thay: thanh phan "files" khong con dong goi .bkup - agent CHEP nguyen file/thu muc ra noi nguoi dung
+    chon (thay the ban cu hoac luu ban moi). Cac thanh phan cau hinh mang/he thong van vao .bkup (hoac kho v2).
+    """
+    user, params = job["_user"], job.get("params") or {}
+    rep = Reporter(api, job["id"])
+    comps = list(params.get("components") or config.BACKUP_COMPONENTS)
+    if "files" in comps and not params.get("dest"):
+        # Job khong co noi luu (lich tao truoc ban nay, CLI/dien tap v2): giu cach cu, file vao .bkup / kho v2
+        return _legacy_backup(api, job, rep)
+    sys_comps = [c for c in comps if c != "files"]
+    full = set(comps) >= set(config.BACKUP_COMPONENTS)
+    msgs = []
+    if "files" in comps:
+        t0 = time.perf_counter()
+        r = file_copy.copy_to_destination(params.get("paths") or [], params["dest"], params.get("copy_mode") or "replace",
+                                          progress_cb=_scaled(rep, 0, 60 if sys_comps else 99))
+        secs = time.perf_counter() - t0
+        api.backup_done(job["id"], {"engine": "copy", "copy": r, "components": ["files"],
+                                    "stats": {"seconds": round(secs, 2), "files": r["files"], "bytes_source": r["bytes"],
+                                              "skipped": len(r["skipped"])}})
+        replaced = sum(1 for it in r["items"] if it["replaced"])
+        msgs.append(f"Chép {vn_int(r['files'])} file ({vn_mb(r['bytes'])}) vào {r['dest']}"
+                    + (f", thay thế {replaced} bản cũ" if replaced else "")
+                    + (f", bỏ qua {len(r['skipped'])} file không đọc được" if r["skipped"] else ""))
+    if not sys_comps:
+        return "Sao lưu xong: " + msgs[0]
+    rep_sys = _scaled(rep, 60, 100) if "files" in comps else rep
+    if config.ENGINE == "v2":
+        from core.anomaly import AnomalyDetected
+        try:
+            payload = v2_engine().backup(None, sys_comps, progress_cb=rep_sys)
+        except AnomalyDetected as e:
+            raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không gửi gì lên kho: {'; '.join(e.report['reasons'])}") from None
+        api.backup_done(job["id"], payload)
+        s = payload["stats"]
+        msgs.append(f"cấu hình hệ thống lên kho v2 (mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
+                    f"gửi {vn_mb(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây)")
+        return "Sao lưu xong: " + "; ".join(msgs)
+    result = backup_logic.perform_backup(user, components=sys_comps, progress_cb=rep_sys, full=full)
+    api.backup_done(job["id"], {
+        "filename": result["filename"], "size": result["size"], "sha256": result["sha256"],
+        "snapshot_summary": result["snapshot_summary"], "stats": result["stats"],
+        "paths": [], "components": result["components"],
+    })
+    s = result["stats"]
+    msgs.append(f"cấu hình hệ thống ({len(sys_comps)} thành phần{', kèm SQL + Registry' if full else ''}) "
+                f"vào {result['filename']}, gửi {vn_mb(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
+    return "Sao lưu xong: " + "; ".join(msgs)
+
+
 def handle_restore(api, job):
     user, params = job["_user"], job.get("params") or {}
     if not params.get("filename"):
         raise ValueError("Job khôi phục thiếu tên file")
     rep = Reporter(api, job["id"])
+    if params["filename"].startswith("copy_"):
+        return _restore_copy(params, rep)
     from agent.v2_engine import is_v2_name
     if is_v2_name(params["filename"]):
         r = v2_engine().restore(params["filename"], params, progress_cb=rep)
@@ -144,6 +213,137 @@ def handle_restore(api, job):
     if res["system_diffs"]:
         msg += f"; cấu hình hệ thống khác {len(res['system_diffs'])} mục"
     return msg
+
+
+def _restore_copy(params, rep):
+    """Ban sao luu kieu sao chep: chep nguoc tu noi luu ve vi tri goc (hoac thu muc khac)."""
+    items = params.get("copy_items") or []
+    if not items:
+        raise ValueError("Bản sao lưu không có danh sách mục đã chép")
+    s = file_copy.restore_copies(items, target_dir=params.get("target_dir") or None,
+                                 delete_extra=bool(params.get("delete_extra")), dry_run=bool(params.get("dry_run")),
+                                 progress_cb=rep)
+    if len(s["missing"]) == len(items):
+        raise FileNotFoundError("Không còn bản sao nào ở nơi lưu: " + ", ".join(s["missing"][:3]))
+    head = "Chạy thử" if params.get("dry_run") else "Khôi phục xong"
+    msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
+           f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, giữ nguyên {s['unchanged']}")
+    if s["missing"]:
+        msg += f"; không tìm thấy bản sao: {', '.join(s['missing'][:3])}"
+    return msg
+
+
+# ===================================================================== mang: profile + router (gop y cua thay)
+
+def handle_net_capture(api, job):
+    """Chup cau hinh mang hien tai cua may nay thanh 1 profile (luu tren server)."""
+    from agent import system_state
+    params = job.get("params") or {}
+    rep = Reporter(api, job["id"])
+    comps = params.get("components") or []
+    rep(10, f"Đang ghi nhận cấu hình mạng: {', '.join(comps)}", force=True)
+    state = system_state.capture_system_state(comps)
+    state.pop("wifi", None)
+    rep(80, "Đang lưu profile lên server…", force=True)
+    r = api.post(job["id"], "net_profile", {"state": state})
+    ads = state.get("adapters") or []
+    return (f"Đã {'chụp lại' if params.get('profile_id') else 'lưu'} profile '{r.get('name')}': {len(ads)} card mạng"
+            + (f" ({', '.join(a['name'] for a in ads[:3])})" if ads else ""))
+
+
+def handle_net_apply(api, job):
+    """Ap 1 profile: so voi cau hinh hien tai -> chi chay buoc KHAC BIET. dry_run = chi hien ke hoach."""
+    from agent import netplan, system_state
+    params = job.get("params") or {}
+    rep = Reporter(api, job["id"])
+    state = job.get("_profile") or {}
+    only = params.get("components") or state.get("components") or None
+    rep(10, "Đang đọc cấu hình hiện tại để so sánh…", force=True)
+    current = system_state.capture_system_state(only)
+    steps, warnings = netplan.build_plan(state, current, params.get("map") or {}, only)
+    plan_text = netplan.render(steps, warnings)
+    name = params.get("profile_name") or "?"
+    if params.get("dry_run"):
+        api.update(job["id"], result=plan_text)
+        return (f"Chạy thử profile '{name}': {len(steps)} bước sẽ áp"
+                + (f", {len(warnings)} cảnh báo" if warnings else "") + " - xem chi tiết kế hoạch")
+    if not steps:
+        api.update(job["id"], result=plan_text)
+        return f"Profile '{name}': máy đã đúng như profile, không cần thay đổi"
+    logs = []
+    head = f"Đã áp profile '{name}': {len(steps)} bước" + (f", {len(warnings)} cảnh báo" if warnings else "")
+    early = any(st.kind == "adapter" for st in steps)
+    if early:
+        # doi IP co the cat ket noi toi server -> bao xong TRUOC (giong khoi phuc)
+        api.update(job["id"], status="completed", progress=100, message=head, completed=True, result=plan_text)
+    else:
+        rep(50, f"Đang áp {len(steps)} bước…", force=True)
+    netplan.apply(steps, log=logs.append)
+    errors = [l for l in logs if "LỖI" in l]
+    final = plan_text + "\n\n--- Kết quả ---\n" + "\n".join(logs)
+    # job da ket thuc (early) thi phai kem status de server con nhan ket qua; chua ket thuc thi chi gui ket qua
+    api.update(job["id"], **({"status": "completed"} if early else {}), result=final)
+    if errors:
+        raise RuntimeError(f"{len(errors)} bước lỗi: " + "; ".join(errors[:3]))
+    return head
+
+
+def _router_conn(job):
+    conn = dict(job.get("_router") or {})
+    if not conn.get("host"):
+        raise ValueError("Thiếu thông tin kết nối router")
+    return conn
+
+
+def handle_router_test(api, job):
+    from agent import mikrotik
+    rep = Reporter(api, job["id"])
+    conn = _router_conn(job)
+    rep(20, f"Đang kết nối SSH {conn['host']}:{conn.get('port', 22)}…", force=True)
+    with mikrotik.MikroTik(**conn) as r:
+        info = r.info()
+    api.post(job["id"], "router_info", {"info": info})
+    return (f"Kết nối được router '{info['identity']}' - RouterOS {info['version']}, {info['board']} "
+            f"({info['architecture']}), chạy {info['uptime']}")
+
+
+def handle_router_backup(api, job):
+    from agent import mikrotik
+    params = job.get("params") or {}
+    rep = Reporter(api, job["id"])
+    conn = _router_conn(job)
+    rep(5, f"Đang kết nối SSH {conn['host']}:{conn.get('port', 22)}…", force=True)
+    res = mikrotik.backup(conn, want_binary=params.get("binary", True) is not False, progress=lambda p, m: rep(p, m, force=True))
+    rep(90, "Đang gửi bản sao lưu router về kho…", force=True)
+    api.post(job["id"], "router_done", res, timeout=300)
+    info = res["info"]
+    nbin = len(res["binary_b64"]) * 3 // 4
+    return (f"Sao lưu router '{info['identity']}' (RouterOS {info['version']}) xong: "
+            f"cấu hình {vn_int(res['rsc'].count(chr(10)))} dòng"
+            + (f" + file .backup {vn_mb(nbin) if nbin >= 1048576 else f'{vn_num(nbin / 1024, 1)} KB'}" if nbin else ""))
+
+
+def handle_router_restore(api, job):
+    import base64
+    from agent import mikrotik
+    params = job.get("params") or {}
+    rep = Reporter(api, job["id"])
+    conn, payload = _router_conn(job), job.get("_payload") or {}
+    rep(10, f"Đang kết nối SSH {conn['host']}:{conn.get('port', 22)}…", force=True)
+    with mikrotik.MikroTik(**conn) as r:
+        if params.get("mode") == "binary":
+            rep(40, "Đang tải file .backup lên router và nạp (router sẽ khởi động lại)…", force=True)
+            out = r.load_backup(base64.b64decode(payload.get("binary_b64") or ""))
+        else:
+            rep(40, "Đang tải script .rsc lên router và chạy /import…", force=True)
+            out = r.import_rsc(payload.get("rsc") or "")
+    api.update(job["id"], result=out[-60000:])
+    low = out.lower()
+    if params.get("mode") != "binary" and ("failure" in low or "error" in low) and "successfully" not in low:
+        raise RuntimeError("Router báo lỗi khi nhập script: " + out.strip().splitlines()[-1][:300])
+    if params.get("mode") == "binary":
+        return "Đã nạp bản .backup - router đang khởi động lại, chờ 1-2 phút rồi bấm Kiểm tra kết nối"
+    return "Đã nhập script .rsc vào router (gộp với cấu hình hiện có) - xem kết quả chi tiết"
 
 
 def _need_v2():
@@ -179,7 +379,9 @@ def handle_check(api, job):
     return msg + " - toàn vẹn"
 
 
-HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle_verify, "check": handle_check}
+HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle_verify, "check": handle_check,
+            "net_capture": handle_net_capture, "net_apply": handle_net_apply,
+            "router_test": handle_router_test, "router_backup": handle_router_backup, "router_restore": handle_router_restore}
 
 
 def run_job(api, job):

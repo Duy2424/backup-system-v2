@@ -142,6 +142,9 @@ export const COMPONENTS = {
   route: { label: "Định tuyến tĩnh", desc: "Persistent route", group: "net" },
   portproxy: { label: "Port proxy", desc: "Chuyển tiếp cổng netsh", group: "net" },
   defender: { label: "Windows Defender", desc: "Trạng thái bảo vệ thời gian thực", group: "sys" },
+  router: { label: "Máy làm router", desc: "IP forwarding, NAT, ARP tĩnh, route IPv4 + IPv6 theo card", group: "net" },
+  wifi: { label: "Wi-Fi", desc: "Các profile Wi-Fi đã lưu (kèm mật khẩu)", group: "net" },
+  proxy: { label: "Proxy", desc: "Proxy WinHTTP và proxy người dùng", group: "net" },
 };
 export const ALL_COMPONENTS = Object.keys(COMPONENTS);
 export const compLabel = (c) => (COMPONENTS[c] ? COMPONENTS[c].label : c);
@@ -153,7 +156,11 @@ export const JOB_STATUS = {
   failed: { label: "Thất bại", cls: "err", icon: "err" },
   cancelled: { label: "Đã huỷ", cls: "", icon: "stop" },
 };
-export const JOB_TYPE = { backup: "Sao lưu", restore: "Khôi phục", verify: "Khôi phục thử", check: "Kiểm tra kho" };
+export const JOB_TYPE = {
+  backup: "Sao lưu", restore: "Khôi phục", verify: "Khôi phục thử", check: "Kiểm tra kho",
+  net_capture: "Chụp profile mạng", net_apply: "Áp profile mạng",
+  router_test: "Kiểm tra router", router_backup: "Sao lưu router", router_restore: "Khôi phục router",
+};
 
 export function statusPill(status) {
   const s = JOB_STATUS[status] || { label: status, cls: "", icon: "info" };
@@ -166,6 +173,12 @@ export function jobTitle(j) {
   if (j.type === "restore") return j.params && j.params.dry_run ? "Chạy thử khôi phục" : "Khôi phục";
   if (j.type === "verify") return j.params && j.params.schedule_id ? "Khôi phục thử theo lịch" : "Khôi phục thử";
   if (j.type === "check") return "Kiểm tra kho";
+  const p = j.params || {};
+  if (j.type === "net_capture") return `Chụp profile “${p.name || ""}”`;
+  if (j.type === "net_apply") return `${p.dry_run ? "Chạy thử" : "Áp"} profile “${p.profile_name || ""}”`;
+  if (j.type === "router_test") return `Kiểm tra router ${p.router_name || ""}`;
+  if (j.type === "router_backup") return `Sao lưu router ${p.router_name || ""}`;
+  if (j.type === "router_restore") return `Khôi phục router ${p.router_name || ""}`;
   return j.params && j.params.schedule_id ? "Sao lưu theo lịch" : "Sao lưu";
 }
 
@@ -272,7 +285,7 @@ export function rpoPill(status, { large = false } = {}) {
 export const EVENT_LEVEL = { ok: "Thành công", info: "Thông tin", warn: "Cảnh báo", err: "Lỗi" };
 export const EVENT_KIND = {
   backup: "Sao lưu", restore: "Khôi phục", anomaly: "Bất thường", verify: "Khôi phục thử", rpo: "RPO", kho: "Kho",
-  test: "Tin thử", telegram: "Telegram", prune: "Dọn kho", verify_sql: "CSDL",
+  test: "Tin thử", telegram: "Telegram", prune: "Dọn kho", verify_sql: "CSDL", router: "Router", network: "Mạng",
 };
 export const ACK = { binh_thuong: "Bình thường", su_co: "Sự cố" };
 export const fmtRatio = (r) => (r == null ? "–" : `${nf1.format(r)}×`);

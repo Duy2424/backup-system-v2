@@ -19,7 +19,12 @@ function crumbsOf(path) {
   return out;
 }
 
-export function pickFolder({ title = "Chọn thư mục trên máy agent", initial = "" } = {}) {
+// mode "file": hien ca file, bam vao file la chon file do (van chon duoc thu muc bang nut duoi).
+export function pickFile(opts = {}) {
+  return pickFolder({ title: "Chọn file hoặc thư mục trên máy agent", ...opts, mode: "file" });
+}
+
+export function pickFolder({ title = "Chọn thư mục trên máy agent", initial = "", mode = "folder" } = {}) {
   return new Promise((resolve) => {
     let current = initial || "";
     let chosen = null;
@@ -63,13 +68,17 @@ export function pickFolder({ title = "Chọn thư mục trên máy agent", initi
         const data = await api(`/api/ui/fs/list?path=${encodeURIComponent(path)}`, { signal: ctrl.signal });
         if (data.error) throw new Error(data.error);
         const folders = data.folders || [];
-        if (!folders.length) {
+        const files = mode === "file" ? (data.files || []) : [];
+        if (!folders.length && !files.length) {
           list.replaceChildren(h("div", { class: "picker-msg", text: "Không có thư mục con. Bấm “Chọn thư mục này” để dùng thư mục hiện tại." }));
           return;
         }
         list.replaceChildren(...folders.map((f) =>
           h("button", { type: "button", role: "listitem", onclick: () => load(f.path), title: f.path },
-            icon(f.is_drive ? "drive" : "folder"), h("span", { class: "truncate", text: f.name }))));
+            icon(f.is_drive ? "drive" : "folder"), h("span", { class: "truncate", text: f.name }))),
+          ...files.map((f) => h("button", { type: "button", role: "listitem", class: "is-file", title: `Chọn file ${f.path}`,
+            onclick: () => { chosen = f.path; dlg.close(); } },
+            icon("file"), h("span", { class: "truncate", text: f.name }))));
       } catch (e) {
         if (e.name === "AbortError") return;
         list.replaceChildren(h("div", { class: "picker-msg" },
