@@ -48,6 +48,9 @@ SQL_BACKUP_TEMP = os.path.join(WORK_DIR, "sql_backups")
 INSTANCE_DIR = _env("BACKUP_INSTANCE_DIR", os.path.join(BASE_DIR, "instance"))
 STORAGE_DIR = _env("BACKUP_STORAGE_DIR", os.path.join(BASE_DIR, "storage"))
 DB_PATH = _env("BACKUP_DB", os.path.join(BASE_DIR, "backup_system.db"))
+DB_SYNC = _env("BACKUP_DB_SYNC", "NORMAL").upper()
+if DB_SYNC not in ("OFF", "NORMAL", "FULL", "EXTRA"):
+    DB_SYNC = "NORMAL"
 
 # ===== SERVER =====
 SERVER_HOST = _env("BACKUP_HOST", "0.0.0.0")
@@ -58,8 +61,18 @@ COOKIE_SECURE = _env("BACKUP_COOKIE_SECURE", "0") == "1"
 MAX_UPLOAD_BYTES = int(_env("BACKUP_MAX_UPLOAD_GB", "64")) * 1024 ** 3
 # agent giu long-poll ~20 giay/lan; im lang lau hon nguong nay -> coi la offline
 AGENT_ONLINE_SECONDS = int(_env("BACKUP_AGENT_ONLINE_SECONDS", "45"))
-# moi agent giu 2 ket noi cho (nhan viec + kenh dieu khien) -> so luong phuc vu phai lon hon 2 x so may
-SERVER_THREADS = int(_env("BACKUP_THREADS", "64"))
+# Suc chua (waitress: moi yeu cau dang xu ly chiem 1 luong; long-poll chiem luong toi ~20 giay):
+#  - agent moi khi ranh giu 1 long-poll (nhan viec + kenh dieu khien chung), dang chay viec thi giu kenh dieu khien;
+#    agent cu luon giu 2
+#  - CONNECTION_LIMIT: so ket noi TCP mo dong thoi. Windows: select() cua Python toi da 512 socket -> mac dinh 480
+#  - long-poll dong thoi toi da = min(THREADS - max(LONGPOLL_RESERVE, THREADS/8), CONNECTION_LIMIT / 2): phan con
+#    lai luon de danh cho app quan tri / yeu cau ngan; vuot nguong -> agent duoc tra loi ngay (kem job neu co) "thu
+#    lai sau N giay" (503 + Retry-After) - thanh hoi ngan thay vi chiem luong / ket noi. Windows: 240 long-poll;
+#    tren muc do may van chay, chi nhan viec cham hon vai giay. Linux: 448
+#  - luong dang cho chi ngu tren Condition (khong ton CPU): 512 luong ~ 200 MB RAM
+SERVER_THREADS = int(_env("BACKUP_THREADS", "512"))
+LONGPOLL_RESERVE = int(_env("BACKUP_LONGPOLL_RESERVE", "32"))
+CONNECTION_LIMIT = int(_env("BACKUP_CONNECTION_LIMIT", "480" if sys.platform == "win32" else "2000"))
 
 # ===== AGENT =====
 AGENT_CONFIG_FILE = os.path.join(BASE_DIR, "agent", "agent_config.txt")

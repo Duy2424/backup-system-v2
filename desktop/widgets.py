@@ -1,10 +1,14 @@
 """Thanh phan giao dien dung chung: the, nhan trang thai, bang, thong bao noi, hop xac nhan, trang thai rong."""
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+import difflib
+from contextlib import contextmanager
+
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QFrame,
                                QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
-                               QProgressBar, QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate,
+                               QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from desktop import fmt, icons, theme
 
@@ -106,22 +110,58 @@ class Pill(QLabel):
         theme.repolish(self)
 
 
+class Lazy(tuple):
+    """O bang ve bang CellDelegate (khong tao QWidget): Lazy(("pill", text, kind, tip)) | Lazy(("bar", value, kind,
+    width)). Bang hang nghin dong ve, lam moi va cuon nhanh; o khong doi thi khong ve lai."""
+
+
+def pill_cell(text, kind="", tip=None):
+    return Lazy(("pill", str(text), kind or "", tip or ""))
+
+
+def bar_cell(value, kind=None, width=110):
+    return Lazy(("bar", int(value or 0), kind or "", width))
+
+
+def _job_status(status):
+    return fmt.JOB_STATUS.get(status, (status, ""))
+
+
+def _rpo(status):
+    return fmt.RPO.get(status or "do", fmt.RPO["do"])
+
+
+def _agent_state(a):
+    if a.get("disabled"):
+        return "Đã khoá", "warn"
+    if a.get("online"):
+        return "Trực tuyến", "ok"
+    return "Ngoại tuyến", ""
+
+
 def job_pill(status):
-    text, kind = fmt.JOB_STATUS.get(status, (status, ""))
-    return Pill(text, kind)
+    return Pill(*_job_status(status))
+
+
+def job_pill_cell(status):
+    return pill_cell(*_job_status(status))
 
 
 def rpo_pill(status, large=False):
-    text, kind = fmt.RPO.get(status or "do", fmt.RPO["do"])
+    text, kind = _rpo(status)
     return Pill(text, kind, large)
 
 
+def rpo_pill_cell(status):
+    return pill_cell(*_rpo(status))
+
+
 def agent_pill(a):
-    if a.get("disabled"):
-        return Pill("Đã khoá", "warn")
-    if a.get("online"):
-        return Pill("Trực tuyến", "ok")
-    return Pill("Ngoại tuyến", "")
+    return Pill(*_agent_state(a))
+
+
+def agent_pill_cell(a):
+    return pill_cell(*_agent_state(a))
 
 
 # --- the (card)
@@ -293,8 +333,87 @@ def scroll(widget):
     return sa
 
 
+def fill_combo(combo, items, select=...):
+    """items: [(nhan, du_lieu)]. Chi dung lai danh sach khi no thuc su doi (lam moi dinh ky khong dong menu dang mo,
+    khong lam mat lua chon). select: du lieu can chon (mac dinh giu lua chon hien tai). Tra ve True neu da dung lai."""
+    cur = combo.currentData() if select is ... else select
+    old = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
+    changed = old != list(items)
+    combo.blockSignals(True)
+    if changed:
+        combo.clear()
+        for text, data in items:
+            combo.addItem(text, data)
+    combo.setCurrentIndex(max(combo.findData(cur), 0))
+    combo.blockSignals(False)
+    return changed
+
+
 # --- bang
 CELL_PAD = 16  # QTableView::item padding trai + phai trong theme.QSS
+CELL_ROLE = Qt.UserRole + 41  # du lieu o ve bang CellDelegate: ("pill", text, kind, tip) | ("bar", value, kind, width)
+PILL_FONT_PT, PILL_PAD_X, PILL_PAD_Y = 9, 9, 2  # nhu #pill trong theme.QSS
+
+
+_PILL_FM = {}  # font goc -> (font nhan, QFontMetrics): khong tao lai moi lan ve / do
+
+
+def _pill_font(base):
+    k = base.key()
+    if k not in _PILL_FM:
+        f = QFont(base)
+        f.setPointSizeF(PILL_FONT_PT)
+        f.setWeight(QFont.DemiBold)
+        _PILL_FM[k] = (f, QFontMetrics(f))
+    return _PILL_FM[k]
+
+
+class CellDelegate(QStyledItemDelegate):
+    """Ve nhan trang thai / thanh tien do thang trong o bang, cung mau voi Pill / progress() - truoc day moi o la 1
+    QWidget (hang nghin widget, bang 1000 dong dung hinh ~1 giay moi lan ve lai)."""
+
+    def paint(self, p, opt, index):
+        spec = index.data(CELL_ROLE)
+        if not spec:
+            return super().paint(p, opt, index)
+        o = QStyleOptionViewItem(opt)
+        self.initStyleOption(o, index)
+        o.text = ""  # nen o (chon, xen ke dong) do style ve; noi dung ve ben duoi
+        st = o.widget.style() if o.widget is not None else QApplication.style()
+        st.drawControl(QStyle.CE_ItemViewItem, o, p, o.widget)
+        r = QRectF(opt.rect).adjusted(CELL_PAD / 2, 0, -CELL_PAD / 2, 0)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        if spec[0] == "pill":
+            f, fm = _pill_font(opt.font)
+            k = spec[2] if spec[2] in ("ok", "warn", "err", "info") else "idle"
+            h = fm.height() + 2 * PILL_PAD_Y
+            box = QRectF(r.left(), r.center().y() - h / 2, min(fm.horizontalAdvance(spec[1]) + 2 * PILL_PAD_X + 1,
+                                                                 r.width()), h)
+            p.setBrush(QColor(theme.color(k + "-bg")))
+            p.drawRoundedRect(box, h / 2, h / 2)
+            p.setPen(QColor(theme.color(k)))
+            p.setFont(f)
+            p.drawText(box, Qt.AlignCenter, fm.elidedText(spec[1], Qt.ElideRight, int(box.width()) - 2 * PILL_PAD_X + 2))
+        else:
+            track = QRectF(r.left(), r.center().y() - 4, min(float(spec[3]), r.width()), 8)
+            p.setBrush(QColor(theme.color("idle-bg")))
+            p.drawRoundedRect(track, 4, 4)
+            v = max(0, min(int(spec[1]), 100))
+            if v:
+                p.setBrush(QColor(theme.color({"ok": "ok", "err": "err"}.get(spec[2], "primary"))))
+                p.drawRoundedRect(QRectF(track.left(), track.top(), max(8.0, track.width() * v / 100), 8), 4, 4)
+        p.restore()
+
+    def sizeHint(self, opt, index):
+        spec = index.data(CELL_ROLE)
+        if not spec:
+            return super().sizeHint(opt, index)
+        if spec[0] == "pill":
+            fm = _pill_font(opt.font)[1]
+            return QSize(fm.horizontalAdvance(spec[1]) + 2 * PILL_PAD_X + 1 + CELL_PAD, fm.height() + 2 * PILL_PAD_Y)
+        return QSize(int(spec[3]) + CELL_PAD, 12)
 
 
 class _Cell(QWidget):
@@ -306,8 +425,23 @@ class _Cell(QWidget):
         return QSize(s.width() + CELL_PAD, s.height())
 
 
+def _sig(c):
+    """Dau van tay cua 1 o de biet o co doi khong (lam moi dinh ky ma du lieu y nguyen -> khong ve lai)."""
+    if isinstance(c, Lazy):
+        return c
+    if isinstance(c, QProgressBar):
+        return ("bar", c.value(), c.property("kind"))
+    if isinstance(c, QLabel):
+        return ("lbl", c.text(), c.property("kind"), c.toolTip())
+    if isinstance(c, QWidget):
+        return ("w", id(c))  # widget khac: khong so sanh duoc -> luon dat lai
+    return c
+
+
 class Table(QTableWidget):
-    """Bang chi doc: cot co ten, dong mang theo id (giu dong dang chon khi lam moi)."""
+    """Bang chi doc: cot co ten, dong mang theo id (giu dong dang chon khi lam moi).
+    Lam moi dinh ky: du lieu khong doi -> khong dung toi bang; chi vai dong doi (tien do...) -> chi ve lai cac dong
+    do; giu vi tri cuon va dong dang chon. Bang hang nghin dong: do rong cot chi tinh tren 100 dong dau."""
     activated_id = Signal(object)
 
     def __init__(self, columns, stretch=None, widths=None):
@@ -326,45 +460,126 @@ class Table(QTableWidget):
         hh.setHighlightSections(False)
         hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
+        hh.setResizeContentsPrecision(100)  # khong do moi dong khi bang lon (ResizeToContents mac dinh do het)
         if stretch is not None:
             hh.setSectionResizeMode(stretch, QHeaderView.Stretch)
         for i, wdt in (widths or {}).items():
             hh.setSectionResizeMode(i, QHeaderView.Interactive)
             self.setColumnWidth(i, wdt)
         self._ids = []
+        self._sigs = []
+        self.setItemDelegate(CellDelegate(self))
         self.cellDoubleClicked.connect(lambda r, _c: self.activated_id.emit(self._ids[r] if r < len(self._ids) else None))
 
     def selected_id(self):
         r = self.currentRow()
         return self._ids[r] if 0 <= r < len(self._ids) and self.selectionModel().hasSelection() else None
 
-    def fill(self, rows):
-        """rows: [(id, [o1, o2, ...])]; o la str | QWidget | (text, tooltip)."""
-        keep = self.selected_id()
+    def _set_cell(self, i, j, c):
+        if self.cellWidget(i, j) is not None:
+            self.removeCellWidget(i, j)
+        if isinstance(c, Lazy):
+            it = QTableWidgetItem(c[1] if c[0] == "pill" else "")
+            it.setData(CELL_ROLE, tuple(c))
+            if c[0] == "pill" and c[3]:
+                it.setToolTip(c[3])
+            self.setItem(i, j, it)
+        elif isinstance(c, QWidget):
+            holder = _Cell()
+            hl = QHBoxLayout(holder)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.addWidget(c)
+            if c.sizePolicy().horizontalPolicy() != QSizePolicy.Expanding:
+                hl.addStretch(1)
+            self.setCellWidget(i, j, holder)
+            self.setItem(i, j, QTableWidgetItem(""))
+        else:
+            text, tip = (c if isinstance(c, tuple) else (c, None))
+            it = QTableWidgetItem("" if text is None else str(text))
+            if tip:
+                it.setToolTip(str(tip))
+            self.setItem(i, j, it)
+
+    @contextmanager
+    def _bulk(self):
+        """Cap nhat nhieu o: tam tat ve va tu do do rong cot. Cot ResizeToContents do lai SAU MOI setItem (~100 dong x
+        so cot lan sizeHint) -> bang 500 dong dang hien ve lai mat ~25 giay; tat roi bat lai = do 1 lan."""
+        hh = self.horizontalHeader()
+        auto = [i for i in range(self.columnCount()) if hh.sectionResizeMode(i) == QHeaderView.ResizeToContents]
+        for i in auto:
+            hh.setSectionResizeMode(i, QHeaderView.Fixed)
         self.setUpdatesEnabled(False)
-        self.clearContents()
-        self.setRowCount(len(rows))
-        self._ids = [r[0] for r in rows]
-        for i, (_rid, cells) in enumerate(rows):
-            for j, c in enumerate(cells):
-                if isinstance(c, QWidget):
-                    holder = _Cell()
-                    hl = QHBoxLayout(holder)
-                    hl.setContentsMargins(0, 0, 0, 0)
-                    hl.addWidget(c)
-                    if c.sizePolicy().horizontalPolicy() != QSizePolicy.Expanding:
-                        hl.addStretch(1)
-                    self.setCellWidget(i, j, holder)
-                    self.setItem(i, j, QTableWidgetItem(""))
-                else:
-                    text, tip = (c if isinstance(c, tuple) else (c, None))
-                    it = QTableWidgetItem("" if text is None else str(text))
-                    if tip:
-                        it.setToolTip(str(tip))
-                    self.setItem(i, j, it)
-        if keep is not None and keep in self._ids:
-            self.selectRow(self._ids.index(keep))
-        self.setUpdatesEnabled(True)
+        # chen / xoa dong phia tren dong dang chon lam no doi vi tri -> itemSelectionChanged moi lan; trang dung lai
+        # khung chi tiet moi lan (do: 33 lan ~6 ms trong 1 lan lam moi). fill() bao 1 lan o cuoi neu that su doi.
+        blocked = self.blockSignals(True)
+        try:
+            yield
+        finally:
+            self.blockSignals(blocked)
+            for i in auto:
+                hh.setSectionResizeMode(i, QHeaderView.ResizeToContents)
+            self.setUpdatesEnabled(True)
+
+    def _sel_state(self):
+        sid = self.selected_id()
+        return sid, (self._sigs[self._ids.index(sid)] if sid is not None else None)
+
+    def _sel_notify(self, before):
+        """Dong dang chon doi (dong khac, het chon, hay noi dung dong do doi) -> bao 1 lan."""
+        if self._sel_state() != before:
+            self.itemSelectionChanged.emit()
+
+    def fill(self, rows):
+        """rows: [(id, [o1, o2, ...])]; o la str | (text, tooltip) | Lazy (pill_cell / bar_cell - nen dung cho bang
+        lam moi dinh ky) | QWidget. Tra ve so dong da ve lai.
+        Lam moi: so dong cu / moi theo id - dong moi chen vao, dong mat di bi xoa, dong doi noi dung ve lai, dong y
+        nguyen khong dung toi (ban sao luu moi o dau bang 500 dong: ve 1 dong, khong ve lai 500)."""
+        ids = [r[0] for r in rows]
+        sigs = [tuple(_sig(c) for c in cells) for _rid, cells in rows]
+        before = self._sel_state()
+        if self._ids and len(set(ids)) == len(ids):
+            ops = difflib.SequenceMatcher(None, self._ids, ids, autojunk=False).get_opcodes()
+            work = sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")  # xoa + chen
+            work += sum(1 for tag, i1, i2, j1, _j2 in ops if tag == "equal"
+                        for k in range(i2 - i1) if sigs[j1 + k] != self._sigs[i1 + k])
+            if work <= max(20, len(rows) // 4):
+                if work:
+                    with self._bulk():
+                        self._patch(ops, rows, sigs)
+                self._ids, self._sigs = ids, sigs
+                self._sel_notify(before)
+                return work
+        keep = self.selected_id()
+        scroll = self.verticalScrollBar().value()
+        with self._bulk():
+            self.clearContents()
+            self.setRowCount(len(rows))
+            self._ids, self._sigs = ids, sigs
+            for i, (_rid, cells) in enumerate(rows):
+                self._set_row(i, cells)
+            if keep is not None and keep in self._ids:
+                self.selectRow(self._ids.index(keep))
+        self.verticalScrollBar().setValue(scroll)
+        self._sel_notify(before)
+        return len(rows)
+
+    def _patch(self, ops, rows, sigs):
+        """Ap thay doi theo id: tu duoi len (chi so dong phia tren chua doi)."""
+        for tag, i1, i2, j1, j2 in reversed(ops):
+            if tag == "equal":
+                for k in range(i2 - i1):
+                    if sigs[j1 + k] != self._sigs[i1 + k]:
+                        self._set_row(i1 + k, rows[j1 + k][1])
+                continue
+            for _ in range(i2 - i1):
+                self.removeRow(i1)
+            for k in range(j2 - j1):
+                self.insertRow(i1 + k)
+                self._set_row(i1 + k, rows[j1 + k][1])
+
+    def _set_row(self, i, cells):
+        for j, c in enumerate(cells):
+            self._set_cell(i, j, c)
 
 
 # --- thong bao noi goc duoi phai

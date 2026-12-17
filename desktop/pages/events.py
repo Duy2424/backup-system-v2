@@ -3,7 +3,7 @@ from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QSplitter, QVBoxLa
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import Card, EmptyState, Pill, Table, button, hline, kv_grid, label, scroll
+from desktop.widgets import Card, EmptyState, Pill, Table, button, hline, kv_grid, label, pill_cell, scroll
 
 
 class EventsPage(Page):
@@ -60,9 +60,10 @@ class EventsPage(Page):
         for e in self.events:
             lvl, lk = fmt.EVENT_LEVEL.get(e.get("level"), (e.get("level"), ""))
             ack = fmt.ACK.get(e.get("ack")) if e.get("ack") else ("Chờ xác nhận" if e.get("level") in ("warn", "err") else "–")
-            rows.append((e["id"], [(fmt.fmt_relative(e.get("created_at")), fmt.fmt_date(e.get("created_at"))), Pill(lvl, lk),
-                                   fmt.EVENT_KIND.get(e.get("kind"), e.get("kind")), (e.get("title"), e.get("message")),
-                                   Pill(ack, "warn") if ack == "Chờ xác nhận" else ack]))
+            rows.append((e["id"], [(fmt.fmt_relative(e.get("created_at")), fmt.fmt_date(e.get("created_at"))),
+                                   pill_cell(lvl, lk), fmt.EVENT_KIND.get(e.get("kind"), e.get("kind")),
+                                   (e.get("title"), e.get("message")),
+                                   pill_cell(ack, "warn") if ack == "Chờ xác nhận" else ack]))
         self.table.fill(rows)
         self.count.setText(f"{d.get('alerts_open') or 0} cảnh báo chưa xác nhận")
         self.table.setVisible(bool(rows))

@@ -3,8 +3,8 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from desktop import fmt, theme
 from desktop.pages.base import Page
-from desktop.widgets import (Banner, Card, EmptyState, Pill, StatTile, Table, agent_pill, button, label, progress,
-                             rpo_pill)
+from desktop.widgets import (Banner, Card, EmptyState, Pill, StatTile, Table, agent_pill_cell, button, label, pill_cell,
+                             progress, rpo_pill_cell)
 
 
 def job_card(j, on_cancel=None):
@@ -159,8 +159,8 @@ class OverviewPage(Page):
             a = by_id.get(m.get("agent_id")) or {"online": m.get("online"), "disabled": m.get("disabled")}
             cur = a.get("current_job")
             rows.append((m.get("agent_id"), [
-                (m.get("name"), f"{m.get('hostname')} · {m.get('ip') or ''}"), agent_pill(a),
-                rpo_pill((m.get("rpo") or {}).get("status")),
+                (m.get("name"), f"{m.get('hostname')} · {m.get('ip') or ''}"), agent_pill_cell(a),
+                rpo_pill_cell((m.get("rpo") or {}).get("status")),
                 (fmt.fmt_relative(m.get("last_backup")), (m.get("rpo") or {}).get("message")),
                 f"Tác vụ #{cur}" if cur else "–"]))
         self.machines.fill(rows)
@@ -187,7 +187,7 @@ class OverviewPage(Page):
         ev_rows = []
         for e in d.get("events") or []:
             lvl, lk = fmt.EVENT_LEVEL.get(e.get("level"), (e.get("level"), ""))
-            ev_rows.append((e["id"], [fmt.fmt_relative(e.get("created_at")), Pill(lvl, lk),
+            ev_rows.append((e["id"], [fmt.fmt_relative(e.get("created_at")), pill_cell(lvl, lk),
                                       fmt.EVENT_KIND.get(e.get("kind"), e.get("kind")),
                                       (e.get("title"), e.get("message"))]))
         self.events.fill(ev_rows)

@@ -1,15 +1,21 @@
 """
 Kenh dieu khien nguoc server <-> agent (khong can mo cong tren may agent).
 
-Agent luon giu mot long-poll GET /api/agent/rpc?wait=20. Khi app quan tri can hoi may do (duyet thu muc,
-thong tin he thong...), server dat yeu cau vao hang doi cua dung may; agent nhan, xu ly, POST ket qua ve.
-Ca hai chieu deu do AGENT mo ket noi ra -> chay duoc qua NAT, tuong lua, Tailscale.
+Agent giu long-poll toi server. Khi app quan tri can hoi may do (duyet thu muc, thong tin he thong...), server dat
+yeu cau vao hang doi cua DUNG may; agent nhan, xu ly, POST ket qua ve. Ca hai chieu deu do AGENT mo ket noi ra ->
+chay duoc qua NAT, tuong lua, Tailscale.
 
-Ngoai ra JobSignal danh thuc cac agent dang cho viec ngay khi co job moi (khong phai cho chu ky poll).
+Danh thuc co dia chi (Wakeups): moi long-poll dang ky dung "khoa" no quan tam - yeu cau dieu khien cua may X, job
+giao cho may X, job khong chi dinh may cua tai khoan U. Tao 1 job / 1 yeu cau chi danh thuc DUNG may can nhan,
+khong lam tram may dang cho cung tinh day va tranh nhau khoa CSDL (thundering herd).
+
+LongPollGate gioi han so long-poll dong thoi (moi long-poll chiem 1 luong cua waitress): luon chua lai luong cho app
+quan tri va cac yeu cau ngan; vuot nguong -> agent duoc tra loi ngay "ban, thu lai sau N giay" thay vi chiem luong.
 """
 import itertools
 import threading
 import time
+from contextlib import contextmanager
 
 RPC_METHODS = ("fs.quick", "fs.list", "sysinfo", "ping")
 
@@ -22,6 +28,79 @@ class RpcTimeout(RuntimeError):
     pass
 
 
+# --- danh thuc co dia chi
+class _Waiter:
+    __slots__ = ("event", "keys")
+
+    def __init__(self, keys):
+        self.event = threading.Event()
+        self.keys = keys
+
+
+class Wakeups:
+    """Khoa: ("rpc", agent_id) | ("job", agent_id) | ("job-user", user_id)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._subs = {}  # khoa -> set(_Waiter)
+
+    def subscribe(self, *keys):
+        w = _Waiter(keys)
+        with self._lock:
+            for k in keys:
+                self._subs.setdefault(k, set()).add(w)
+        return w
+
+    def unsubscribe(self, w):
+        with self._lock:
+            for k in w.keys:
+                s = self._subs.get(k)
+                if s is not None:
+                    s.discard(w)
+                    if not s:
+                        del self._subs[k]
+
+    def notify(self, key):
+        """Danh thuc moi long-poll dang cho khoa nay. Tra ve so long-poll duoc danh thuc."""
+        with self._lock:
+            ws = list(self._subs.get(key, ()))
+        for w in ws:
+            w.event.set()
+        return len(ws)
+
+    def waiting(self):
+        with self._lock:
+            return len({w for s in self._subs.values() for w in s})
+
+
+# --- gioi han long-poll dong thoi
+class LongPollGate:
+    def __init__(self, limit):
+        self.limit = max(0, int(limit))
+        self._lock = threading.Lock()
+        self.active = 0
+        self.peak = 0
+        self.rejected = 0
+
+    def try_enter(self):
+        with self._lock:
+            if self.active >= self.limit:
+                self.rejected += 1
+                return False
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            return True
+
+    def leave(self):
+        with self._lock:
+            self.active = max(0, self.active - 1)
+
+    def stats(self):
+        with self._lock:
+            return {"limit": self.limit, "active": self.active, "peak": self.peak, "rejected": self.rejected}
+
+
+# --- kenh dieu khien
 class _Call:
     __slots__ = ("id", "method", "params", "done", "result", "error", "created")
 
@@ -33,18 +112,20 @@ class _Call:
 
 
 class AgentHub:
-    def __init__(self, connected_ttl=45):
-        self._cv = threading.Condition()
+    def __init__(self, connected_ttl=45, wakeups=None):
+        self.wake = wakeups or Wakeups()
+        self._lock = threading.Lock()
         self._queues = {}  # agent_id -> [ _Call ]
         self._pending = {}  # call id -> (agent_id, _Call)
         self._last_poll = {}  # agent_id -> monotonic luc agent bat dau / ket thuc long-poll gan nhat
-        self._polling = {}  # agent_id -> so long-poll dang mo
+        self._polling = {}  # agent_id -> so long-poll dang mo (nhan duoc yeu cau dieu khien)
+        self._takeover = {}  # agent_id -> dem so lan long-poll nhan viec (rpc=1) bat dau
         self._ids = itertools.count(1)
         self.connected_ttl = connected_ttl
 
     # --- phia app quan tri
     def is_connected(self, agent_id):
-        with self._cv:
+        with self._lock:
             if self._polling.get(agent_id):
                 return True
             t = self._last_poll.get(agent_id)
@@ -57,10 +138,10 @@ class AgentHub:
         if not self.is_connected(agent_id):
             raise AgentUnavailable("Máy chưa mở kênh điều khiển (agent chưa chạy hoặc bản agent cũ)")
         c = _Call(str(next(self._ids)), method, params or {})
-        with self._cv:
+        with self._lock:
             self._queues.setdefault(agent_id, []).append(c)
             self._pending[c.id] = (agent_id, c)
-            self._cv.notify_all()
+        self.wake.notify(("rpc", agent_id))
         try:
             if not c.done.wait(timeout):
                 raise RpcTimeout(f"Máy không trả lời sau {timeout:.0f} giây")
@@ -68,34 +149,72 @@ class AgentHub:
                 raise RuntimeError(c.error)
             return c.result
         finally:
-            with self._cv:
+            with self._lock:
                 self._pending.pop(c.id, None)
-                q = self._queues.get(agent_id) or []
-                if c in q:
+                q = self._queues.get(agent_id)
+                if q and c in q:
                     q.remove(c)
+                if q is not None and not q:
+                    self._queues.pop(agent_id, None)
 
     # --- phia agent
-    def next_call(self, agent_id, wait=20.0):
-        """Long-poll cua agent: tra ve yeu cau ke tiep hoac None sau `wait` giay."""
-        deadline = time.monotonic() + max(0.0, min(float(wait), 30.0))
-        with self._cv:
+    def try_next(self, agent_id):
+        """Lay yeu cau ke tiep cua may (khong cho)."""
+        with self._lock:
+            q = self._queues.get(agent_id)
+            return q.pop(0) if q else None
+
+    @contextmanager
+    def polling(self, agent_id):
+        """Danh dau may dang giu kenh (is_connected) trong suot mot long-poll."""
+        with self._lock:
             self._polling[agent_id] = self._polling.get(agent_id, 0) + 1
             self._last_poll[agent_id] = time.monotonic()
-            try:
+        try:
+            yield
+        finally:
+            with self._lock:
+                n = self._polling.get(agent_id, 1) - 1
+                if n > 0:
+                    self._polling[agent_id] = n
+                else:
+                    self._polling.pop(agent_id, None)
+                self._last_poll[agent_id] = time.monotonic()
+
+    def job_poll_took_over(self, agent_id):
+        """May vua mo long-poll nhan viec co mang yeu cau dieu khien (agent xong viec, ranh lai): long-poll dieu khien
+        rieng cua no khong con can -> tra ve ngay, moi may chi chiem 1 luong luc ranh."""
+        with self._lock:
+            self._takeover[agent_id] = self._takeover.get(agent_id, 0) + 1
+        self.wake.notify(("rpc-yield", agent_id))
+
+    def next_call(self, agent_id, wait=20.0, yield_to_job_poll=False):
+        """Long-poll cua agent: tra ve yeu cau ke tiep hoac None sau `wait` giay.
+        yield_to_job_poll: tra ve None som khi may mo long-poll nhan viec co mang yeu cau dieu khien."""
+        deadline = time.monotonic() + max(0.0, min(float(wait), 30.0))
+        w = self.wake.subscribe(("rpc", agent_id), *((("rpc-yield", agent_id),) if yield_to_job_poll else ()))
+        with self._lock:
+            gen = self._takeover.get(agent_id, 0)
+        try:
+            with self.polling(agent_id):
                 while True:
-                    q = self._queues.get(agent_id)
-                    if q:
-                        return q.pop(0)
+                    w.event.clear()
+                    c = self.try_next(agent_id)
+                    if c:
+                        return c
                     left = deadline - time.monotonic()
                     if left <= 0:
                         return None
-                    self._cv.wait(left)
-            finally:
-                self._polling[agent_id] -= 1
-                self._last_poll[agent_id] = time.monotonic()
+                    if yield_to_job_poll:
+                        with self._lock:
+                            if self._takeover.get(agent_id, 0) != gen:
+                                return None
+                    w.event.wait(left)
+        finally:
+            self.wake.unsubscribe(w)
 
     def deliver(self, agent_id, call_id, result=None, error=None):
-        with self._cv:
+        with self._lock:
             item = self._pending.get(str(call_id))
         if not item or item[0] != agent_id:
             return False
@@ -105,36 +224,28 @@ class AgentHub:
         return True
 
     def forget(self, agent_id):
-        with self._cv:
+        with self._lock:
             self._last_poll.pop(agent_id, None)
-            for c in self._queues.pop(agent_id, []):
-                c.error = "Máy đã bị gỡ"
-                c.done.set()
+            self._takeover.pop(agent_id, None)
+            calls = self._queues.pop(agent_id, [])
+        for c in calls:
+            c.error = "Máy đã bị gỡ"
+            c.done.set()
+        self.wake.notify(("rpc", agent_id))
 
 
 class JobSignal:
-    """Agent cho viec (long-poll /api/jobs/poll?wait=..) ngu tren day; tao job moi -> notify_all de nhan ngay."""
+    """Tao job moi -> danh thuc DUNG may duoc giao (hoac moi may cua tai khoan neu job khong chi dinh may)."""
 
-    def __init__(self):
-        self._cv = threading.Condition()
-        self._gen = 0
+    def __init__(self, wakeups=None):
+        self.wake = wakeups or Wakeups()
 
-    def notify(self, *_):
-        with self._cv:
-            self._gen += 1
-            self._cv.notify_all()
+    def notify(self, user_id=None, agent_id=None):
+        if agent_id is not None:
+            return self.wake.notify(("job", agent_id))
+        return self.wake.notify(("job-user", user_id))
 
-    def generation(self):
-        with self._cv:
-            return self._gen
-
-    def wait(self, gen, timeout):
-        """Cho toi khi co job moi (gen thay doi) hoac het `timeout`."""
-        deadline = time.monotonic() + timeout
-        with self._cv:
-            while self._gen == gen:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    return False
-                self._cv.wait(left)
-            return True
+    @staticmethod
+    def keys(user_id, agent_id):
+        """Cac khoa ma long-poll nhan viec cua may `agent_id` (tai khoan `user_id`) phai nghe."""
+        return ("job", agent_id), ("job-user", user_id)
