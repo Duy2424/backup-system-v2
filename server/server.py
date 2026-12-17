@@ -21,16 +21,17 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from urllib.parse import quote
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests  # noqa: E402
-from flask import Flask, g, jsonify, render_template, request, send_file, session  # noqa: E402
+from flask import Flask, Response, g, jsonify, render_template, request, send_file, session, stream_with_context  # noqa: E402
 
 from shared import config, database  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
-from server import monitor, netstore, notify, scheduler  # noqa: E402
+from server import agenthub, cloud, monitor, netinfo, netstore, notify, scheduler  # noqa: E402
 
 log = logging.getLogger("server")
 
@@ -88,17 +89,21 @@ def _loads(v, default=None):
         return default
 
 
-def job_out(j):
+def job_out(j, names=None):
+    """names: {agent_id: ten hien thi} de app biet job chay / da chay tren may nao."""
     p = _loads(j.get("params"), {}) or {}
+    names = names or {}
     return {"id": j["id"], "type": j["job_type"], "status": j["status"], "progress": j.get("progress") or 0,
             "message": j.get("message") or "", "backup_id": j.get("backup_id"),
             "created_at": ts(j.get("created_at")), "started_at": ts(j.get("started_at")),
             "completed_at": ts(j.get("completed_at")), "updated_at": ts(j.get("updated_at")),
             "cancel_requested": bool(j.get("cancel_requested")),
+            "agent_id": j.get("agent_id"), "agent_name": names.get(j.get("agent_id")),
+            "claimed_by": j.get("claimed_by"), "claimed_by_name": names.get(j.get("claimed_by")),
             "params": {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
                                          "target_dir", "restore_system", "schedule_id", "dest", "copy_mode",
                                          "profile_id", "profile_name", "name", "router_id", "router_name",
-                                         "router_backup_id", "mode", "binary") if k in p},
+                                         "router_backup_id", "mode", "binary", "sample", "full") if k in p},
             "result": j.get("result") or None}
 
 
@@ -113,29 +118,36 @@ def backup_out(b):
             "components": ss.get("components") or [], "files": ss.get("total_files"),
             "source_bytes": ss.get("total_size"), "paths": _loads(b.get("paths"), []) or [],
             "stats": _loads(b.get("stats"), {}) or {}, "kind": backup_kind(b["filename"]),
-            "copy": ss.get("copy")}
+            "copy": ss.get("copy"), "host": b.get("host"), "agent_id": b.get("agent_id")}
 
 
-def schedule_out(s):
+def schedule_out(s, names=None):
     p = scheduler.job_params(s)
     return {"id": s["id"], "name": s["name"], "schedule_type": s["schedule_type"],
             "interval_hours": s.get("interval_hours"), "time_of_day": s.get("time_of_day"),
             "day_of_week": s.get("day_of_week"), "enabled": bool(s.get("enabled")),
             "paths": p.get("paths") or [], "components": p.get("components") or list(config.BACKUP_COMPONENTS),
             "last_run": ts(s.get("last_run")), "next_run": ts(s.get("next_run")),
-            "job_type": s.get("job_type") or "backup", "dest": p.get("dest"), "copy_mode": p.get("copy_mode")}
+            "job_type": s.get("job_type") or "backup", "dest": p.get("dest"), "copy_mode": p.get("copy_mode"),
+            "agent_id": s.get("agent_id"), "agent_name": (names or {}).get(s.get("agent_id"))}
 
 
-def agent_out(a):
+def agent_out(a, hub=None):
     online = False
     try:
         seen = datetime.fromisoformat(a["last_seen"])
         online = (datetime.now(seen.tzinfo) - seen).total_seconds() < config.AGENT_ONLINE_SECONDS
     except (TypeError, ValueError, KeyError):
         pass
-    return {"hostname": a["hostname"], "ip": a.get("ip"), "version": a.get("version"),
-            "platform": a.get("platform"), "last_seen": ts(a.get("last_seen")), "online": online,
-            "current_job": a.get("current_job")}
+    connected = bool(hub and hub.is_connected(a["id"]))
+    info = _loads(a.get("info"), {}) or {}
+    return {"id": a["id"], "hostname": a["hostname"], "name": database.agent_label(a),
+            "display_name": a.get("display_name"), "ip": a.get("ip"), "version": a.get("version"),
+            "platform": a.get("platform"), "last_seen": ts(a.get("last_seen")), "online": online or connected,
+            "connected": connected, "current_job": a.get("current_job"), "disabled": bool(a.get("disabled")),
+            "enrolled": bool(a.get("agent_uid")), "enrolled_at": ts(a.get("enrolled_at")),
+            "engine": info.get("engine"), "elevated": info.get("elevated"), "os": info.get("os"),
+            "uid": (a.get("agent_uid") or "")[:8] or None}
 
 
 def user_out(u, with_token=False):
@@ -188,9 +200,16 @@ _DEST_RE = re.compile(r"^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|/)")  # C:\...,
 
 
 def _copy_options(data, comps):
-    """Sao luu file kieu sao chep: noi luu (bat buoc) + che do khi da co ban cu."""
+    """Thanh phan "files":
+      storage="kho"  -> dong goi vao kho tap trung (v2: ma hoa + khu trung lap; day len cloud bat bien duoc), chi can nguon.
+      mac dinh (copy) -> chep nguyen file ra noi luu (bat buoc) + che do khi da co ban cu."""
     if "files" not in comps:
         return {}
+    if data.get("storage") == "kho":
+        paths = _paths(data.get("paths"))
+        if not paths:
+            raise ApiError(400, "Chọn ít nhất một thư mục nguồn để đưa vào kho", "no_paths")
+        return {"paths": paths}
     dest = data.get("dest")
     if not isinstance(dest, str) or not dest.strip():
         raise ApiError(400, "Chọn nơi lưu bản sao lưu file (thư mục, hoặc tên file nếu chỉ chép 1 file)", "no_dest")
@@ -206,14 +225,25 @@ def _copy_options(data, comps):
     return {"paths": paths, "dest": dest, "copy_mode": mode}
 
 
-def _reject_duplicate(user_id, job_type, params):
-    """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay."""
+def _reject_duplicate(user_id, job_type, params, agent_id=None):
+    """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay (tren cung may)."""
     with database.get_db() as conn:
-        rows = conn.execute("SELECT params FROM jobs WHERE user_id=? AND job_type=? AND status IN ('pending','running')",
-                            (user_id, job_type)).fetchall()
+        rows = conn.execute("SELECT params, agent_id FROM jobs WHERE user_id=? AND job_type=? "
+                            "AND status IN ('pending','running')", (user_id, job_type)).fetchall()
     for r in rows:
-        if (_loads(r["params"], {}) or {}) == params:
+        if (_loads(r["params"], {}) or {}) == params and r["agent_id"] == agent_id:
             raise ApiError(409, "Tác vụ giống hệt đang chờ hoặc đang chạy", "duplicate")
+
+
+def _agent_names(user_id):
+    return {a["id"]: database.agent_label(a) for a in database.list_agents(user_id)}
+
+
+def _float(v, default, lo, hi):
+    try:
+        return max(lo, min(float(v if v not in (None, "") else default), hi))
+    except (TypeError, ValueError):
+        return default
 
 
 def user_dir(user_id):
@@ -258,6 +288,11 @@ def create_app(start_scheduler=False):
         SEND_FILE_MAX_AGE_DEFAULT=0)
     app.json.ensure_ascii = False
     limiter = LoginLimiter()
+    enroll_limiter = LoginLimiter(max_fails=10, lock_seconds=300)
+    hub = agenthub.AgentHub(connected_ttl=config.AGENT_ONLINE_SECONDS)
+    signal = agenthub.JobSignal()
+    database.job_listeners[:] = [signal.notify]  # job moi -> danh thuc agent dang long-poll
+    app.config["hub"], app.config["job_signal"] = hub, signal
 
     created_pw = database.init_db()
     if created_pw:
@@ -318,22 +353,74 @@ def create_app(start_scheduler=False):
         return deco
 
     def agent_auth(f):
+        """Agent da dang ky: X-Agent-Id + X-Agent-Key (khoa rieng tung may, thu hoi duoc).
+        Agent cu / CLI / script: X-Auth-Token (token tai khoan), nhan dien may theo ten."""
         @wraps(f)
         def wrapper(*a, **kw):
-            user = database.get_user_by_token(request.headers.get("X-Auth-Token", ""))
+            h = request.headers
+            uid_h, key_h = h.get("X-Agent-Id", ""), h.get("X-Agent-Key", "")
+            g.agent = None
+            if uid_h and key_h:
+                ag = database.authenticate_agent(uid_h, key_h)
+                if not ag:
+                    raise ApiError(401, "Khoá máy không hợp lệ hoặc máy đã bị gỡ - agent sẽ đăng ký lại",
+                                   "agent_unauthorized")
+                if ag.get("disabled"):
+                    raise ApiError(403, "Máy này đã bị khoá trên server", "agent_disabled")
+                user = database.get_user_by_id(ag["user_id"])
+                if not user:
+                    raise ApiError(401, "Tài khoản của máy không còn", "unauthorized")
+                g.agent_user, g.agent = user, ag
+                return f(*a, **kw)
+            user = database.get_user_by_token(h.get("X-Auth-Token", ""))
             if not user:
                 raise ApiError(401, "Token không hợp lệ", "unauthorized")
             g.agent_user = user
             return f(*a, **kw)
         return wrapper
 
-    def _touch_agent(current_job=None):
+    def _agent_info():
         h = request.headers
+        info = {}
+        if h.get("X-Agent-Engine"):
+            info["engine"] = h.get("X-Agent-Engine", "")[:10]
+        if h.get("X-Agent-Elevated"):
+            info["elevated"] = h.get("X-Agent-Elevated") == "1"
+        if h.get("X-Agent-OS"):
+            info["os"] = h.get("X-Agent-OS", "")[:120]
+        return info or None
+
+    def _touch_agent(current_job=..., seen_only=False):
+        """Cap nhat 'lan cuoi thay' cua may dang goi va tra ve id ban ghi agent cua no."""
+        h = request.headers
+        if g.get("agent"):
+            database.touch_agent_row(g.agent["id"], ip=request.remote_addr, version=h.get("X-Agent-Version", "")[:20] or None,
+                                     platform=h.get("X-Agent-Platform", "")[:120] or None, info=_agent_info(),
+                                     current_job=current_job, seen_only=seen_only)
+            return g.agent["id"]
         port = h.get("X-Agent-Browser-Port", "")
-        database.touch_agent(g.agent_user["id"], (h.get("X-Agent-Host") or request.remote_addr)[:100],
-                             request.remote_addr, h.get("X-Agent-Version", "")[:20] or None,
-                             h.get("X-Agent-Platform", "")[:120] or None,
-                             int(port) if port.isdigit() else None, current_job)
+        aid = database.touch_agent(g.agent_user["id"], (h.get("X-Agent-Host") or request.remote_addr)[:100],
+                                   request.remote_addr, h.get("X-Agent-Version", "")[:20] or None,
+                                   h.get("X-Agent-Platform", "")[:120] or None,
+                                   int(port) if port.isdigit() else None,
+                                   None if current_job is ... else current_job)
+        ag = database.get_agent(aid) if aid else None
+        if ag and ag.get("disabled"):
+            raise ApiError(403, "Máy này đã bị khoá trên server", "agent_disabled")
+        g.agent_legacy_id = aid
+        return aid
+
+    def _agent_id():
+        """Id ban ghi agent cua may dang goi (khong doi current_job)."""
+        if g.get("agent"):
+            return g.agent["id"]
+        if g.get("agent_legacy_id"):
+            return g.agent_legacy_id
+        host = (request.headers.get("X-Agent-Host") or request.remote_addr or "?")[:100]
+        with database.get_db() as conn:
+            row = conn.execute("SELECT id FROM agents WHERE user_id=? AND hostname=? AND agent_uid IS NULL",
+                               (g.agent_user["id"], host)).fetchone()
+        return row["id"] if row else _touch_agent()
 
     # --- trang
     @app.get("/")
@@ -347,7 +434,9 @@ def create_app(start_scheduler=False):
     # --- phien
     def _session_payload(user):
         return {"user": user_out(user), "csrf": session["csrf"], "version": config.VERSION,
-                "components": config.BACKUP_COMPONENTS, "default_paths": config.DEFAULT_BACKUP_PATHS}
+                "components": config.BACKUP_COMPONENTS, "default_paths": config.DEFAULT_BACKUP_PATHS,
+                "server": {"hostname": platform.node(), "version": config.VERSION,
+                           "features": ["agents", "rpc", "kho-proxy", "cloud-s3", "long-poll"]}}
 
     @app.get("/api/ui/session")
     def ui_session():
@@ -388,6 +477,7 @@ def create_app(start_scheduler=False):
         uid = g.user["id"]
         st = database.backup_stats(uid)
         active = database.active_job(uid)
+        names = _agent_names(uid)
         scheds = [s for s in scheduler.list_schedules(uid) if s["enabled"] and s.get("next_run")]
         nxt = min(scheds, key=lambda s: s["next_run"]) if scheds else None
         try:
@@ -398,15 +488,17 @@ def create_app(start_scheduler=False):
         return jsonify({
             "stats": {"total_backups": st["total_backups"], "total_size": st["total_size"],
                       "last_backup": backup_out(st["last_backup"]) if st["last_backup"] else None},
-            "active_job": job_out(active) if active else None,
-            "agents": [agent_out(a) for a in database.list_agents(uid)],
-            "jobs": [job_out(j) for j in database.list_jobs(uid, 8)],
+            "active_job": job_out(active, names) if active else None,
+            "active_jobs": [job_out(j, names) for j in database.list_active_jobs(uid)],
+            "agents": [agent_out(a, hub) for a in database.list_agents(uid)],
+            "jobs": [job_out(j, names) for j in database.list_jobs(uid, 8)],
             "backups": [backup_out(b) for b in database.list_backups(uid, 5)],
-            "next_schedule": schedule_out(nxt) if nxt else None,
+            "next_schedule": schedule_out(nxt, names) if nxt else None,
             "disk": disk, "server_time": database.now_iso(),
-            "v2": monitor.overview_v2(uid),
+            "v2": monitor.overview_v2(uid, hub),
             "events": [event_out(e) for e in database.list_events(uid, 12)],
             "alerts_open": database.count_open_alerts(uid),
+            "cloud": cloud.summary() if g.user["role"] == "admin" else None,
         })
 
     # --- backup / restore
@@ -415,15 +507,38 @@ def create_app(start_scheduler=False):
     def ui_backups():
         return jsonify({"backups": [backup_out(b) for b in database.list_backups(g.user["id"])]})
 
+    def _target_agent(data, default=None):
+        """May se chay job. Khong chon: dung `default`; tai khoan chi co 1 may thi giao cho may do;
+        con lai None (may nao nhan truoc - cach cu). Chon may cua nguoi khac / may bi khoa -> loi."""
+        v = data.get("agent_id") if isinstance(data, dict) else None
+        if v in (None, "", 0, "0"):
+            if default:
+                a = database.get_agent(default)
+                if a and a["user_id"] == g.user["id"] and not a.get("disabled"):
+                    return default
+            agents = [a for a in database.list_agents(g.user["id"]) if not a.get("disabled")]
+            return agents[0]["id"] if len(agents) == 1 else None
+        aid = _int(v, 0, 0, 2 ** 31)
+        a = database.get_agent(aid)
+        if not a or a["user_id"] != g.user["id"]:
+            raise ApiError(404, "Không tìm thấy máy đã chọn", "no_agent")
+        if a.get("disabled"):
+            raise ApiError(409, f"Máy {database.agent_label(a)} đang bị khoá", "agent_disabled")
+        return aid
+
+    def _new_job(job_type, params, agent_id=None, backup_id=None, check_dup=True):
+        if check_dup:
+            _reject_duplicate(g.user["id"], job_type, params, agent_id)
+        jid = database.create_job(g.user["id"], job_type, params, backup_id=backup_id, agent_id=agent_id)
+        return jsonify({"job": job_out(database.get_job(jid), _agent_names(g.user["id"]))}), 201
+
     @app.post("/api/ui/backups")
     @ui_auth()
     def ui_backup_create():
         data = _body()
         comps = _components(data.get("components"))
         params = {"components": comps, "paths": None, **_copy_options(data, comps)}
-        _reject_duplicate(g.user["id"], "backup", params)
-        jid = database.create_job(g.user["id"], "backup", params)
-        return jsonify({"job": job_out(database.get_job(jid))}), 201
+        return _new_job("backup", params, _target_agent(data))
 
     @app.post("/api/ui/backups/<int:backup_id>/restore")
     @ui_auth()
@@ -442,15 +557,19 @@ def create_app(start_scheduler=False):
                   "restore_system": bool(data.get("restore_system", True))}
         if backup_kind(b["filename"]) == "copy":  # ban sao chep: agent chep nguoc tu noi luu
             params["copy_items"] = (backup_out(b).get("copy") or {}).get("items") or []
-        _reject_duplicate(g.user["id"], "restore", params)
-        jid = database.create_job(g.user["id"], "restore", params, backup_id=backup_id)
-        return jsonify({"job": job_out(database.get_job(jid))}), 201
+        # mac dinh khoi phuc ve CHINH may da tao ban sao luu; chon may khac = dung lai tren may moi (K2)
+        return _new_job("restore", params, _target_agent(data, default=b.get("agent_id")), backup_id=backup_id)
 
     @app.get("/api/ui/jobs")
     @ui_auth()
     def ui_jobs():
         limit = _int(request.args.get("limit"), 30, 1, 200)
-        return jsonify({"jobs": [job_out(j) for j in database.list_jobs(g.user["id"], limit)]})
+        names = _agent_names(g.user["id"])
+        jobs = database.list_jobs(g.user["id"], limit)
+        if request.args.get("agent_id"):
+            aid = _int(request.args.get("agent_id"), 0, 0, 2 ** 31)
+            jobs = [j for j in jobs if aid in (j.get("agent_id"), j.get("claimed_by"))]
+        return jsonify({"jobs": [job_out(j, names) for j in jobs]})
 
     @app.get("/api/ui/jobs/<int:job_id>")
     @ui_auth()
@@ -458,7 +577,7 @@ def create_app(start_scheduler=False):
         j = database.get_job(job_id)
         if not j or j["user_id"] != g.user["id"]:
             raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
-        return jsonify({"job": job_out(j)})
+        return jsonify({"job": job_out(j, _agent_names(g.user["id"]))})
 
     @app.post("/api/ui/jobs/<int:job_id>/cancel")
     @ui_auth()
@@ -466,7 +585,98 @@ def create_app(start_scheduler=False):
         j = database.get_job(job_id)
         if not j or j["user_id"] != g.user["id"]:
             raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
-        return jsonify({"job": job_out(database.cancel_job(job_id))})
+        return jsonify({"job": job_out(database.cancel_job(job_id), _agent_names(g.user["id"]))})
+
+    # --- may tram (agent): danh sach, doi ten, khoa, go, them may moi
+    def _own_agent(aid):
+        a = database.get_agent(aid)
+        if not a or (a["user_id"] != g.user["id"] and g.user["role"] != "admin"):
+            raise ApiError(404, "Không tìm thấy máy", "not_found")
+        return a
+
+    @app.get("/api/ui/agents")
+    @ui_auth()
+    def ui_agents():
+        uid = g.user["id"]
+        per = {m.get("agent_id"): m for m in monitor.machines(uid, hub)}
+        out = []
+        for a in database.list_agents(uid):
+            d = agent_out(a, hub)
+            m = per.get(a["id"]) or {}
+            d.update(last_backup=ts(m.get("last_backup")), rpo=m.get("rpo"))
+            out.append(d)
+        return jsonify({"agents": out})
+
+    @app.patch("/api/ui/agents/<int:aid>")
+    @ui_auth()
+    def ui_agent_update(aid):
+        _own_agent(aid)
+        d = _body()
+        database.update_agent(aid, display_name=d["display_name"] if "display_name" in d else ...,
+                              disabled=bool(d["disabled"]) if "disabled" in d else None)
+        return jsonify({"agent": agent_out(database.get_agent(aid), hub)})
+
+    @app.delete("/api/ui/agents/<int:aid>")
+    @ui_auth()
+    def ui_agent_delete(aid):
+        a = _own_agent(aid)
+        database.delete_agent(aid)
+        hub.forget(aid)
+        database.add_event("agent", f"Đã gỡ máy {database.agent_label(a)}", f"Bởi {g.user['username']}", "info",
+                           a["user_id"])
+        return jsonify({"ok": True})
+
+    def _rpc(aid, method, params=None, timeout=12.0):
+        a = _own_agent(aid)
+        try:
+            return hub.call(aid, method, params, timeout=timeout)
+        except agenthub.AgentUnavailable as e:
+            raise ApiError(503, f"{database.agent_label(a)}: {e}", "agent_offline") from None
+        except agenthub.RpcTimeout as e:
+            raise ApiError(504, f"{database.agent_label(a)}: {e}", "agent_timeout") from None
+        except RuntimeError as e:
+            raise ApiError(502, f"{database.agent_label(a)}: {e}", "agent_error") from None
+
+    @app.get("/api/ui/agents/<int:aid>/fs/quick")
+    @ui_auth()
+    def ui_agent_fs_quick(aid):
+        return jsonify(_rpc(aid, "fs.quick"))
+
+    @app.get("/api/ui/agents/<int:aid>/fs/list")
+    @ui_auth()
+    def ui_agent_fs_list(aid):
+        return jsonify(_rpc(aid, "fs.list", {"path": request.args.get("path", "")[:1024]}))
+
+    @app.get("/api/ui/agents/<int:aid>/sysinfo")
+    @ui_auth()
+    def ui_agent_sysinfo(aid):
+        return jsonify(_rpc(aid, "sysinfo", timeout=20))
+
+    @app.get("/api/ui/enroll")
+    @ui_auth()
+    def ui_enroll_info():
+        """Thong tin de them may moi: dia chi server (Tailscale/LAN, khong phai 127.0.0.1) + token dang ky."""
+        addrs = netinfo.server_addresses(request.host.rsplit(":", 1)[-1] if ":" in request.host else config.SERVER_PORT)
+        public = database.get_setting("public_url") or None
+        url = public or (request.host_url.rstrip("/") if not netinfo.is_loopback_url(request.host_url)
+                         else addrs["recommended"])
+        token = g.user["token"]
+        cfg = (f"SERVER_URL={url}\nAGENT_TOKEN={token}\n"
+               f"# Agent tu dang ky lan dau, nhan khoa rieng cua may; sau do co the xoa dong AGENT_TOKEN.\n"
+               f"ENGINE=v2\nV2_REPO=server\nV2_PASSWORD_FILE=C:\\backup-secrets\\kho.txt\n")
+        return jsonify({"server_url": url, "public_url": public, "addresses": addrs, "token": token,
+                        "config_text": cfg})
+
+    @app.post("/api/ui/settings/public-url")
+    @ui_auth(admin=True)
+    def ui_set_public_url():
+        url = str(_body().get("url") or "").strip().rstrip("/")
+        if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?", url):
+            raise ApiError(400, "Địa chỉ dạng http://ten-may.tailnet.ts.net:5000", "bad_url")
+        if url and netinfo.is_loopback_url(url):
+            raise ApiError(400, "Không dùng 127.0.0.1/localhost: máy khác không truy cập được địa chỉ này", "loopback")
+        database.set_setting("public_url", url or None)
+        return jsonify({"public_url": url or None})
 
     # --- su kien / thong bao
     @app.get("/api/ui/events")
@@ -497,22 +707,17 @@ def create_app(start_scheduler=False):
         return jsonify({"kho": monitor.kho_stats(force=request.args.get("refresh") == "1"),
                         "dedup": monitor.dedup(database.list_backups(g.user["id"], 300)), "rpo_hours": config.RPO_HOURS})
 
-    def _v2_job(job_type, params):
-        _reject_duplicate(g.user["id"], job_type, params)
-        jid = database.create_job(g.user["id"], job_type, params)
-        return jsonify({"job": job_out(database.get_job(jid))}), 201
-
     @app.post("/api/ui/kho/verify")
     @ui_auth()
     def ui_kho_verify():
         d = request.get_json(silent=True) or {}
-        return _v2_job("verify", {"sample": _int(d.get("sample") or 20, 20, 1, 500)})
+        return _new_job("verify", {"sample": _int(d.get("sample") or 20, 20, 1, 500)}, _target_agent(d))
 
     @app.post("/api/ui/kho/check")
     @ui_auth()
     def ui_kho_check():
         d = request.get_json(silent=True) or {}
-        return _v2_job("check", {"full": bool(d.get("full"))})
+        return _new_job("check", {"full": bool(d.get("full"))}, _target_agent(d))
 
     # --- lich
     def _own_schedule(sid):
@@ -524,7 +729,8 @@ def create_app(start_scheduler=False):
     @app.get("/api/ui/schedules")
     @ui_auth()
     def ui_schedules():
-        return jsonify({"schedules": [schedule_out(s) for s in scheduler.list_schedules(g.user["id"])]})
+        names = _agent_names(g.user["id"])
+        return jsonify({"schedules": [schedule_out(s, names) for s in scheduler.list_schedules(g.user["id"])]})
 
     @app.post("/api/ui/schedules")
     @ui_auth()
@@ -546,22 +752,24 @@ def create_app(start_scheduler=False):
         opts = _copy_options(d, comps)
         sid = scheduler.create_schedule(g.user["id"], name, stype, hours, tod, dow, opts.get("paths"),
                                         comps, job_type=jt,
-                                        options={k: opts[k] for k in ("dest", "copy_mode")} if opts else None)
-        return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid))}), 201
+                                        options={k: opts[k] for k in ("dest", "copy_mode") if k in opts} or None,
+                                        agent_id=_target_agent(d))
+        return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid), _agent_names(g.user["id"]))}), 201
 
     @app.post("/api/ui/schedules/<int:sid>/toggle")
     @ui_auth()
     def ui_schedule_toggle(sid):
         _own_schedule(sid)
         scheduler.toggle_schedule(sid)
-        return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid))})
+        return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid), _agent_names(g.user["id"]))})
 
     @app.post("/api/ui/schedules/<int:sid>/run")
     @ui_auth()
     def ui_schedule_run(sid):
         s = _own_schedule(sid)
-        jid = database.create_job(s["user_id"], s.get("job_type") or "backup", scheduler.job_params(s))
-        return jsonify({"job": job_out(database.get_job(jid))}), 201
+        jid = database.create_job(s["user_id"], s.get("job_type") or "backup", scheduler.job_params(s),
+                                  agent_id=s.get("agent_id"))
+        return jsonify({"job": job_out(database.get_job(jid), _agent_names(g.user["id"]))}), 201
 
     @app.delete("/api/ui/schedules/<int:sid>")
     @ui_auth()
@@ -589,10 +797,9 @@ def create_app(start_scheduler=False):
             raise ApiError(404, "Không tìm thấy thiết bị", "not_found")
         return r
 
-    def _net_job(job_type, params):
-        _reject_duplicate(g.user["id"], job_type, params)
-        jid = database.create_job(g.user["id"], job_type, params)
-        return jsonify({"job": job_out(database.get_job(jid))}), 201
+    def _net_job(job_type, params, data=None):
+        """data: than request (co the co agent_id = may chup/ap profile, may di SSH toi router)."""
+        return _new_job(job_type, params, _target_agent(data if data is not None else (request.get_json(silent=True) or {})))
 
     @app.get("/api/ui/net/profiles")
     @ui_auth()
@@ -914,15 +1121,23 @@ def create_app(start_scheduler=False):
             raise ApiError(502, f"Không gửi được: {notify.last_error()}", "telegram_failed")
         return jsonify({"ok": True, "event": event_out(database.get_event(ev["id"]))})
 
-    # --- duyet thu muc may agent
-    def _agent_browser(path, params=None):
-        agents = [a for a in database.list_agents(g.user["id"]) if a.get("browser_port")]
+    # --- duyet thu muc may agent (giao dien web cu: khong chon may -> may dang ket noi dau tien)
+    def _agent_browser(path, method, params=None):
+        want = request.args.get("agent_id")
+        agents = [a for a in database.list_agents(g.user["id"]) if not a.get("disabled")]
+        if want:
+            agents = [a for a in agents if str(a["id"]) == want]
         if not agents:
             raise ApiError(503, "Chưa có agent nào kết nối - hãy chạy agent trước", "no_agent")
-        a = agents[0]
+        live = [a for a in agents if hub.is_connected(a["id"])]
+        if live:  # kenh nguoc: khong can mo cong tren may agent
+            return jsonify(_rpc(live[0]["id"], method, params))
+        a = next((x for x in agents if x.get("browser_port")), None)
+        if not a:
+            raise ApiError(503, "Agent chưa mở kênh điều khiển - kiểm tra agent đang chạy", "agent_offline")
         hosts = [a["ip"], "127.0.0.1"] if a.get("ip") not in (None, "127.0.0.1", "::1") else ["127.0.0.1"]
         last_err = None
-        for host in hosts:
+        for host in hosts:  # agent ban cu: server goi vao cong trinh duyet cua agent
             host = f"[{host}]" if ":" in host else host
             try:
                 r = requests.get(f"http://{host}:{a['browser_port']}{path}", params=params,
@@ -935,28 +1150,87 @@ def create_app(start_scheduler=False):
     @app.get("/api/ui/fs/quick")
     @ui_auth()
     def ui_fs_quick():
-        return _agent_browser("/folders/quick")
+        return _agent_browser("/folders/quick", "fs.quick")
 
     @app.get("/api/ui/fs/list")
     @ui_auth()
     def ui_fs_list():
-        return _agent_browser("/folders/list", {"path": request.args.get("path", "")})
+        return _agent_browser("/folders/list", "fs.list", {"path": request.args.get("path", "")})
 
     # --- API cho agent
+    @app.post("/api/agents/enroll")
+    def api_agent_enroll():
+        """Agent moi dung token tai khoan (AGENT_TOKEN) de dang ky 1 lan, nhan khoa rieng cua may.
+        Tu do agent xac thuc bang khoa may; quan tri khoa / go tung may ma khong doi token cua ca tai khoan."""
+        ip = request.remote_addr or "?"
+        wait = enroll_limiter.blocked(ip)
+        if wait:
+            raise ApiError(429, f"Sai token quá nhiều lần, thử lại sau {wait} giây", "rate_limited")
+        user = database.get_user_by_token(request.headers.get("X-Auth-Token", ""))
+        if not user:
+            enroll_limiter.fail(ip)
+            raise ApiError(401, "Token đăng ký không hợp lệ", "unauthorized")
+        enroll_limiter.ok(ip)
+        d = _body()
+        agent_uid = str(d.get("agent_uid") or "")
+        if not re.fullmatch(r"[A-Za-z0-9-]{16,64}", agent_uid):
+            raise ApiError(400, "agent_uid không hợp lệ", "bad_uid")
+        hostname = (str(d.get("hostname") or "").strip() or ip)[:100]
+        info = {k: d[k] for k in ("engine", "elevated", "os") if k in d}
+        try:
+            aid, key = database.enroll_agent(user["id"], agent_uid, hostname, str(d.get("platform") or "")[:120] or None,
+                                             str(d.get("version") or "")[:20] or None, ip, info or None)
+        except database.AgentConflict as e:
+            raise ApiError(409, str(e), "conflict") from None
+        a = database.get_agent(aid)
+        database.add_event("agent", f"Máy {hostname} đã đăng ký", f"IP {ip}, agent {d.get('version') or '?'}", "info",
+                           user["id"])
+        log.info("Đăng ký máy %s (#%s) cho %s từ %s", hostname, aid, user["username"], ip)
+        return jsonify({"agent_id": aid, "agent_key": key, "disabled": bool(a.get("disabled")),
+                        "name": database.agent_label(a), "server": platform.node()}), 201
+
+    @app.get("/api/agent/rpc")
+    @agent_auth
+    def api_agent_rpc_poll():
+        """Kenh dieu khien: agent giu long-poll, nhan yeu cau tu app quan tri (duyet thu muc, thong tin may)."""
+        aid = _touch_agent(seen_only=True)
+        c = hub.next_call(aid, wait=_float(request.args.get("wait"), 20, 0, 25))
+        try:
+            database.touch_agent_row(aid, ip=request.remote_addr, seen_only=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return jsonify({"call": {"id": c.id, "method": c.method, "params": c.params} if c else None})
+
+    @app.post("/api/agent/rpc/<cid>")
+    @agent_auth
+    def api_agent_rpc_result(cid):
+        d = request.get_json(silent=True) or {}
+        return jsonify({"ok": hub.deliver(_agent_id(), cid, d.get("result"), d.get("error"))})
+
     @app.get("/api/jobs/poll")
     @agent_auth
     def api_poll():
+        """Agent hoi viec. wait=N (giay, toi da 25): long-poll - giu ket noi toi khi co job cho may nay."""
         uid = g.agent_user["id"]
+        aid = _touch_agent(current_job=None)
         if request.args.get("startup") == "1":
-            database.fail_running_jobs(uid, "Agent khởi động lại khi tác vụ đang chạy")
-        job = database.claim_next_job(uid)
-        _touch_agent(job["id"] if job else None)
+            database.fail_running_jobs(uid, "Agent khởi động lại khi tác vụ đang chạy", aid)
+        deadline = time.monotonic() + _float(request.args.get("wait"), 0, 0, 25)
+        while True:
+            gen = signal.generation()
+            job = database.claim_next_job(uid, aid)
+            left = deadline - time.monotonic()
+            if job or left <= 0:
+                break
+            signal.wait(gen, min(left, 5.0))  # job moi -> thuc day ngay; quet lai it nhat 5 giay/lan
         if not job:
             return jsonify({"job": None})
+        database.touch_agent_row(aid, current_job=job["id"])
         u = g.agent_user
         job["params"] = _loads(job.get("params"), {}) or {}
-        job["_user"] = {"id": u["id"], "username": u["username"], "token": u["token"],
-                        "encryption_key": u["encryption_key"]}
+        job["_user"] = {"id": u["id"], "username": u["username"], "encryption_key": u["encryption_key"]}
+        if not g.get("agent"):  # agent kieu cu: van can token tai khoan de gui file .bkup
+            job["_user"]["token"] = u["token"]
         try:
             _attach_secrets(job)
         except (netstore.InputError, ApiError) as e:
@@ -1012,7 +1286,7 @@ def create_app(start_scheduler=False):
             upd["status"] = status
         if j["status"] not in TERMINAL or status in TERMINAL:
             if "progress" in d:
-                upd["progress"] = max(0, min(int(d.get("progress") or 0), 100))
+                upd["progress"] = _int(d.get("progress"), 0, 0, 100)
             if "message" in d:
                 upd["message"] = str(d.get("message") or "")[:1000]
             if "result" in d:
@@ -1022,10 +1296,17 @@ def create_app(start_scheduler=False):
         if upd:
             database.update_job(job_id, **upd)
             if upd.get("status") in TERMINAL:  # su kien + Telegram khi job ket thuc
-                notify.job_finished(database.get_job(job_id), host=request.headers.get("X-Agent-Host"),
+                ag = g.get("agent")
+                notify.job_finished(database.get_job(job_id),
+                                    host=database.agent_label(ag) if ag else request.headers.get("X-Agent-Host"),
                                     user_id=g.agent_user["id"])
-        _touch_agent(None if upd.get("status") in TERMINAL else job_id)
+        _touch_agent(current_job=None if upd.get("status") in TERMINAL else job_id)
         return jsonify({"ok": True, "cancel": bool(j.get("cancel_requested"))})
+
+    def _host():
+        if g.get("agent"):
+            return g.agent["hostname"]
+        return (request.headers.get("X-Agent-Host") or "")[:100] or None
 
     def _after_backup(uid):
         """Sao luu xong: doc lai so lieu kho ngay va tinh lai RPO (doi mau -> su kien) khong cho chu ky 5 phut."""
@@ -1048,8 +1329,8 @@ def create_app(start_scheduler=False):
             ss = dict(d.get("snapshot_summary") or {}, components=comps)
             bid = database.create_backup_record(g.agent_user["id"], filename, d.get("paths") or [],
                                                 "full" if set(comps) >= set(config.BACKUP_COMPONENTS) else "selected")
-            database.update_backup(bid, size=int(d.get("size") or 0), status="completed",
-                                   host=(request.headers.get("X-Agent-Host") or "")[:100] or None,
+            database.update_backup(bid, size=_int(d.get("size"), 0, 0, 2 ** 62), status="completed",
+                                   host=_host(), agent_id=_agent_id(),
                                    snapshot_summary=json.dumps(ss, ensure_ascii=False),
                                    stats=json.dumps(dict(d.get("stats") or {}, engine="v2"), ensure_ascii=False))
             database.update_job(job_id, backup_id=bid)
@@ -1061,12 +1342,12 @@ def create_app(start_scheduler=False):
             items = [{k: it.get(k) for k in ("source", "kind", "target", "replaced", "files", "bytes")}
                      for it in (cp.get("items") or [])[:50]]
             name = f"copy_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id}"
-            ss = {"components": ["files"], "total_files": int(cp.get("files") or 0), "total_size": int(cp.get("bytes") or 0),
+            ss = {"components": ["files"], "total_files": _int(cp.get("files"), 0, 0, 2 ** 62), "total_size": _int(cp.get("bytes"), 0, 0, 2 ** 62),
                   "copy": {"dest": str(cp.get("dest") or "")[:1024], "mode": cp.get("mode"), "items": items,
                            "skipped": len(cp.get("skipped") or [])}}
             bid = database.create_backup_record(g.agent_user["id"], name, [it["source"] for it in items], "selected")
-            database.update_backup(bid, size=int(cp.get("bytes") or 0), status="completed",
-                                   host=(request.headers.get("X-Agent-Host") or "")[:100] or None,
+            database.update_backup(bid, size=_int(cp.get("bytes"), 0, 0, 2 ** 62), status="completed",
+                                   host=_host(), agent_id=_agent_id(),
                                    snapshot_summary=json.dumps(ss, ensure_ascii=False),
                                    stats=json.dumps(dict(d.get("stats") or {}, engine="copy"), ensure_ascii=False))
             database.update_job(job_id, backup_id=bid)
@@ -1075,7 +1356,7 @@ def create_app(start_scheduler=False):
         if not FILENAME_RE.match(filename):
             raise ApiError(400, "Tên file không hợp lệ", "bad_filename")
         path = os.path.join(user_dir(g.agent_user["id"]), filename)
-        if not os.path.isfile(path) or os.path.getsize(path) != int(d.get("size") or -1):
+        if not os.path.isfile(path) or os.path.getsize(path) != _int(d.get("size"), -1, -1, 2 ** 62):
             raise ApiError(409, "File backup trên kho không khớp báo cáo của agent", "mismatch")
         comps = d.get("components") or []
         ss = dict(d.get("snapshot_summary") or {})
@@ -1084,7 +1365,7 @@ def create_app(start_scheduler=False):
         bid = database.create_backup_record(g.agent_user["id"], filename, d.get("paths") or [],
                                             "full" if is_full else "selected")
         database.update_backup(bid, size=os.path.getsize(path), status="completed",
-                               host=(request.headers.get("X-Agent-Host") or "")[:100] or None,
+                               host=_host(), agent_id=_agent_id(),
                                snapshot_summary=json.dumps(ss, ensure_ascii=False),
                                stats=json.dumps(d.get("stats") or {}, ensure_ascii=False))
         database.update_job(job_id, backup_id=bid)
@@ -1220,8 +1501,103 @@ def create_app(start_scheduler=False):
                  for n in sorted(os.listdir(d)) if FILENAME_RE.match(n)]
         return jsonify({"files": files})
 
+    # --- proxy kho v2 cho agent o may khac: chi 1 cong (server), xac thuc bang khoa may, kho van chi nghe 127.0.0.1
+    kho_paths = re.compile(r"^(chunks/(missing|locate)|packs/[0-9a-f]{64}|packs|snapshots(/[0-9a-f]{64})?|config|"
+                           r"keys(/[0-9a-f]{64})?|health|stats)$")
+    kho_http = requests.Session()
+
+    @app.route("/api/kho/<path:sub>", methods=["GET", "HEAD", "PUT", "POST"])
+    @agent_auth
+    def api_kho_proxy(sub):
+        if not kho_paths.match(sub):
+            raise ApiError(404, "Không có đường dẫn này trên kho", "not_found")
+        if not config.KHO_URL:
+            raise ApiError(503, "Server chưa cấu hình kho v2 (BACKUP_KHO_URL)", "no_kho")
+        _touch_agent(seen_only=True)
+        n = request.content_length
+        if request.method in ("PUT", "POST"):
+            if n is None:
+                raise ApiError(411, "Cần Content-Length", "length_required")
+            if n > 64 * 1024 * 1024 + 1024 * 1024:
+                raise ApiError(413, "Quá lớn", "too_large")
+        body = request.get_data() if request.method in ("PUT", "POST") else None
+        headers = {k: request.headers[k] for k in ("Content-Type", "Range") if k in request.headers}
+        ag = g.get("agent")
+        headers["X-Client-Subject"] = "agent:" + quote(str(database.agent_label(ag) if ag else _host() or "?"), safe="")
+        try:
+            r = kho_http.request(request.method, config.KHO_URL.rstrip("/") + "/" + sub, data=body, headers=headers,
+                                 stream=True, timeout=(5, 300),
+                                 cert=(config.KHO_CERT, config.KHO_KEY) if config.KHO_CERT else None,
+                                 verify=config.KHO_CA or True)
+        except requests.RequestException as e:
+            raise ApiError(503, f"Server không gọi được kho v2 ({config.KHO_URL}): {e.__class__.__name__}",
+                           "kho_unreachable") from None
+        r.raw.decode_content = False
+        keep = {k: r.headers[k] for k in ("Content-Type", "Content-Range", "Content-Length", "ETag", "Accept-Ranges")
+                if k in r.headers}
+
+        def gen():
+            try:
+                for block in r.raw.stream(256 * 1024, decode_content=False):
+                    yield block
+            finally:
+                r.close()
+        if request.method == "PUT" and r.status_code in (200, 201):
+            monitor.invalidate_kho()
+        return Response(stream_with_context(gen()), status=r.status_code, headers=keep)
+
+    # --- cloud S3 (Object Lock): chi quan tri
+    def _cloud_err(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except cloud.CloudError as e:
+            raise ApiError(e.status, str(e), e.code) from None
+
+    @app.get("/api/ui/cloud")
+    @ui_auth(admin=True)
+    def ui_cloud_get():
+        return jsonify(cloud.state())
+
+    @app.post("/api/ui/cloud")
+    @ui_auth(admin=True)
+    def ui_cloud_save():
+        return jsonify(_cloud_err(cloud.save_settings, _body(), app.config["SECRET_KEY"]))
+
+    @app.post("/api/ui/cloud/test")
+    @ui_auth(admin=True)
+    def ui_cloud_test():
+        return jsonify(_cloud_err(cloud.test_connection, request.get_json(silent=True) or None, app.config["SECRET_KEY"]))
+
+    @app.post("/api/ui/cloud/create-bucket")
+    @ui_auth(admin=True)
+    def ui_cloud_create_bucket():
+        return jsonify(_cloud_err(cloud.create_bucket, app.config["SECRET_KEY"]))
+
+    @app.post("/api/ui/cloud/sync")
+    @ui_auth(admin=True)
+    def ui_cloud_sync():
+        return jsonify(_cloud_err(cloud.start_sync, app.config["SECRET_KEY"], by=g.user["username"])), 202
+
+    @app.post("/api/ui/cloud/verify")
+    @ui_auth(admin=True)
+    def ui_cloud_verify():
+        return jsonify(_cloud_err(cloud.start_verify, app.config["SECRET_KEY"], by=g.user["username"])), 202
+
+    @app.post("/api/ui/cloud/test-delete")
+    @ui_auth(admin=True)
+    def ui_cloud_test_delete():
+        return jsonify(_cloud_err(cloud.test_delete, app.config["SECRET_KEY"]))
+
+    @app.post("/api/ui/cloud/restore")
+    @ui_auth(admin=True)
+    def ui_cloud_restore():
+        d = _body()
+        return jsonify(_cloud_err(cloud.start_restore, app.config["SECRET_KEY"], str(d.get("target_dir") or ""),
+                                  by=g.user["username"])), 202
+
     if start_scheduler:
         scheduler.start_scheduler()
+        cloud.start_scheduler(app.config["SECRET_KEY"])
         notify.start_poller()  # nhan nut Binh thuong / Su co tu Telegram
         monitor.start_rpo_monitor(notify.notify)  # RPO doi mau -> su kien + Telegram
     return app
@@ -1232,18 +1608,38 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Backup server (web + API + kho)")
     ap.add_argument("--host", default=config.SERVER_HOST, help="dia chi nghe (mac dinh 0.0.0.0; thu tren may: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=config.SERVER_PORT)
+    ap.add_argument("--set-public-url", metavar="URL",
+                    help="luu dia chi may tram dung de toi server (vd http://may-chu.tailnet.ts.net:5000) roi thoat")
     args = ap.parse_args(argv)
+    if args.set_public_url is not None:
+        url = args.set_public_url.strip().rstrip("/")
+        if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?", url):
+            ap.error("địa chỉ dạng http://ten-may.tailnet.ts.net:5000")
+        if url and netinfo.is_loopback_url(url):
+            ap.error("không dùng 127.0.0.1/localhost (loopback): máy khác không truy cập được")
+        create_app(start_scheduler=False)
+        database.set_setting("public_url", url or None)
+        print(f"Đã lưu địa chỉ cho máy trạm: {url or '(xoá)'}")
+        return
     setup_logging("server", config.LOGS_DIR)
     app = create_app(start_scheduler=True)
     log.info("BACKUP SERVER %s - nghe http://%s:%s", config.VERSION, args.host, args.port)
     log.info("Dữ liệu: kho=%s | CSDL=%s", config.STORAGE_DIR, config.DB_PATH)
+    try:
+        addrs = netinfo.server_addresses(args.port)
+        log.info("Máy khác kết nối tới: %s", " | ".join(c["url"] for c in addrs["candidates"][:4]))
+        if not (addrs.get("tailscale") or {}).get("ips"):
+            log.warning("Không thấy Tailscale trên máy này - agent ở mạng khác sẽ không tới được server")
+    except Exception:  # noqa: BLE001
+        pass
     try:
         from waitress import serve
     except ImportError:
         log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
         app.run(host=args.host, port=args.port, threaded=True)
         return
-    serve(app, host=args.host, port=args.port, threads=8,
+    # moi agent giu 2 long-poll (viec + kenh dieu khien) -> can nhieu luong hon so may
+    serve(app, host=args.host, port=args.port, threads=config.SERVER_THREADS,
           max_request_body_size=config.MAX_UPLOAD_BYTES, channel_timeout=300, ident="backup-server")
 
 

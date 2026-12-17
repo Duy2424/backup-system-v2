@@ -10,7 +10,7 @@ from datetime import datetime
 
 from shared import config
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -137,14 +137,19 @@ def init_db(admin_password=None):
         CREATE TABLE IF NOT EXISTS agents (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
+            agent_uid TEXT UNIQUE,
             hostname TEXT NOT NULL,
+            display_name TEXT,
             ip TEXT,
             version TEXT,
             platform TEXT,
             browser_port INTEGER,
             current_job INTEGER,
             last_seen TIMESTAMP,
-            UNIQUE (user_id, hostname),
+            key_hash TEXT,
+            disabled INTEGER DEFAULT 0,
+            enrolled_at TIMESTAMP,
+            info TEXT,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_jobs_user_status ON jobs(user_id, status);
@@ -236,6 +241,29 @@ def init_db(admin_password=None):
             conn.execute("ALTER TABLE jobs ADD COLUMN result TEXT")
         if "options" not in _columns(conn, "schedules"):
             conn.execute("ALTER TABLE schedules ADD COLUMN options TEXT")
+        # --- v5: nhieu may - moi agent co danh tinh rieng (agent_uid + khoa rieng), job giao cho dung may
+        if "agent_uid" not in _columns(conn, "agents"):
+            # bang cu co UNIQUE(user_id, hostname): 2 may trung ten (may nhan ban) khong cung ton tai duoc -> dung lai bang
+            conn.execute("ALTER TABLE agents RENAME TO agents_v4")
+            conn.execute("""
+                CREATE TABLE agents (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, agent_uid TEXT UNIQUE,
+                    hostname TEXT NOT NULL, display_name TEXT, ip TEXT, version TEXT, platform TEXT,
+                    browser_port INTEGER, current_job INTEGER, last_seen TIMESTAMP, key_hash TEXT,
+                    disabled INTEGER DEFAULT 0, enrolled_at TIMESTAMP, info TEXT,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)""")
+            conn.execute("INSERT INTO agents (id, user_id, hostname, ip, version, platform, browser_port, current_job, "
+                         "last_seen) SELECT id, user_id, hostname, ip, version, platform, browser_port, current_job, "
+                         "last_seen FROM agents_v4")
+            conn.execute("DROP TABLE agents_v4")
+        # agent cu (chua dang ky, chi co token tai khoan) van nhan dien theo ten may
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_legacy ON agents(user_id, hostname) "
+                     "WHERE agent_uid IS NULL")
+        for table, col in (("jobs", "agent_id"), ("jobs", "claimed_by"), ("schedules", "agent_id"),
+                           ("backups", "agent_id")):
+            if col not in _columns(conn, table):
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} INTEGER")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_pending ON jobs(user_id, status, agent_id)")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -338,7 +366,7 @@ def count_admins():
 
 # --- backups
 
-_BACKUP_COLS = {"size", "snapshot_summary", "status", "stats", "filename", "paths", "backup_type", "host"}
+_BACKUP_COLS = {"size", "snapshot_summary", "status", "stats", "filename", "paths", "backup_type", "host", "agent_id"}
 
 
 def create_backup_record(user_id, filename, paths, backup_type="full"):
@@ -383,30 +411,47 @@ def backup_stats(user_id):
 
 # --- jobs
 
-_JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested", "result"}
+_JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested", "result",
+             "agent_id", "claimed_by"}
 ACTIVE = ("pending", "running")
+# Ham goi lai khi co job moi (server dung de danh thuc agent dang cho long-poll -> nhan viec ngay)
+job_listeners = []
 
 
-def create_job(user_id, job_type, params=None, backup_id=None):
+def create_job(user_id, job_type, params=None, backup_id=None, agent_id=None):
+    """agent_id: may phai chay job nay; None = may nao cua tai khoan nhan truoc cung duoc."""
     with get_db() as conn:
         cur = conn.execute(
-            "INSERT INTO jobs (user_id, job_type, params, backup_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (user_id, job_type, json.dumps(params or {}, ensure_ascii=False), backup_id, now_iso(), now_iso()))
-        return cur.lastrowid
+            "INSERT INTO jobs (user_id, job_type, params, backup_id, created_at, updated_at, agent_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, job_type, json.dumps(params or {}, ensure_ascii=False), backup_id, now_iso(), now_iso(), agent_id))
+        jid = cur.lastrowid
+    for fn in list(job_listeners):
+        try:
+            fn(user_id, agent_id)
+        except Exception:  # noqa: BLE001 - listener loi khong duoc chan viec tao job
+            pass
+    return jid
 
 
-def claim_next_job(user_id):
-    """Lay (nguyen tu) job pending cu nhat CUA user nay va chuyen sang running."""
+def claim_next_job(user_id, agent_id=None):
+    """Lay (nguyen tu) job pending cu nhat CUA user nay danh cho may `agent_id` (hoac khong chi dinh may)
+    va chuyen sang running, ghi lai may da nhan."""
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT * FROM jobs WHERE user_id=? AND status='pending' ORDER BY id LIMIT 1", (user_id,)).fetchone()
+        if agent_id is None:
+            row = conn.execute("SELECT * FROM jobs WHERE user_id=? AND status='pending' AND agent_id IS NULL "
+                               "ORDER BY id LIMIT 1", (user_id,)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM jobs WHERE user_id=? AND status='pending' "
+                               "AND (agent_id IS NULL OR agent_id=?) ORDER BY id LIMIT 1", (user_id, agent_id)).fetchone()
         if not row:
             return None
         t = now_iso()
-        conn.execute("UPDATE jobs SET status='running', started_at=?, updated_at=? WHERE id=?", (t, t, row["id"]))
+        conn.execute("UPDATE jobs SET status='running', started_at=?, updated_at=?, claimed_by=? WHERE id=?",
+                     (t, t, agent_id, row["id"]))
         job = dict(row)
-        job.update(status="running", started_at=t)
+        job.update(status="running", started_at=t, claimed_by=agent_id)
         return job
 
 
@@ -437,11 +482,46 @@ def active_job(user_id):
                           "ORDER BY status='running' DESC, id LIMIT 1", (user_id,))
 
 
-def fail_running_jobs(user_id, message):
-    """Agent khoi dong lai -> cac job 'running' cu khong con ai xu ly."""
+def list_active_jobs(user_id):
     with get_db() as conn:
-        conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? "
-                     "WHERE user_id=? AND status='running'", (message, now_iso(), now_iso(), user_id))
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM jobs WHERE user_id=? AND status IN ('pending','running') ORDER BY id", (user_id,))]
+
+
+def fail_running_jobs(user_id, message, agent_id=None):
+    """Agent khoi dong lai -> cac job 'running' cu CUA CHINH MAY DO khong con ai xu ly.
+    Khong dung toi job dang chay tren may khac cung tai khoan."""
+    with get_db() as conn:
+        if agent_id is None:
+            conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? "
+                         "WHERE user_id=? AND status='running' AND claimed_by IS NULL",
+                         (message, now_iso(), now_iso(), user_id))
+        else:
+            conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? "
+                         "WHERE user_id=? AND status='running' AND claimed_by=?",
+                         (message, now_iso(), now_iso(), user_id, agent_id))
+
+
+def fail_stale_jobs(job_idle_seconds=900, agent_gone_seconds=120):
+    """Job 'running' khong cap nhat qua lau MA may dang chay no da mat lien lac -> that bai (khong treo mai).
+    Tra ve danh sach job vua chuyen sang failed."""
+    now = datetime.now().astimezone()
+    out = []
+    with get_db() as conn:
+        rows = conn.execute("SELECT j.*, a.last_seen AS agent_seen FROM jobs j LEFT JOIN agents a ON a.id = j.claimed_by "
+                            "WHERE j.status='running'").fetchall()
+        for r in rows:
+            def age(v):
+                try:
+                    d = datetime.fromisoformat(str(v))
+                    return (now - (d if d.tzinfo else d.astimezone())).total_seconds()
+                except (TypeError, ValueError):
+                    return float("inf")
+            if age(r["updated_at"]) > job_idle_seconds and age(r["agent_seen"]) > agent_gone_seconds:
+                conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? WHERE id=?",
+                             ("Mất liên lạc với máy đang chạy tác vụ", now_iso(), now_iso(), r["id"]))
+                out.append(r["id"])
+    return out
 
 
 def cancel_job(job_id):
@@ -461,22 +541,124 @@ def cancel_job(job_id):
 # --- agents
 
 def touch_agent(user_id, hostname, ip, version=None, platform=None, browser_port=None, current_job=None):
+    """Agent kieu cu (chi co token tai khoan, chua dang ky): nhan dien theo ten may. Tra ve id ban ghi."""
     with get_db() as conn:
         conn.execute("""
             INSERT INTO agents (user_id, hostname, ip, version, platform, browser_port, current_job, last_seen)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, hostname) DO UPDATE SET
+            ON CONFLICT(user_id, hostname) WHERE agent_uid IS NULL DO UPDATE SET
                 ip=excluded.ip, version=COALESCE(excluded.version, agents.version),
                 platform=COALESCE(excluded.platform, agents.platform),
                 browser_port=COALESCE(excluded.browser_port, agents.browser_port),
                 current_job=excluded.current_job, last_seen=excluded.last_seen
         """, (user_id, hostname, ip, version, platform, browser_port, current_job, now_iso()))
+        row = conn.execute("SELECT id FROM agents WHERE user_id=? AND hostname=? AND agent_uid IS NULL",
+                           (user_id, hostname)).fetchone()
+        return row["id"] if row else None
+
+
+def hash_agent_key(key):
+    return hashlib.sha256(str(key).encode("utf-8")).hexdigest()
+
+
+class AgentConflict(ValueError):
+    pass
+
+
+def enroll_agent(user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None):
+    """Dang ky (hoac dang ky lai) mot may. Tra ve (agent_id, agent_key) - khoa chi tra ve MOT lan, CSDL chi giu SHA-256.
+    May da bi khoa (disabled) dang ky lai van bi khoa."""
+    key = secrets.token_urlsafe(32)
+    t = now_iso()
+    info_s = json.dumps(info, ensure_ascii=False) if info is not None else None
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _one(conn, "SELECT * FROM agents WHERE agent_uid=?", (agent_uid,))
+        if row and row["user_id"] != user_id:
+            raise AgentConflict("Máy này đã đăng ký với tài khoản khác")
+        if not row:
+            # agent cu cung ten may (chay bang token truoc khi nang cap) -> nhan lai ban ghi do, giu lich su
+            row = _one(conn, "SELECT * FROM agents WHERE user_id=? AND hostname=? AND agent_uid IS NULL",
+                       (user_id, hostname))
+        if row:
+            conn.execute("UPDATE agents SET agent_uid=?, key_hash=?, hostname=?, platform=COALESCE(?, platform), "
+                         "version=COALESCE(?, version), ip=COALESCE(?, ip), enrolled_at=?, info=COALESCE(?, info), "
+                         "last_seen=? WHERE id=?",
+                         (agent_uid, hash_agent_key(key), hostname, platform, version, ip, t, info_s, t, row["id"]))
+            return row["id"], key
+        cur = conn.execute(
+            "INSERT INTO agents (user_id, agent_uid, hostname, ip, version, platform, key_hash, enrolled_at, info, "
+            "last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, agent_uid, hostname, ip, version, platform, hash_agent_key(key), t, info_s, t))
+        return cur.lastrowid, key
+
+
+def authenticate_agent(agent_uid, key):
+    """Tra ve ban ghi agent neu dung khoa (so SHA-256 thoi gian hang so), nguoc lai None."""
+    if not agent_uid or not key:
+        return None
+    a = get_agent_by_uid(agent_uid)
+    if not a or not a.get("key_hash"):
+        hmac.compare_digest(hash_agent_key(key), "0" * 64)
+        return None
+    return a if hmac.compare_digest(a["key_hash"], hash_agent_key(key)) else None
+
+
+def get_agent(agent_id):
+    with get_db() as conn:
+        return _one(conn, "SELECT * FROM agents WHERE id=?", (agent_id,))
+
+
+def get_agent_by_uid(agent_uid):
+    with get_db() as conn:
+        return _one(conn, "SELECT * FROM agents WHERE agent_uid=?", (agent_uid,))
+
+
+def touch_agent_row(agent_id, ip=None, version=None, platform=None, info=None, current_job=..., seen_only=False):
+    """Cap nhat lan cuoi thay may. seen_only: chi last_seen + ip (kenh dieu khien, khong dung current_job)."""
+    with get_db() as conn:
+        if seen_only:
+            conn.execute("UPDATE agents SET last_seen=?, ip=COALESCE(?, ip) WHERE id=?", (now_iso(), ip, agent_id))
+            return
+        sets = ["last_seen=?", "ip=COALESCE(?, ip)", "version=COALESCE(?, version)", "platform=COALESCE(?, platform)",
+                "info=COALESCE(?, info)"]
+        args = [now_iso(), ip, version, platform, json.dumps(info, ensure_ascii=False) if info is not None else None]
+        if current_job is not ...:
+            sets.append("current_job=?")
+            args.append(current_job)
+        conn.execute(f"UPDATE agents SET {', '.join(sets)} WHERE id=?", (*args, agent_id))
+
+
+def update_agent(agent_id, display_name=..., disabled=None):
+    sets, args = [], []
+    if display_name is not ...:
+        sets.append("display_name=?")
+        args.append((str(display_name).strip()[:80] or None) if display_name else None)
+    if disabled is not None:
+        sets.append("disabled=?")
+        args.append(1 if disabled else 0)
+    if sets:
+        with get_db() as conn:
+            conn.execute(f"UPDATE agents SET {', '.join(sets)} WHERE id=?", (*args, agent_id))
+
+
+def delete_agent(agent_id):
+    """Go may khoi he thong: huy job dang cho cua no; ban sao luu da co van giu (agent_id chi con la so)."""
+    with get_db() as conn:
+        conn.execute("UPDATE jobs SET status='cancelled', message='Máy đã bị gỡ khỏi hệ thống', completed_at=?, "
+                     "updated_at=? WHERE agent_id=? AND status='pending'", (now_iso(), now_iso(), agent_id))
+        conn.execute("UPDATE schedules SET enabled=0 WHERE agent_id=?", (agent_id,))
+        conn.execute("DELETE FROM agents WHERE id=?", (agent_id,))
 
 
 def list_agents(user_id):
     with get_db() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM agents WHERE user_id=? ORDER BY last_seen DESC", (user_id,))]
+
+
+def agent_label(a):
+    return (a.get("display_name") or a.get("hostname") or "?") if a else None
 
 
 # --- su kien / thong bao

@@ -1,10 +1,12 @@
 # Thu vien cho he thong backup (pin dung version)
 # Cai dat: python -m pip install -r requirements.txt
+#   May quan tri (app desktop):      python -m pip install -r requirements-console.txt
+#   May dev (test cloud, dong goi):  python -m pip install -r requirements-dev.txt
 #
-# Flask        - web dieu khien + REST API (server)
+# Flask        - REST API (server) + giao dien web cu
 # Werkzeug     - WSGI core cua Flask
 # waitress     - WSGI server cho Windows khi chay that (thay server thu nghiem cua Flask)
-# Requests     - agent goi REST API len server
+# Requests     - agent / app goi REST API len server
 # cryptography - AES-256-GCM (ban moi), AES-CBC (doc ban backup cu), scrypt/HKDF
 # zstandard    - nen zstd da luong (thay gzip)
 
@@ -16,6 +18,8 @@ cryptography==42.0.5
 zstandard==0.23.0
 # paramiko     - SSH/SFTP toi router MikroTik (sao luu / khoi phuc cau hinh router)
 paramiko==3.5.0
+# boto3        - day kho len S3 / MinIO / Backblaze B2 / Wasabi co Object Lock (ban sao bat bien)
+boto3==1.35.90
 
 # ----- kho v2 / kiem thu -----
 # fastcdc - cat mau theo noi dung (FastCDC, ban Cython). PIN DUNG: ranh gioi mau phu thuoc cai dat.

@@ -106,7 +106,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
     try:
         # ===== 1. Tai + giai ma + giai nen (stream) =====
         progress(2, f"Đang tải {backup_filename} ...")
-        client = RemoteStorageClient(config.SERVER_URL, user["token"])
+        client = RemoteStorageClient(config.SERVER_URL, user.get("token"), headers=user.get("_auth_headers"))
         resp = client.download_stream(backup_filename)
         total = int(resp.headers.get("Content-Length") or 0)
         got = [0]

@@ -24,22 +24,53 @@ from agent.backup_logic import JobCancelled  # noqa: E402
 log = logging.getLogger("agent")
 
 
+class AgentDisabled(RuntimeError):
+    pass
+
+
 class ServerApi:
-    def __init__(self, url, token):
+    def __init__(self, url, token, identity=None):
+        """identity: agent.identity.Identity (may da dang ky -> khoa rieng). None = token tai khoan (kieu cu)."""
+        from agent.identity import is_elevated, os_name
         self.url = url.rstrip("/")
+        self.token, self.identity = token, identity
         self.s = requests.Session()
         self.s.headers.update({
-            "X-Auth-Token": token,
-            "X-Agent-Host": platform.node(),
+            "X-Agent-Host": config.AGENT_NAME or platform.node(),
             "X-Agent-Version": config.VERSION,
             "X-Agent-Platform": platform.platform(),
-            "X-Agent-Browser-Port": str(config.BROWSER_PORT),
+            "X-Agent-Engine": config.ENGINE,
+            "X-Agent-Elevated": "1" if is_elevated() else "0",
+            "X-Agent-OS": os_name().encode("ascii", "replace").decode(),
         })
+        if config.BROWSER_LEGACY:
+            self.s.headers["X-Agent-Browser-Port"] = str(config.BROWSER_PORT)
+        if config.SERVER_CA:
+            self.s.verify = False if config.SERVER_CA == "0" else config.SERVER_CA
+        self.apply_auth()
 
-    def poll(self, startup=False):
-        r = self.s.get(f"{self.url}/api/jobs/poll", params={"startup": int(startup)}, timeout=15)
+    def apply_auth(self):
+        for k in ("X-Agent-Id", "X-Agent-Key", "X-Auth-Token"):
+            self.s.headers.pop(k, None)
+        if self.identity is not None and self.identity.enrolled:
+            self.s.headers.update(self.identity.headers())
+        elif self.token:
+            self.s.headers["X-Auth-Token"] = self.token
+
+    def auth_headers(self):
+        return {k: v for k, v in self.s.headers.items() if k in ("X-Agent-Id", "X-Agent-Key", "X-Auth-Token")}
+
+    def poll(self, startup=False, wait=0.0):
+        r = self.s.get(f"{self.url}/api/jobs/poll", params={"startup": int(startup), "wait": wait},
+                       timeout=max(15, wait + 15))
         if r.status_code == 401:
-            raise PermissionError("AGENT_TOKEN không hợp lệ")
+            try:
+                code = r.json().get("error")
+            except ValueError:
+                code = None
+            raise PermissionError("agent_unauthorized" if code == "agent_unauthorized" else "AGENT_TOKEN không hợp lệ")
+        if r.status_code == 403:
+            raise AgentDisabled("Máy này đã bị khoá trên server - mở khoá trong app quản trị (Máy trạm)")
         r.raise_for_status()
         return r.json().get("job")
 
@@ -84,14 +115,21 @@ class Reporter:
 
 
 _v2 = None
+_api = None  # ServerApi dang chay (v2 di qua proxy kho cua server can header xac thuc cua may)
 
 
 def v2_engine():
     global _v2
     if _v2 is None:
         from agent.v2_engine import V2Engine
-        _v2 = V2Engine()
+        _v2 = V2Engine(server_auth=(_api.auth_headers if _api else None),
+                       server_verify=(_api.s.verify if _api else None))
     return _v2
+
+
+def reset_v2():
+    global _v2
+    _v2 = None
 
 
 def _legacy_backup(api, job, rep):
@@ -393,6 +431,8 @@ HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle
 def run_job(api, job):
     jid, jtype = job["id"], job.get("job_type")
     log.info("Nhận job #%s (%s)", jid, jtype)
+    if isinstance(job.get("_user"), dict):
+        job["_user"]["_auth_headers"] = api.auth_headers()  # gui/tai file .bkup bang khoa cua may
     try:
         handler = HANDLERS.get(jtype)
         if handler is None:
@@ -408,25 +448,79 @@ def run_job(api, job):
         api.update(jid, status="failed", message=f"Lỗi: {e}", completed=True)
 
 
-def main_loop():
+def ensure_enrolled(api, identity, stop=None):
+    """Dang ky may neu chua co khoa. Server ban cu (khong co /api/agents/enroll) -> dung token kieu cu.
+    Loi mang -> thu lai, tang dan thoi gian cho."""
+    from agent.identity import EnrollError
+    if identity.enrolled:
+        return True
     if not config.AGENT_TOKEN:
-        log.error("Chưa có AGENT_TOKEN. Lấy token ở trang Cài đặt trên web rồi điền vào agent/agent_config.txt")
+        log.error("Máy chưa đăng ký và chưa có AGENT_TOKEN. Lấy cấu hình ở app quản trị: Máy trạm > Thêm máy, "
+                  "dán vào agent/agent_config.txt")
+        return False
+    backoff = 5
+    while not (stop and stop.is_set()):
+        try:
+            identity.enroll(config.SERVER_URL, config.AGENT_TOKEN, session=api.s, verify=api.s.verify)
+            api.apply_auth()
+            reset_v2()
+            return True
+        except EnrollError as e:
+            msg = str(e)
+            if "404" in msg or "Không tìm thấy" in msg:
+                log.warning("Server chưa hỗ trợ đăng ký máy - dùng token tài khoản (kiểu cũ)")
+                return True
+            log.error("Đăng ký máy lỗi: %s - thử lại sau %s giây", msg, backoff)
+        time.sleep(backoff)
+        backoff = min(backoff * 2, 120)
+    return False
+
+
+def main_loop():
+    global _api
+    from agent.control import ControlChannel
+    from agent.identity import EnrollError, Identity
+    try:
+        identity = Identity()
+    except EnrollError as e:
+        log.error("%s", e)
         sys.exit(2)
-    api = ServerApi(config.SERVER_URL, config.AGENT_TOKEN)
+    api = ServerApi(config.SERVER_URL, config.AGENT_TOKEN, identity)
+    _api = api
+    if config.SERVER_URL.split("//", 1)[-1].startswith(("127.", "localhost")):
+        log.info("SERVER_URL là %s: agent chỉ nói chuyện được với server CÙNG máy. Máy khác: dùng IP/tên Tailscale "
+                 "của server (app quản trị > Máy trạm > Thêm máy).", config.SERVER_URL)
+    if not ensure_enrolled(api, identity):
+        sys.exit(2)
+    ControlChannel(api).start()
     startup, backoff = True, config.AGENT_POLL_INTERVAL
-    log.info("Kết nối server %s (poll %ss)", config.SERVER_URL, config.AGENT_POLL_INTERVAL)
+    wait = max(0.0, config.AGENT_LONG_POLL)
+    log.info("Kết nối server %s (%s)", config.SERVER_URL,
+             f"chờ việc tối đa {wait:g} giây/lần" if wait else f"hỏi việc mỗi {config.AGENT_POLL_INTERVAL:g} giây")
     while True:
         try:
-            job = api.poll(startup=startup)
+            job = api.poll(startup=startup, wait=wait)
             if startup:
-                log.info("Đã kết nối server")
+                log.info("Đã kết nối server - máy %s", f"#{identity.agent_id}" if identity.enrolled else "(token)")
             startup, backoff = False, config.AGENT_POLL_INTERVAL
             if job:
                 run_job(api, job)
                 continue
+            if wait:
+                continue  # long-poll da cho san, hoi lai ngay
         except PermissionError as e:
+            if str(e) == "agent_unauthorized" and identity.enrolled:
+                log.warning("Server không nhận khoá của máy (máy đã bị gỡ?) - đăng ký lại")
+                identity.forget_key()
+                api.apply_auth()
+                if not ensure_enrolled(api, identity):
+                    sys.exit(2)
+                continue
             log.error("%s - sửa agent_config.txt", e)
             backoff = 30
+        except AgentDisabled as e:
+            log.error("%s", e)
+            backoff = 60
         except requests.RequestException as e:
             log.warning("Mất kết nối server: %s", e)
             backoff = min(backoff * 2, 60)
@@ -437,7 +531,8 @@ def main():
     config.ensure_dirs()
     setup_logging("agent", config.LOGS_DIR)
     log.info("BACKUP AGENT %s - máy %s", config.VERSION, platform.node())
-    folder_browser.start_browser_server()
+    if config.BROWSER_LEGACY:  # kieu cu: server goi vao cong 5001 cua agent; mac dinh dung kenh dieu khien nguoc
+        folder_browser.start_browser_server()
     try:
         main_loop()
     except KeyboardInterrupt:

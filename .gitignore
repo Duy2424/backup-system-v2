@@ -44,6 +44,10 @@ logs/
 Thumbs.db
 desktop.ini
 
+# Dong goi PyInstaller (deploy/build_desktop.ps1)
+/build/
+/dist/
+
 # Windows
 *.exe
 *.msi

@@ -2,7 +2,7 @@
 API kho v2 chi cho them: khong xoa, khong ghi de, PUT trung id thi bo qua.
 
   POST /chunks/missing, /chunks/locate
-  PUT|GET /packs/<id>            GET ho tro Range
+  PUT|GET /packs/<id>            GET ho tro Range;  GET /packs = danh sach
   PUT|GET /snapshots/<id>, GET /snapshots
   GET|PUT /config, /keys/<id>, GET /keys, /health, /stats
 Method khac (DELETE, PATCH, MOVE...) tra 405. Khi chay that, Caddy dung truoc lo TLS + mTLS.
@@ -159,6 +159,11 @@ def create_app(root, repo=None):
         if r == "exists":
             return jsonify({"status": "exists"}), 200
         return r
+
+    @app.get("/packs")
+    def list_packs():
+        """Danh sach pack (chi doc) - dung de day ban sao kho len cloud / kiem tra."""
+        return jsonify({"packs": repo.list_packs()})
 
     @app.get("/packs/<pid>")
     def get_pack(pid):

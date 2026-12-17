@@ -175,7 +175,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
             reg_files = sql_registry.backup_registry(os.path.join(work_dir, "registry"))
 
         # ===== 3. Pipeline tar -> zstd -> AES-GCM -> upload =====
-        client = RemoteStorageClient(config.SERVER_URL, user["token"])
+        client = RemoteStorageClient(config.SERVER_URL, user.get("token"), headers=user.get("_auth_headers"))
         if not client.ping():
             raise ConnectionError(f"Không kết nối được server {config.SERVER_URL}")
 

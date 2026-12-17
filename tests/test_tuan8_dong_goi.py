@@ -44,9 +44,60 @@ def test_core_init_backup_restore_bang_dong_lenh(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="script PowerShell cho Windows")
+def _ps(script, *args):
+    return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                           str(ROOT / "deploy" / script), *args], capture_output=True, text=True, timeout=120,
+                          encoding="utf-8", errors="replace")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="script PowerShell cho Windows")
 def test_cai_dat_agent_print_only():
-    r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                        str(ROOT / "deploy" / "agent" / "cai_dat_agent.ps1"), "-PrintOnly"], capture_output=True, text=True,
-                       timeout=120, encoding="utf-8", errors="replace")
+    # mac dinh: SYSTEM luc may khoi dong (khong can ai dang nhap)
+    r = _ps("agent/cai_dat_agent.ps1", "-PrintOnly")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "TASK \\BackupSystem\\BackupAgent [AtLogOn" in r.stdout and "RunLevel Highest" in r.stdout and "-B -m agent" in r.stdout
+    assert "TASK \\BackupSystem\\BackupAgent [AtStartup SYSTEM" in r.stdout and "RunLevel Highest" in r.stdout
+    assert "-B -m agent" in r.stdout
+    # kieu cu: khi nguoi dung dang nhap
+    r = _ps("agent/cai_dat_agent.ps1", "-PrintOnly", "-Mode", "User")
+    assert r.returncode == 0 and "[AtLogOn" in r.stdout, r.stdout + r.stderr
+    # dien cau hinh tu tham so: khong in token ra man hinh, tu choi dia chi loopback
+    r = _ps("agent/cai_dat_agent.ps1", "-PrintOnly", "-ServerUrl", "http://100.64.1.2:5000", "-Token", "bi-mat-123")
+    assert r.returncode == 0 and "SERVER_URL=http://100.64.1.2:5000" in r.stdout and "bi-mat-123" not in r.stdout
+    r = _ps("agent/cai_dat_agent.ps1", "-PrintOnly", "-ServerUrl", "http://127.0.0.1:5000")
+    assert r.returncode != 0 and "loopback" in (r.stdout + r.stderr)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="script PowerShell cho Windows")
+def test_cai_dat_server_print_only():
+    r = _ps("server/cai_dat_server.ps1", "-PrintOnly", "-PublicUrl", "http://may-chu.tailnet.ts.net:5000")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "TASK \\BackupSystem\\BackupServer [AtStartup SYSTEM" in r.stdout and "-B -m server" in r.stdout
+    assert "100.64.0.0/10" in r.stdout and "TCP 5000" in r.stdout
+    r = _ps("server/cai_dat_server.ps1", "-PrintOnly", "-PublicUrl", "http://localhost:5000")
+    assert r.returncode != 0 and "loopback" in (r.stdout + r.stderr)
+
+
+def test_server_set_public_url(tmp_path):
+    """python -m server --set-public-url: luu dia chi cho may tram (dung trong script cai server), chan loopback."""
+    env = {**os.environ, "BACKUP_DB": str(tmp_path / "s.db"), "BACKUP_INSTANCE_DIR": str(tmp_path / "inst"),
+           "BACKUP_WORK_DIR": str(tmp_path / "work"), "BACKUP_STORAGE_DIR": str(tmp_path / "st"),
+           "BACKUP_ADMIN_PASSWORD": "admin-pass-123", "BACKUP_SECRET_KEY": "k"}
+
+    def go(*a):
+        return subprocess.run([sys.executable, *a], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120,
+                              encoding="utf-8", errors="replace")
+    r = go("-m", "server", "--set-public-url", "http://may-chu.tailnet.ts.net:5000/")
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = go("-c", "from shared import database; print(database.get_setting('public_url'))")
+    assert r.stdout.strip() == "http://may-chu.tailnet.ts.net:5000", r.stdout + r.stderr
+    r = go("-m", "server", "--set-public-url", "http://127.0.0.1:5000")
+    assert r.returncode != 0 and "loopback" in r.stderr
+
+
+def test_dong_goi_app_print_only():
+    """Script dong goi exe: in dung lenh PyInstaller cho app quan tri + agent (khong build that)."""
+    if os.name != "nt":
+        pytest.skip("script PowerShell cho Windows")
+    r = _ps("build_desktop.ps1", "-PrintOnly", "-Agent")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "BackupConsole" in r.stdout and "BackupAgent" in r.stdout and "--windowed" in r.stdout

@@ -37,16 +37,22 @@ class _LimitedBody:
 
 class HttpRepo(Backend):
     def __init__(self, base_url, cert=None, key=None, ca=None, timeout=(10, 120), retries=6,
-                 backoff=1.0, limiter=None, sleep=time.sleep):
+                 backoff=1.0, limiter=None, sleep=time.sleep, headers=None, verify=None):
+        """headers: them header xac thuc (vd X-Agent-Id/X-Agent-Key khi di qua proxy kho cua server).
+        verify: False / duong dan CA cho HTTPS tu ky (ca= van dung cho mTLS kieu cu)."""
         self.base = base_url.rstrip("/")
         self.timeout, self.retries, self.backoff = timeout, retries, backoff
         self.limiter, self.sleep = limiter, sleep
         self.s = requests.Session()
         self.s.headers["User-Agent"] = f"backup-system-v2/{FORMAT_VERSION}"
+        if headers:
+            self.s.headers.update(headers)
         if cert:
             self.s.cert = (cert, key) if key else cert
         if ca:
             self.s.verify = ca
+        elif verify is not None:
+            self.s.verify = verify
         self.bytes_sent = 0
         self.bytes_received = 0
 
@@ -152,3 +158,10 @@ class HttpRepo(Backend):
 
     def put_key(self, key_id, data):
         return self._put_bytes(f"/keys/{key_id}", data)
+
+    def list_packs(self):
+        """Kho ban cu chua co GET /packs -> NotImplementedError (check dung cach khac, nhu truoc)."""
+        try:
+            return self._req("GET", "/packs").json()["packs"]
+        except NotFound:
+            raise NotImplementedError("Kho chưa hỗ trợ liệt kê pack") from None

@@ -1,0 +1,193 @@
+"""Dinh dang + nhan tieng Viet dung chung (khop giao dien web static/js/lib.js)."""
+from datetime import datetime, timezone
+
+COMPONENTS = {
+    "files": ("Thư mục dữ liệu", "File trong các thư mục bạn chọn", "data"),
+    "ipv4": ("IPv4", "Địa chỉ, subnet mask, gateway, DNS", "net"),
+    "ipv6": ("IPv6", "Địa chỉ, prefix, gateway, DNS", "net"),
+    "firewall": ("Tường lửa", "3 profile và các rule đang bật", "net"),
+    "hosts": ("File hosts", "Bản ghi tên miền nội bộ", "net"),
+    "shares": ("Thư mục chia sẻ", "Các share SMB", "net"),
+    "route": ("Định tuyến tĩnh", "Persistent route", "net"),
+    "portproxy": ("Port proxy", "Chuyển tiếp cổng netsh", "net"),
+    "defender": ("Windows Defender", "Trạng thái bảo vệ thời gian thực", "sys"),
+    "router": ("Máy làm router", "IP forwarding, NAT, ARP tĩnh, route theo card", "net"),
+    "wifi": ("Wi-Fi", "Các profile Wi-Fi đã lưu (kèm mật khẩu)", "net"),
+    "proxy": ("Proxy", "Proxy WinHTTP và proxy người dùng", "net"),
+}
+GROUPS = (("data", "Dữ liệu"), ("net", "Cấu hình mạng"), ("sys", "Hệ thống"))
+
+JOB_STATUS = {
+    "pending": ("Đang chờ", "info"),
+    "running": ("Đang chạy", "info"),
+    "completed": ("Thành công", "ok"),
+    "failed": ("Thất bại", "err"),
+    "cancelled": ("Đã huỷ", ""),
+}
+JOB_TYPE = {
+    "backup": "Sao lưu", "restore": "Khôi phục", "verify": "Khôi phục thử", "check": "Kiểm tra kho",
+    "net_capture": "Chụp profile mạng", "net_apply": "Áp profile mạng", "router_test": "Kiểm tra router",
+    "router_backup": "Sao lưu router", "router_restore": "Khôi phục router",
+}
+RPO = {"xanh": ("Đạt mục tiêu", "ok"), "vang": ("Sắp quá hạn", "warn"), "do": ("Quá hạn", "err")}
+EVENT_KIND = {
+    "backup": "Sao lưu", "restore": "Khôi phục", "anomaly": "Bất thường", "verify": "Khôi phục thử", "rpo": "RPO",
+    "kho": "Kho", "test": "Tin thử", "telegram": "Telegram", "prune": "Dọn kho", "verify_sql": "CSDL",
+    "router": "Router", "network": "Mạng", "cloud": "Cloud", "agent": "Máy trạm",
+}
+EVENT_LEVEL = {"ok": ("Ổn", "ok"), "info": ("Thông tin", "info"), "warn": ("Cảnh báo", "warn"), "err": ("Lỗi", "err")}
+ACK = {"binh_thuong": "Bình thường", "su_co": "Sự cố"}
+KIND = {"v2": "Kho v2", "copy": "Sao chép", "bkup": "Gói .bkup"}
+DAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
+
+
+def comp_label(c):
+    return COMPONENTS.get(c, (c,))[0]
+
+
+def comp_summary(comps, limit=3):
+    comps = comps or []
+    labels = [comp_label(c) for c in comps]
+    if len(comps) >= len(COMPONENTS):
+        return "Toàn bộ"
+    if len(labels) <= limit:
+        return ", ".join(labels) or "–"
+    return ", ".join(labels[:limit]) + f" +{len(labels) - limit}"
+
+
+def _num(n, digits=0):
+    s = f"{n:,.{digits}f}"
+    return s.replace(",", "\0").replace(".", ",").replace("\0", ".")
+
+
+def fmt_int(n):
+    return "–" if n is None else _num(n)
+
+
+def fmt_bytes(n):
+    if n is None:
+        return "–"
+    n = float(n)
+    if n < 1024:
+        return f"{_num(n)} B"
+    for unit in ("KB", "MB", "GB", "TB", "PB"):
+        n /= 1024
+        if n < 1024 or unit == "PB":
+            return f"{_num(n, 0 if n >= 100 else 1)} {unit}"
+    return "–"
+
+
+def parse_iso(iso):
+    if not iso:
+        return None
+    try:
+        d = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc).astimezone()
+
+
+def fmt_date(iso):
+    d = parse_iso(iso)
+    return d.astimezone().strftime("%d/%m/%Y %H:%M") if d else (iso or "–")
+
+
+def fmt_time(iso):
+    d = parse_iso(iso)
+    return d.astimezone().strftime("%H:%M:%S") if d else "–"
+
+
+def fmt_relative(iso, now=None):
+    d = parse_iso(iso)
+    if not d:
+        return "–"
+    now = now or datetime.now(timezone.utc)
+    s = (now - d).total_seconds()
+    future = s < 0
+    a = abs(s)
+    if a < 45:
+        return "vừa xong" if not future else "trong giây lát"
+    if a < 3600:
+        v = f"{round(a / 60)} phút"
+    elif a < 86400:
+        v = f"{round(a / 3600)} giờ"
+    elif a < 86400 * 7:
+        days = round(a / 86400)
+        v = f"{days} ngày"
+        if days == 1:
+            return ("hôm qua, " if not future else "ngày mai, ") + d.astimezone().strftime("%H:%M")
+    else:
+        return fmt_date(iso)
+    return f"{v} trước" if not future else f"sau {v}"
+
+
+def fmt_duration(sec):
+    if sec is None:
+        return "–"
+    sec = max(0, round(sec))
+    if sec < 60:
+        return f"{sec} giây"
+    m, s = divmod(sec, 60)
+    if m < 60:
+        return f"{m} phút {s} giây" if s else f"{m} phút"
+    hh, m = divmod(m, 60)
+    return f"{hh} giờ {m} phút"
+
+
+def fmt_hours(h):
+    if h is None:
+        return "–"
+    if h < 1:
+        return f"{round(h * 60)} phút"
+    if h < 48:
+        return f"{_num(h, 1)} giờ"
+    return f"{_num(h / 24, 1)} ngày"
+
+
+def fmt_ratio(r):
+    return "–" if r is None else f"{_num(r, 1)}×"
+
+
+def seconds_between(a, b=None):
+    da = parse_iso(a)
+    if not da:
+        return None
+    db = parse_iso(b) if b else datetime.now(timezone.utc)
+    return (db - da).total_seconds() if db else None
+
+
+def job_title(j):
+    t, p = j.get("type"), j.get("params") or {}
+    if t == "restore":
+        return "Chạy thử khôi phục" if p.get("dry_run") else "Khôi phục"
+    if t == "verify":
+        return "Khôi phục thử theo lịch" if p.get("schedule_id") else "Khôi phục thử"
+    if t == "check":
+        return "Kiểm tra kho (đầy đủ)" if p.get("full") else "Kiểm tra kho"
+    if t == "net_capture":
+        return f"Chụp profile “{p.get('name', '')}”"
+    if t == "net_apply":
+        return f"{'Chạy thử' if p.get('dry_run') else 'Áp'} profile “{p.get('profile_name', '')}”"
+    if t == "router_test":
+        return f"Kiểm tra router {p.get('router_name', '')}"
+    if t == "router_backup":
+        return f"Sao lưu router {p.get('router_name', '')}"
+    if t == "router_restore":
+        return f"Khôi phục router {p.get('router_name', '')}"
+    return "Sao lưu theo lịch" if p.get("schedule_id") else "Sao lưu"
+
+
+def job_machine(j):
+    return j.get("claimed_by_name") or j.get("agent_name") or ("máy bất kỳ" if not j.get("agent_id") else f"máy #{j['agent_id']}")
+
+
+def schedule_text(s):
+    t = s.get("schedule_type")
+    if t == "hourly" or t == "interval":
+        return f"Mỗi {s.get('interval_hours') or 1} giờ"
+    if t == "daily":
+        return f"Hằng ngày lúc {s.get('time_of_day')}"
+    if t == "weekly":
+        dow = s.get("day_of_week") or 0
+        return f"{DAYS[dow % 7]} hằng tuần lúc {s.get('time_of_day')}"
+    return t or "–"
