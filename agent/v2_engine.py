@@ -1,11 +1,7 @@
 """
-Agent chay job web bang loi v2 (core/). Bat bang ENGINE=v2 trong agent_config.txt.
+Chay job web bang kho v2 (bat bang ENGINE=v2 trong agent_config.txt).
 
-- Sao luu: thu muc nguoi dung chon + (neu chon thanh phan mang/he thong) file v2_he_thong/system_state.json
-  ghi nhan luc sao luu -> ca hai nam trong CUNG snapshot.
-- Ten ban sao luu bao ve server: "v2-<snapshot_id>". Server chi luu thong ke, khong giu khoa/du lieu giai ma.
-- Khoi phuc: ra thu muc khac, hoac VE VI TRI CU (bo qua file khong doi, xoa file thua chi khi bat);
-  ap lai cau hinh mang tu system_state.json trong snapshot khi duoc yeu cau.
+Cau hinh he thong ghi ra v2_he_thong/system_state.json, nam cung snapshot voi du lieu.
 """
 import json
 import logging
@@ -85,7 +81,7 @@ class V2Engine:
         }
 
     def verify(self, sample=20):
-        """Tuan 6: khoi phuc thu vai file ngau nhien cua snapshot moi nhat, so SHA-256 (tra ve bao cao)."""
+        """Khoi phuc thu vai file ngau nhien cua snapshot moi nhat, so SHA-256."""
         return self.repo().verify_restore(sample=sample, workdir=self.cfg.WORK_DIR)
 
     def check(self, full=False, progress=None):

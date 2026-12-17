@@ -1,14 +1,7 @@
 """
-Client HTTP cua API kho (docs/repo-format.md muc 10). Cung giao dien voi LocalRepo.
+Client HTTP cua API kho, cung giao dien voi LocalRepo.
 
-  POST /chunks/missing   PUT /packs/<id>   GET /packs/<id> (Range)   PUT /snapshots/<id>
-  GET /snapshots  GET /snapshots/<id>  POST /chunks/locate  GET|PUT /config  GET /keys  GET|PUT /keys/<id>
-
-- mTLS: cert/key = chung chi client (Caddy cua Nguoi B doi), ca = CA de xac minh server.
-- Thu lai co backoff (1, 2, 4, ... toi da 60 s) khi loi mang hoac 429/500/502/503/504.
-  KHONG thu lai loi TLS (sai chung chi khong tu het) va cac 4xx khac.
-- Gioi han toc do: limiter.consume() cho moi 64 KiB gui di (PUT pack/snapshot).
-- Khong co lenh xoa.
+Ho tro mTLS, thu lai co backoff khi loi mang hoac 429/5xx (khong thu lai loi TLS), gioi han toc do gui.
 """
 import logging
 import time
@@ -60,7 +53,7 @@ class HttpRepo(Backend):
     def describe(self):
         return self.base
 
-    # ------------------------------------------------------------ goi + thu lai
+    # --- goi + thu lai
     def _error(self, r):
         try:
             d = r.json()
@@ -107,7 +100,7 @@ class HttpRepo(Backend):
         self.bytes_sent += len(data)
         return (r.json() or {}).get("status", "created" if r.status_code == 201 else "exists")
 
-    # ------------------------------------------------------------ 4 lenh chinh
+    # --- 4 lenh chinh
     def missing_chunks(self, ids):
         ids = list(ids)
         if not ids:
@@ -127,12 +120,12 @@ class HttpRepo(Backend):
 
     def get_pack_tail(self, pack_id, n):
         r = self._req("GET", f"/packs/{pack_id}", ok=(200, 206), headers={"Range": f"bytes=-{int(n)}"})
-        return r.content[-n:]          # server khong ho tro Range (200) -> van dung
+        return r.content[-n:]  # server khong ho tro Range (200) -> van dung
 
     def put_snapshot(self, snapshot_id, data):
         return self._put_bytes(f"/snapshots/{snapshot_id}", data)
 
-    # ------------------------------------------------------------ lenh doc bo sung
+    # --- lenh doc bo sung
     def list_snapshots(self):
         return self._req("GET", "/snapshots").json()["snapshots"]
 

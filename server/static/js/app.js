@@ -32,7 +32,7 @@ const ctx = {
   },
 };
 
-// ------------------------------------------------------------------ poll trang thai
+// --- poll trang thai
 const poller = (() => {
   let timer = null, running = false, prevActive = null, first = true;
 
@@ -71,7 +71,7 @@ const poller = (() => {
   return { now: () => { if (!running) tick(); }, stop: () => { clearTimeout(timer); first = true; prevActive = null; } };
 })();
 
-// ------------------------------------------------------------------ dang nhap
+// --- dang nhap
 function renderLogin(note) {
   poller.stop();
   current && current.destroy && current.destroy();
@@ -109,7 +109,7 @@ window.addEventListener("auth-lost", () => {
   if (state.session) { state.session = null; renderLogin("Phiên đăng nhập đã hết. Hãy đăng nhập lại."); }
 });
 
-// ------------------------------------------------------------------ khung
+// --- khung
 let nav, agentMini, jobStrip, viewHost, current = null;
 
 function renderShell() {
@@ -181,6 +181,8 @@ function route() {
   let r = ROUTES.find((x) => x.path === (parts[0] || ""));
   if (!r || (r.admin && state.session.user.role !== "admin")) r = ROUTES[0];
   if (current && current.destroy) current.destroy();
+  // dong hop thoai cua trang cu
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   current = r.view(ctx, parts[1]);
   viewHost.replaceChildren(current.el);
   nav.querySelectorAll("a").forEach((a) => {
@@ -202,7 +204,7 @@ function start(session) {
   poller.now();
 }
 
-// ------------------------------------------------------------------ khoi dong
+// --- khoi dong
 (async () => {
   try {
     start(await api("/api/ui/session"));

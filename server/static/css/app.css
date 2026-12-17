@@ -73,7 +73,7 @@
   color-scheme: dark;
 }
 
-/* ------------------------------------------------------------------ nen tang */
+/* nen tang */
 *, *::before, *::after { box-sizing: border-box; }
 html { font-size: 16px; -webkit-text-size-adjust: 100%; }
 body {
@@ -102,7 +102,7 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .ico-sm { width: 15px; height: 15px; vertical-align: -2px; }
 .ico-lg { width: 22px; height: 22px; }
 
-/* ------------------------------------------------------------------ khung */
+/* khung */
 .app { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column;
@@ -153,7 +153,7 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .job-strip .bar { flex: 1; }
 .job-strip .pct { font-weight: 600; min-width: 3.5ch; text-align: right; }
 
-/* ------------------------------------------------------------------ khoi noi dung */
+/* khoi noi dung */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .panel + .panel, .panel + .grid-2, .grid-2 + .panel, .stack > * + * { margin-top: var(--sp-5); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
@@ -172,7 +172,7 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .status-value { margin-top: 6px; font-size: var(--fs-lg); font-weight: 600; display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .status-meta { margin-top: 2px; font-size: var(--fs-sm); color: var(--ink-3); }
 
-/* ------------------------------------------------------------------ nut */
+/* nut */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
   height: 36px; padding: 0 var(--sp-4); border-radius: var(--r-md); border: 1px solid var(--line-strong);
@@ -196,7 +196,7 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .btn .spin { animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ------------------------------------------------------------------ form */
+/* form */
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field + .field { margin-top: var(--sp-4); }
 .field label, .label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
@@ -246,7 +246,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 fieldset + fieldset { margin-top: var(--sp-6); }
 legend { font-weight: 600; margin-bottom: var(--sp-2); padding: 0; display: flex; align-items: center; gap: var(--sp-2); }
 
-/* ------------------------------------------------------------------ trang thai */
+/* trang thai */
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; border-radius: 999px;
         font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; background: var(--idle-bg); color: var(--idle); }
 .pill .ico { width: 14px; height: 14px; vertical-align: 0; }
@@ -281,7 +281,7 @@ legend { font-weight: 600; margin-bottom: var(--sp-2); padding: 0; display: flex
 .job-live-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .idle { display: flex; align-items: center; gap: var(--sp-4); justify-content: space-between; flex-wrap: wrap; }
 
-/* ------------------------------------------------------------------ danh sach / bang */
+/* danh sach / bang */
 .list { list-style: none; margin: 0; padding: 0; }
 .list-item { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); min-width: 0; }
 .list-item + .list-item { border-top: 1px solid var(--line); }
@@ -333,7 +333,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
                padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--line);
                border-radius: var(--r-lg); box-shadow: 0 -6px 18px oklch(0.2 0.03 257 / 0.06); }
 
-/* ------------------------------------------------------------------ rong / dang tai */
+/* rong / dang tai */
 .empty { text-align: center; padding: var(--sp-10) var(--sp-6); max-width: 60ch; margin: 0 auto; }
 .empty > .ico { width: 34px; height: 34px; color: var(--ink-3); stroke-width: 1.5; }
 .empty h3 { margin-top: var(--sp-3); }
@@ -344,7 +344,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .skel + .skel { margin-top: 10px; }
 @keyframes skel { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
 
-/* ------------------------------------------------------------------ hop thoai */
+/* hop thoai */
 dialog.dlg { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 0; background: var(--surface); color: var(--ink);
              box-shadow: var(--shadow-pop); width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
 dialog.dlg.wide { width: min(820px, calc(100vw - 32px)); }
@@ -374,7 +374,7 @@ dialog.dlg[open] { animation: dlg-in var(--t-med) var(--ease); }
 .picker-list .ico { color: var(--warn); }
 .picker-msg { padding: var(--sp-5); color: var(--ink-2); font-size: var(--fs-sm); }
 
-/* ------------------------------------------------------------------ thong bao */
+/* thong bao */
 .toasts { position: fixed; right: var(--sp-5); bottom: var(--sp-5); z-index: var(--z-toast); display: grid; gap: var(--sp-2); width: min(380px, calc(100vw - 40px)); }
 .toast { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-lg);
          background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-pop); font-size: var(--fs-sm);
@@ -387,7 +387,7 @@ dialog.dlg[open] { animation: dlg-in var(--t-med) var(--ease); }
 .toast .grow { flex: 1; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-/* ------------------------------------------------------------------ dang nhap */
+/* dang nhap */
 .login { min-height: 100vh; display: grid; place-items: center; padding: var(--sp-6); }
 .login-box { width: min(380px, 100%); }
 .login-box .brand { padding: 0 0 var(--sp-6); justify-content: center; }
@@ -404,7 +404,7 @@ pre.snippet { margin: var(--sp-3) 0 0; padding: var(--sp-3) var(--sp-4); backgro
 .kv dt { color: var(--ink-2); }
 .kv dd { margin: 0; word-break: break-all; }
 
-/* ------------------------------------------------------------------ mang: profile + router (gop y cua thay) */
+/* mang: profile + router */
 .picker-list .is-file .ico { color: var(--ink-3); }
 .copy-preview { margin-top: var(--sp-3); }
 .copy-preview code { color: var(--ink-2); }
@@ -426,7 +426,7 @@ pre.snippet.diff .hunk { color: var(--ink-3); display: block; }
 .btn.danger { color: var(--err); }
 .table td .mono { font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
 
-/* ------------------------------------------------------------------ man hinh hep (laptop nho / cua so thu nho) */
+/* man hinh hep (laptop nho / cua so thu nho) */
 @media (max-width: 960px) {
   .app { grid-template-columns: 64px minmax(0, 1fr); }
   .sidebar { padding: var(--sp-3) var(--sp-2); align-items: center; }
@@ -445,7 +445,7 @@ pre.snippet.diff .hunk { color: var(--ink-3); display: block; }
   .bar.indeterminate > i { animation: none; width: 100% !important; opacity: 0.4; }
 }
 
-/* ------------------------------------------------------------------ v2 (tuan 4-6): RPO, may, su kien */
+/* RPO, may, su kien */
 /* RPO: den tron + CHU (khong truyen trang thai chi bang mau), du to de doc tu cuoi phong */
 .rpo { display: inline-flex; align-items: center; gap: 8px; padding: 3px 12px 3px 9px; border-radius: 999px;
        font-weight: 700; font-size: var(--fs-sm); white-space: nowrap; background: var(--idle-bg); color: var(--idle); }

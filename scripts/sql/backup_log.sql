@@ -1,4 +1,4 @@
--- Sao luu NHAT KY GIAO DICH (moi 15 phut) - cho phep khoi phuc ve tung thoi diem (STOPAT).
+-- Sao luu nhat ky giao dich (moi 15 phut) - cho phep khoi phuc ve tung thoi diem (STOPAT).
 -- Bien sqlcmd: DB, FILE
 SET NOCOUNT ON;
 BACKUP LOG [$(DB)] TO DISK = N'$(FILE)'

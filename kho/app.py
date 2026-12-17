@@ -1,22 +1,11 @@
 """
-API kho v2 (Nguoi B, tuan 2-3) - kho CHI THEM: khong co lenh xoa, khong ghi de, PUT trung id = bo qua.
-Hop dong: docs/repo-format.md muc 10.
+API kho v2 chi cho them: khong xoa, khong ghi de, PUT trung id thi bo qua.
 
-  POST /chunks/missing          hoi kho thieu mau nao                  -> {"missing": [...]}
-  PUT  /packs/<id>              nhan pack: SHA-256(body) = id, kiem tra cau truc KHONG can khoa (muc 6.3)
-  GET  /packs/<id>              tra pack, ho tro Range (bytes=a-b, bytes=-N) de khoi phuc 1 file
-  PUT  /snapshots/<id>          nhan snapshot - client luon goi SAU CUNG
-  GET  /snapshots               danh sach snapshot (id, size, mtime)
-  GET  /snapshots/<id>          byte snapshot
-  POST /chunks/locate           mau nam o pack nao                     -> {"locations": {...}, "missing": [...]}
-  GET|PUT /config, GET /keys, GET|PUT /keys/<id>                        ghi mot lan
-  GET  /health, GET /stats      trang thai kho (tuan 4: web tong quan doc dedup / dung luong)
-
-Moi method khac (DELETE, POST, PATCH, MOVE...) -> 405. Duong dan la -> 404. Loi tra JSON {"error","message"}.
-Luu tru: core.repo_local.LocalRepo (ghi tmp\\ -> fsync -> doi ten / hard link; index cap nhat SAU khi doi ten;
-khoi dong lai thi index duoc dung lai tu footer + bang ID cua moi pack).
-Trien khai that: app chi nghe 127.0.0.1, Caddy dung truoc lo TLS + bat buoc chung chi client (mTLS) va chuyen
-subject chung chi vao header X-Client-Subject de kho ghi log (deploy/kho/).
+  POST /chunks/missing, /chunks/locate
+  PUT|GET /packs/<id>            GET ho tro Range
+  PUT|GET /snapshots/<id>, GET /snapshots
+  GET|PUT /config, /keys/<id>, GET /keys, /health, /stats
+Method khac (DELETE, PATCH, MOVE...) tra 405. Khi chay that, Caddy dung truoc lo TLS + mTLS.
 """
 import errno
 import hashlib
@@ -37,8 +26,8 @@ from core.repo_local import MAX_SNAPSHOT, LocalRepo
 log = logging.getLogger("kho")
 VERSION = "1.0"
 MAX_IDS = 10_000
-MAX_SMALL = 1024 * 1024                  # config / key file
-STATS_TTL = 30                           # giay: cache dung luong kho (dem file ton IO)
+MAX_SMALL = 1024 * 1024  # config / key file
+STATS_TTL = 30  # giay: cache dung luong kho (dem file ton IO)
 
 
 def _now():
@@ -59,7 +48,7 @@ def create_app(root, repo=None):
     os.makedirs(root, exist_ok=True)
     app = Flask(__name__)
     app.json.ensure_ascii = False
-    app.config["MAX_CONTENT_LENGTH"] = MAX_SNAPSHOT + 1024 * 1024      # lon hon moi gioi han rieng ben duoi
+    app.config["MAX_CONTENT_LENGTH"] = MAX_SNAPSHOT + 1024 * 1024  # lon hon moi gioi han rieng ben duoi
     repo = repo or LocalRepo(root)
     lock = threading.Lock()
     state = {"started": _now(), "requests": 0, "packs_created": 0, "snapshots_created": 0, "bytes_in": 0,
@@ -67,7 +56,7 @@ def create_app(root, repo=None):
     cache = {"at": 0.0, "value": None}
     app.config["kho_repo"], app.config["kho_state"] = repo, state
 
-    # ------------------------------------------------------------ loi / log
+    # --- loi / log
     @app.errorhandler(HTTPException)
     def _http_error(e):
         code = {404: "not_found", 405: "method_not_allowed", 413: "too_large", 416: "range_not_satisfiable",
@@ -97,7 +86,7 @@ def create_app(root, repo=None):
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         return resp
 
-    # ------------------------------------------------------------ tien ich
+    # --- tien ich
     def _ids():
         d = request.get_json(silent=True)
         if not isinstance(d, dict) or not isinstance(d.get("ids"), list):
@@ -141,7 +130,7 @@ def create_app(root, repo=None):
             state["last_write"] = _now()
         return status
 
-    # ------------------------------------------------------------ 4 lenh chinh (muc 10.1)
+    # --- 4 lenh chinh
     @app.post("/chunks/missing")
     def missing():
         ids, e = _ids()
@@ -199,7 +188,7 @@ def create_app(root, repo=None):
             return jsonify({"status": r}), 201 if r == "created" else 200
         return r
 
-    # ------------------------------------------------------------ lenh doc / ghi-mot-lan (muc 10.2)
+    # --- lenh doc / ghi mot lan
     @app.post("/chunks/locate")
     def locate():
         ids, e = _ids()
@@ -252,7 +241,7 @@ def create_app(root, repo=None):
         r = _put("key", lambda d: repo.put_key(kid, d), data)
         return (jsonify({"status": r}), 201 if r == "created" else 200) if r in ("created", "exists") else r
 
-    # ------------------------------------------------------------ trang thai (tuan 4)
+    # --- trang thai
     def _usage():
         if time.monotonic() - cache["at"] < STATS_TTL and cache["value"] is not None:
             return cache["value"]

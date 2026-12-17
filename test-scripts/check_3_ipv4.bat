@@ -1,6 +1,6 @@
 @echo off
 title CHECK - IPv4
-set ADAPTER=Ethernet0
+set ADAPTER=Wi-Fi
 echo ===== Cau hinh IPv4 hien tai cua "%ADAPTER%" =====
 netsh interface ipv4 show config name="%ADAPTER%"
 echo.

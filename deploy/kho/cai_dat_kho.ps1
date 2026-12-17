@@ -1,19 +1,19 @@
 <#
 .SYNOPSIS
-    Cai API kho v2 thanh dich vu nen tren PC + cam xoa file kho bang NTFS (Nguoi B, tuan 3).
+    Cai API kho v2 thanh dich vu nen tren PC + cam xoa file kho bang NTFS.
 
 .DESCRIPTION
-    Hai lop chong xoa (ke hoach tuan 3):
+    Hai lop chong xoa:
       1. API khong co lenh xoa (kho/app.py).
-      2. Windows khong cho TAI KHOAN CHAY KHO xoa file: icacls deny (DE,DC) tren packs\, snapshots\, keys\ va file config.
-         Tai khoan do la NT AUTHORITY\LOCAL SERVICE (co san, quyen thap, khong can mat khau) - chi duoc THEM file.
-         Don kho (prune, tuan 5) chay bang tai khoan quan tri khac nen van xoa duoc khi can.
+      2. Windows khong cho tai khoan chay kho xoa file: icacls deny (DE,DC) tren packs\, snapshots\, keys\ va file config.
+         Tai khoan do la NT AUTHORITY\LOCAL SERVICE (co san, quyen thap, khong can mat khau) - chi duoc them file.
+         Don kho (prune) chay bang tai khoan quan tri khac nen van xoa duoc khi can.
     Dich vu nen: Scheduled Task \BackupSystem\BackupKho chay luc khoi dong, tu khoi dong lai khi loi (khong can NSSM).
     Co nssm.exe thi them -UseNssm de cai thanh Windows Service that.
     Tuy chon -CaddyExe <duong dan caddy.exe>: cai them task \BackupSystem\BackupKhoCaddy (mTLS, cong 8443).
 
     -PrintOnly : chi in lenh (khong can quyen admin) - dung cho test.
-    -Uninstall : go task/dich vu (KHONG dong vao du lieu kho, KHONG bo icacls).
+    -Uninstall : go task/dich vu (khong dong vao du lieu kho, khong bo icacls).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\kho\cai_dat_kho.ps1 -KhoDir D:\kho-v2
@@ -60,7 +60,7 @@ if (-not $PrintOnly) {
 try { $sid = (New-Object Security.Principal.NTAccount($Account)).Translate([Security.Principal.SecurityIdentifier]).Value }
 catch { $sid = 'S-1-5-19' }
 
-# ------------------------------------------------------------------ go cai
+# --- go cai
 if ($Uninstall) {
     foreach ($t in $TaskName, "${TaskName}Caddy") {
         if ($PrintOnly) { Say "TASK remove $taskPath$t"; continue }
@@ -72,21 +72,21 @@ if ($Uninstall) {
     exit 0
 }
 
-# ------------------------------------------------------------------ 1. thu muc kho
+# --- 1. thu muc kho
 Say "== 1. Thu muc kho $KhoDir"
 foreach ($d in '', 'packs', 'snapshots', 'keys', 'tmp', 'logs') {
     $p = Join-Path $KhoDir $d
     if ($PrintOnly) { Say "MKDIR $p" } else { New-Item -ItemType Directory -Force -Path $p | Out-Null }
 }
 
-# ------------------------------------------------------------------ 2. quyen NTFS: chi duoc THEM
+# --- 2. quyen NTFS: chi duoc them
 Say "== 2. NTFS: $Account ($sid) duoc ghi them, KHONG duoc xoa trong packs\ snapshots\ keys\ va config"
 # doc + tao file/thu muc moi tren ca kho
 Run 'icacls.exe' @($KhoDir, '/grant', "*${sid}:(OI)(CI)(RX,W)")
 # tmp\ va logs\: duoc xoa (file tam sau khi doi ten, xoay log)
 Run 'icacls.exe' @((Join-Path $KhoDir 'tmp'), '/grant', "*${sid}:(OI)(CI)(M)")
 Run 'icacls.exe' @((Join-Path $KhoDir 'logs'), '/grant', "*${sid}:(OI)(CI)(M)")
-# CAM XOA: DE = delete, DC = delete child. Deny thang grant.
+# cam xoa: DE = delete, DC = delete child. Deny thang grant.
 foreach ($d in 'packs', 'snapshots', 'keys') {
     Run 'icacls.exe' @((Join-Path $KhoDir $d), '/deny', "*${sid}:(OI)(CI)(DE,DC)")
 }
@@ -96,7 +96,7 @@ Run 'icacls.exe' @($KhoDir, '/deny', "*${sid}:(DC)")
 # tai khoan dich vu can doc ma nguon + .venv de chay python
 Run 'icacls.exe' @($RepoDir, '/grant', "*${sid}:(OI)(CI)(RX)")
 
-# ------------------------------------------------------------------ 3. dich vu nen
+# --- 3. dich vu nen
 $khoArgs = "-B -m kho --kho `"$KhoDir`" --host 127.0.0.1 --port $Port"
 if ($UseNssm) {
     Say "== 3. Windows Service $TaskName (NSSM) chay bang $Account"
@@ -124,7 +124,7 @@ if ($UseNssm) {
     }
 }
 
-# ------------------------------------------------------------------ 4. Caddy (mTLS) - tuy chon
+# --- 4. Caddy (mTLS) - tuy chon
 if ($CaddyExe) {
     Say "== 4. Caddy mTLS: task $taskPath${TaskName}Caddy chay '$CaddyExe run --config Caddyfile' trong $here"
     foreach ($f in 'certs\server.crt', 'certs\server.key', 'certs\ca.crt') {
@@ -146,7 +146,7 @@ if ($CaddyExe) {
     }
 }
 
-# ------------------------------------------------------------------ 5. kiem tra
+# --- 5. kiem tra
 if (-not $PrintOnly) {
     Start-Sleep -Seconds 4
     try {

@@ -1,10 +1,8 @@
 """
-Cat mau theo noi dung (FastCDC, thu vien fastcdc==1.7.0 ban Cython) dang STREAM.
+Cat mau FastCDC dang stream.
 
-FastCDC chon diem cat cua mot mau chi dua vao toi da `max_size` byte tinh tu dau mau. Vi vay
-chi can giu bo dem >= max_size byte phia truoc: mau nao co (offset + max_size) nam trong bo dem
-(hoac da het file) thi diem cat chac chan giong het khi cat ca file mot lan. Phan con lai doi
-doc them. RAM toi da ~ read_size (mac dinh max(4 x max_size, 16 MiB)).
+Diem cat chi phu thuoc toi da max_size byte tinh tu dau mau, nen giu bo dem >= max_size
+la cho ket qua giong het cat ca file mot lan.
 """
 import os
 from dataclasses import asdict, dataclass
@@ -68,7 +66,7 @@ def iter_chunks(f, params=ChunkerParams(), read_size=None, size_hint=None):
         try:
             for c in _fastcdc(mv, params.min_size, params.avg_size, params.max_size):
                 if not eof and c.offset + params.max_size > len(buf):
-                    break                       # diem cat chua chac chan -> doc them
+                    break  # diem cat chua chac chan -> doc them
                 yield bytes(mv[c.offset:c.offset + c.length])
                 consumed = c.offset + c.length
         finally:

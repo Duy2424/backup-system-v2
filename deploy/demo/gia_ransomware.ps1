@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Gia lap ransomware len thu muc du lieu DEMO (kich ban K1, tuan 8) - CHI dung voi du lieu mau!
+    Gia lap ransomware len thu muc du lieu demo (kich ban K1) - chi dung voi du lieu mau!
 
 .DESCRIPTION
     Ghi noi dung ngau nhien (entropy cao) + doi ten .locked cho -Ratio (mac dinh 70%) file van ban / van phong,
-    sua file moi ~bks_canary*, de lai HUONG_DAN_CHUOC.txt. Sau do bam "Sao luu" tren web: agent phai DUNG
+    sua file moi ~bks_canary*, de lai HUONG_DAN_CHUOC.txt. Sau do bam "Sao luu" tren web: agent phai dung
     (cong chan bat thuong), job that bai "BAT THUONG", Thong bao do (+ Telegram). Roi khoi phuc tu ban tot cuoi:
     Ban sao luu -> chon ban -> "Xoa file khong co trong ban sao luu" -> Khoi phuc.
     An toan: tu choi chay neu thu muc khong chua file moi ~bks_canary* (dau hieu la du lieu demo).

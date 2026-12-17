@@ -1,16 +1,10 @@
-"""
-Tuan 6 (B): bot Telegram - tin kem 2 nut Binh thuong / Su co, nhan bam nut, tra chat id, webhook /api/notify
-(core verify/backup --notify-url), su kien tu job, cai dat Telegram tren web, RpoMonitor doi mau.
-Khong goi Telegram that: notify.telegram duoc thay bang ham gia.
-"""
-import json
-from datetime import datetime, timedelta
+"""Bot Telegram, webhook /api/notify, su kien tu job, RpoMonitor. Telegram that duoc thay bang ham gia."""
 
 import pytest
 import requests
 
 from server import monitor, notify
-from shared import config, database
+from shared import database
 from tests.test_tuan4_tong_quan import login, v2_backup
 
 
@@ -53,11 +47,11 @@ def test_notify_ghi_su_kien_va_gui_telegram(fake_tg, env):
     assert "Sao lưu THẤT BẠI" in p["text"] and p["reply_markup"]["inline_keyboard"][0][1]["callback_data"] == f"ack:{ev['id']}:su_co"
     ok = notify.notify("backup", "Sao lưu xong", "", "ok", uid, buttons=False)
     assert fake_tg[-1][2]["reply_markup"] is None and database.get_event(ok["id"])["telegram_msg_id"]
-    database.set_setting("telegram_notify_ok", "0")                     # khong bao khi thanh cong
+    database.set_setting("telegram_notify_ok", "0")  # khong bao khi thanh cong
     n = len(fake_tg)
     notify.notify("backup", "Sao lưu xong", "", "ok", uid)
     assert len(fake_tg) == n
-    notify.notify("backup", "Sao lưu THẤT BẠI", "", "err", uid)          # loi van bao
+    notify.notify("backup", "Sao lưu THẤT BẠI", "", "err", uid)  # loi van bao
     assert len(fake_tg) == n + 1
     database.set_setting("telegram_enabled", "0")
     notify.notify("backup", "Sao lưu THẤT BẠI", "", "err", uid)
@@ -80,7 +74,7 @@ def test_bam_nut_tren_telegram_xac_nhan_su_kien(fake_tg, env):
     assert fake_tg[-1][0] == "answerCallbackQuery" and "không còn" in fake_tg[-1][2]["text"]
     poller.handle({"update_id": 3, "message": {"text": "/start", "chat": {"id": 777}}}, "tok")
     assert fake_tg[-1][0] == "sendMessage" and fake_tg[-1][2]["chat_id"] == 777 and "<code>777</code>" in fake_tg[-1][2]["text"]
-    assert database.get_setting("telegram_chat_id") == "555"            # khong tu dong doi chat id
+    assert database.get_setting("telegram_chat_id") == "555"  # khong tu dong doi chat id
 
 
 def test_xac_nhan_tren_web_sua_tin_telegram(fake_tg, env):
@@ -139,7 +133,7 @@ def test_cai_dat_telegram_tren_web(fake_tg, env):
     assert st["configured"] is False and st["has_token"] is False
     assert s.post(f"{env.url}/api/ui/settings/telegram", json={"token": "abc"}).status_code == 400
     assert s.post(f"{env.url}/api/ui/settings/telegram", json={"chat_id": "x1"}).status_code == 400
-    assert s.post(f"{env.url}/api/ui/settings/telegram/test").status_code == 400          # chua cau hinh
+    assert s.post(f"{env.url}/api/ui/settings/telegram/test").status_code == 400  # chua cau hinh
     st = s.post(f"{env.url}/api/ui/settings/telegram",
                 json={"token": "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "chat_id": "-100123", "notify_ok": False}).json()
     assert st["configured"] and st["token_masked"].startswith("123456") and st["token_masked"].endswith("AAAA")
@@ -155,17 +149,17 @@ def test_cai_dat_telegram_tren_web(fake_tg, env):
 def test_rpo_monitor_bao_khi_doi_mau(fake_tg, env):
     uid = env.admin["id"]
     mon = monitor.RpoMonitor(notify.notify, interval=9999)
-    mon.tick()                                                           # chua co ban nao -> do
+    mon.tick()  # chua co ban nao -> do
     evs = database.list_events(uid, 5)
     assert len(evs) == 1 and evs[0]["kind"] == "rpo" and evs[0]["level"] == "err" and "RPO ĐỎ" in evs[0]["title"]
-    mon.tick()                                                           # khong doi -> khong bao lai
+    mon.tick()  # khong doi -> khong bao lai
     assert len(database.list_events(uid, 5)) == 1
     v2_backup(uid, "PC", hours_ago=1)
     red_id = database.list_events(uid, 1)[0]["id"]
-    mon.tick()                                                           # tro lai xanh -> bao ok, khong nut
+    mon.tick()  # tro lai xanh -> bao ok, khong nut
     evs = database.list_events(uid, 5)
     assert evs[0]["level"] == "ok" and "trở lại xanh" in evs[0]["title"]
     assert fake_tg[-1][2]["reply_markup"] is None
     assert database.get_setting(f"rpo_state_{uid}") == "xanh"
-    red = database.get_event(red_id)                                     # canh bao do cu tu dong dong
+    red = database.get_event(red_id)  # canh bao do cu tu dong dong
     assert red["ack"] == "binh_thuong" and "tự hết" in red["ack_by"] and database.count_open_alerts(uid) == 0

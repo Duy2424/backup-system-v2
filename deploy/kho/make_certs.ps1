@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    Cap / thu hoi chung chi cho mTLS cua kho (Nguoi B, tuan 3) - dung openssl (co san trong Git for Windows).
+    Cap / thu hoi chung chi cho mTLS cua kho - dung openssl (co san trong Git for Windows).
 
 .DESCRIPTION
     Mot CA noi bo ky tat ca:
-      -InitCA                 tao certs\ca.key + certs\ca.crt (10 nam) - lam MOT lan
+      -InitCA                 tao certs\ca.key + certs\ca.crt (10 nam) - lam mot lan
       -Server -San "IP:100.x.y.z,DNS:pc-kho"
                               chung chi cho Caddy (certs\server.crt/.key, 825 ngay). SAN = IP Tailscale cua PC
-      -Client <ten-may>       chung chi cho MOT may agent/laptop (certs\clients\<ten>.crt/.key, 825 ngay)
+      -Client <ten-may>       chung chi cho mot may agent/laptop (certs\clients\<ten>.crt/.key, 825 ngay)
                               -> chep 3 file <ten>.crt, <ten>.key, ca.crt sang may do
       -Revoke <ten-may>       thu hoi: chuyen chung chi vao certs\revoked\, bo khoi danh sach cho phep
     Sau moi lenh, file clients.caddy (allow-list cua Caddy) duoc sinh lai tu certs\clients\*.crt.

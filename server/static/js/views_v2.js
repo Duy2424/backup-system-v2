@@ -1,5 +1,4 @@
-// Tuan 4 (B): Tong quan v2 - RPO xanh/vang/do, may duoc bao ve, snapshot gan day, ti le khu trung lap, tinh trang kho.
-// Tuan 6 (B): Thong bao (su kien + xac nhan Binh thuong / Su co, dong bo voi nut Telegram); Cai dat: Kho v2, Telegram.
+// Trang Tong quan, Thong bao (xac nhan Binh thuong / Su co) va phan Kho v2 + Telegram trong Cai dat.
 import {
   ACK, EVENT_KIND, api, busy, confirmDialog, emptyState, field, fmtBytes, fmtDate, fmtDuration, fmtHours, fmtInt, fmtRatio,
   fmtRelative, h, icon, jobTitle, rpoPill, secondsBetween, skeletonRows, statusPill, store, toast,
@@ -69,7 +68,7 @@ function khoCell(ov, kho, dd, disk) {
     `${fmtInt(ov.stats.total_backups)} bản` + (disk ? ` · ổ còn trống ${fmtBytes(disk.free)}` : ""));
 }
 
-// ======================================================================== TONG QUAN (v2)
+// --- TONG QUAN (v2)
 export function overviewView(ctx) {
   const quickBtn = h("button", { class: "btn btn-primary", type: "button" });
   const statusRow = h("section", { class: "panel status-row", "aria-label": "Tình trạng" });
@@ -86,7 +85,7 @@ export function overviewView(ctx) {
     h("div", { class: "grid-2" },
       h("div", { class: "stack" },
         h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Máy được bảo vệ" }), rpoNote), machines),
-        h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Snapshot gần đây" }),
+        h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Bản sao lưu gần đây" }),
           h("a", { href: "#/ban-sao-luu", class: "btn btn-ghost btn-sm" }, "Tất cả bản sao lưu", icon("chev", "ico-sm"))), snaps)),
       h("div", { class: "stack" },
         h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Thông báo" }),
@@ -121,12 +120,13 @@ export function overviewView(ctx) {
     const dd = v2.dedup || {};
     rpoNote.textContent = `Mục tiêu RPO ${fmtHours(rpo.target_hours)}`;
 
-    // ---- hang trang thai: tra loi "moi thu co on khong" truoc khi moi bam nut
+    // ---- hang trang thai
     statusRow.replaceChildren(
       cell("Dữ liệu được bảo vệ", "shield",
         [rpoPill(rpo.status, { large: true }),
           rpo.last_ok ? h("span", { class: "subtle num", text: `bản gần nhất ${fmtRelative(rpo.last_ok)}` }) : null],
-        rpo.message, "rpo-cell"),
+        // xanh thi dong "ban gan nhat ..." la du; vang/do moi can giai thich
+        rpo.status === "xanh" && rpo.last_ok ? null : rpo.message, "rpo-cell"),
       cell("Agent", "server",
         ag ? [h("span", { class: "dot ok" }), h("span", { class: "truncate", text: ag.hostname })]
           : [h("span", { class: "dot err" }), "Chưa kết nối"],
@@ -162,7 +162,7 @@ export function overviewView(ctx) {
         "aria-label": "Tiến độ", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(j.progress) }, fill);
       const pct = h("div", { class: "job-live-pct num", text: pending ? "" : `${j.progress}%` });
       const msg = h("div", { class: "job-live-msg", text: pending ? (ag ? "Đang chờ agent nhận việc…" :
-        "Agent chưa kết nối — tác vụ sẽ chạy ngay khi agent online.") : j.message });
+        "Agent chưa kết nối, tác vụ sẽ chạy ngay khi agent online.") : j.message });
       const foot = h("span", { class: "subtle num", text: j.started_at
         ? `Bắt đầu ${fmtRelative(j.started_at)} · đã chạy ${fmtDuration(secondsBetween(j.started_at))}`
         : `Tạo ${fmtRelative(j.created_at)}` });
@@ -173,10 +173,7 @@ export function overviewView(ctx) {
         bar, msg, h("div", { class: "job-live-foot" }, foot, cancel)));
     } else {
       live = null;
-      const lastJob = (ov.jobs || [])[0];
-      active.replaceChildren(h("div", { class: "idle" },
-        h("div", {}, h("p", { text: "Không có tác vụ nào đang chạy." }),
-          lastJob ? h("p", { class: "subtle", text: `Lần trước: ${jobTitle(lastJob)} #${lastJob.id} – ${lastJob.message || ""}` }) : null)));
+      active.replaceChildren(h("div", { class: "idle" }, h("p", { text: "Không có tác vụ nào đang chạy." })));
     }
 
     // ---- may duoc bao ve: moi may mot dong, RPO rieng
@@ -186,12 +183,12 @@ export function overviewView(ctx) {
         h("span", { class: `dot ${m.online ? "ok" : "err"}`, title: m.online ? "Agent đang kết nối" : "Agent không kết nối" }),
         h("div", { class: "grow" }, h("div", { class: "t", text: m.hostname }),
           h("div", { class: "m", text: [m.last_backup ? `Sao lưu gần nhất ${fmtRelative(m.last_backup)}` : "Chưa có bản sao lưu",
-            m.online ? "agent đang kết nối" : m.last_seen ? `agent lần cuối ${fmtRelative(m.last_seen)}` : null].filter(Boolean).join(" · ") })),
+            m.online ? null : m.last_seen ? `agent lần cuối ${fmtRelative(m.last_seen)}` : null].filter(Boolean).join(" · ") })),
         rpoPill(m.rpo.status))))
       : emptyState("server", "Chưa có máy nào", "Chạy agent trên máy cần bảo vệ rồi tạo bản sao lưu đầu tiên.",
         h("a", { class: "btn btn-sm", href: "#/cai-dat" }, "Cách kết nối agent")));
 
-    // ---- snapshot v2 gan day
+    // ---- ban sao luu gan day: ban chep file + snapshot v2 (cau hinh)
     const sn = v2.snapshots || [];
     snaps.replaceChildren(sn.length
       ? h("div", { class: "table-wrap" }, h("table", { class: "table" },
@@ -204,16 +201,17 @@ export function overviewView(ctx) {
           h("td", { class: "nowrap" }, s.host || "–"),
           h("td", { class: "num" }, fmtInt(s.files)),
           h("td", { class: "num" }, fmtBytes(s.bytes)),
-          h("td", { class: "num" }, fmtBytes(s.uploaded)),
+          h("td", { class: "num" }, s.uploaded == null ? "–" : fmtBytes(s.uploaded)),
           h("td", { class: "num" }, s.chunks != null ? `${fmtInt(s.chunks_new)}/${fmtInt(s.chunks)}` : "–"),
           h("td", { class: "actions" }, h("a", { class: "btn btn-sm", href: `#/ban-sao-luu/${s.backup_id}` }, icon("restore", "ico-sm"), "Khôi phục")))))))
-      : h("div", { class: "panel-body" }, emptyState("archive", "Chưa có snapshot v2",
-        "Đặt ENGINE=v2 trong agent_config.txt rồi tạo bản sao lưu. Từ lần thứ hai chỉ gửi phần thay đổi.",
+      : h("div", { class: "panel-body" }, emptyState("archive", "Chưa có bản sao lưu",
+        "Tạo bản sao lưu đầu tiên. Bản nào cũng khôi phục được từ đây.",
         h("a", { class: "btn btn-primary", href: "#/sao-luu" }, icon("upload"), "Tạo bản sao lưu"))));
 
     // ---- thong bao + tac vu gan day
-    const evs = ov.events || [];
-    events.replaceChildren(evs.length ? h("div", {}, evs.map((e) => eventRow(e, { compact: true })))
+    // canh bao RPO da tu het chi hien o trang Thong bao
+    const evs = (ov.events || []).filter((e) => e.kind !== "rpo" || isOpen(e));
+    events.replaceChildren(evs.length ? h("div", {}, evs.slice(0, 6).map((e) => eventRow(e, { compact: true })))
       : emptyState("bell", "Chưa có thông báo", "Kết quả sao lưu, cảnh báo bất thường và RPO sẽ hiện ở đây."));
 
     jobs.replaceChildren((ov.jobs || []).length
@@ -230,7 +228,7 @@ export function overviewView(ctx) {
   return { el, destroy: off };
 }
 
-// ======================================================================== THONG BAO (tuan 6)
+// --- thong bao
 export function eventsView(ctx) {
   const filters = [["all", "Tất cả"], ["open", "Chưa xác nhận"], ["alert", "Cảnh báo và lỗi"]];
   let filter = store.get("bks-events-filter", "all");
@@ -280,7 +278,7 @@ export function eventsView(ctx) {
   return { el, destroy() { off(); off2(); } };
 }
 
-// ======================================================================== CAI DAT: Kho v2 + Telegram
+// --- CAI DAT: Kho v2 + Telegram
 export function renderSettingsExtras(ctx, el) {
   // ---- Kho v2 (moi nguoi dung): trang thai, ti le khu trung lap, khoi phuc thu / kiem tra toan ven
   const khoBody = h("div", { class: "panel-body" }, h("span", { class: "skel" }));
@@ -292,7 +290,7 @@ export function renderSettingsExtras(ctx, el) {
     busy(btn, true, "Đang gửi…");
     try {
       const r = await api(path, { method: "POST", body });
-      toast(`Đã tạo tác vụ #${r.job.id} – theo dõi ở Tổng quan`);
+      toast(`Đã tạo tác vụ #${r.job.id} - theo dõi ở Tổng quan`);
       ctx.refresh();
       location.hash = "#/";
     } catch (e) { toast(e.message, "err"); busy(btn, false); }
@@ -352,7 +350,7 @@ export function renderSettingsExtras(ctx, el) {
     chat.value = st.chat_id || "";
     enabled.checked = st.enabled;
     notifyOk.checked = st.notify_ok;
-    token.placeholder = st.has_token ? `Đang dùng ${st.token_masked}${st.from_env ? " (từ biến môi trường)" : ""} – nhập để thay`
+    token.placeholder = st.has_token ? `Đang dùng ${st.token_masked}${st.from_env ? " (từ biến môi trường)" : ""} - nhập để thay`
       : "123456789:ABCdef… (lấy từ @BotFather)";
     state.replaceChildren(st.configured ? h("span", { class: "pill ok" }, icon("ok"), "Đã cấu hình")
       : h("span", { class: "pill warn" }, icon("alert"), "Chưa cấu hình"));

@@ -1,9 +1,6 @@
-"""Test tuan 1: bo du lieu mau phai TAT DINH va dung duoc cho ca v1 lan v2."""
-import os
+"""Bo du lieu mau phai tat dinh va dung duoc cho ca v1 lan v2."""
 import shutil
-import sys
 import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -45,8 +42,8 @@ def test_kich_thuoc_va_thanh_phan(ds_a):
     assert big.stat().st_size >= 0.39 * target
     assert any(r.endswith(".docx") for r in rels) and any(r.endswith(".xlsx") for r in rels)
     assert any(r.endswith((".jpg", ".png", ".zip", ".mp4")) for r in rels)
-    assert sum(r.startswith("cau_hinh/") for r in rels) >= 10      # nhieu file nho
-    assert any(any(ord(ch) > 127 for ch in r) for r in rels)       # ten tieng Viet co dau
+    assert sum(r.startswith("cau_hinh/") for r in rels) >= 10  # nhieu file nho
+    assert any(any(ord(ch) > 127 for ch in r) for r in rels)  # ten tieng Viet co dau
     for rel, p in md.iter_files(root):
         if rel.endswith((".docx", ".xlsx")):
             with zipfile.ZipFile(p) as z:
@@ -68,10 +65,10 @@ def test_mutate_tat_dinh_va_co_thay_doi(ds_a, tmp_path):
     before = {rel: p.read_bytes() for rel, p in md.iter_files(root_a)}
     after = {rel: p.read_bytes() for rel, p in md.iter_files(x)}
     changed = sum(1 for r in before if r in after and before[r] != after[r])
-    assert changed == st_x["sua"] + 1                               # +1: file lon
+    assert changed == st_x["sua"] + 1  # +1: file lon
     assert len(set(before) - set(after)) == st_x["xoa"]
     assert len(set(after) - set(before)) == st_x["them"]
-    for rel in after:                                               # file doi thi mtime phai moi hon
+    for rel in after:  # file doi thi mtime phai moi hon
         if rel in before and before[rel] != after[rel]:
             assert (x / rel).stat().st_mtime > (root_a / rel).stat().st_mtime
 
@@ -109,7 +106,7 @@ def v1_goc_should_exclude(name, patterns=V1_GOC_PATTERNS):
 
 def test_ten_file_khong_bi_bo_loc_v1_goc_loai(ds_a):
     """Neu du lieu mau dinh bo loc cua v1 goc, v1 se bo sot file va so do v1/v2 sai."""
-    assert v1_goc_should_exclude("contract.docx")          # chung minh loi cua v1 goc
+    assert v1_goc_should_exclude("contract.docx")  # chung minh loi cua v1 goc
     root, _ = ds_a
     names = set()
     for rel, _ in md.iter_files(root):

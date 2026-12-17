@@ -1,5 +1,5 @@
 """
-Tuan 2-3 (B): API kho THAT (kho/app.py) - 4 lenh chinh, khong co lenh xoa, ma loi theo hop dong, Range,
+API kho that (kho/app.py) - 4 lenh chinh, khong co lenh xoa, ma loi theo hop dong, Range,
 va dien tap K5 chay thang vao kho that (khong phai stub).
 """
 import hashlib
@@ -54,7 +54,7 @@ def test_bon_lenh_chinh_backup_roi_khoi_phuc_khop_hash(kho, data, tmp_path):
     r1 = repo.backup([str(data)])
     assert r1["stats"]["packs_new"] >= 2
     r2 = Repository.open(http(kho.url), PASSWORD).backup([str(data)])
-    assert (r2["stats"]["chunks_new"], r2["stats"]["packs_new"]) == (0, 0)      # lan 2 khong gui lai mau nao
+    assert (r2["stats"]["chunks_new"], r2["stats"]["packs_new"]) == (0, 0)  # lan 2 khong gui lai mau nao
     out = tmp_path / "ra"
     r = Repository.open(http(kho.url), PASSWORD)
     r.restore(r.resolve("latest"), out)
@@ -85,7 +85,7 @@ def test_khong_co_lenh_xoa_khong_ghi_de(kho, data):
         assert r.status_code == 405 and r.json()["error"] == "method_not_allowed", (method, path, r.status_code)
     # ghi de pack bang du lieu rac: SHA-256 khac id -> 400, file khong doi
     r = requests.put(f"{kho.url}/packs/{pid}", data=b"rac" * 100)
-    assert r.status_code == 200 and r.json()["status"] == "exists"        # id da co: bo qua, khong doc body
+    assert r.status_code == 200 and r.json()["status"] == "exists"  # id da co: bo qua, khong doc body
     bad = "f" * 64
     r = requests.put(f"{kho.url}/packs/{bad}", data=b"rac" * 100, headers={"Content-Type": "application/octet-stream"})
     assert r.status_code == 400 and r.json()["error"] == "hash_mismatch"
@@ -144,7 +144,7 @@ def test_dien_tap_k5_vao_kho_that_moi_lenh_xoa_bi_tu_choi(kho, tmp_path):
     rows = dien_tap.main(["k5", "--repo", kho.url, "--password-file", str(pw), "--size", "1MB", "--pack-mb", "1",
                           "--retries", "0", "--workdir", str(tmp_path / "w"), "--csv", str(tmp_path / "dt.csv")])
     *attacks, final = rows
-    assert len(attacks) == 7                                   # kho that: khong dung toi config / key
+    assert len(attacks) == 7  # kho that: khong dung toi config / key
     for r in attacks:
         assert "ket_qua=TU CHOI" in r["ghi_chu"] or "ket_qua=BO QUA (exists)" in r["ghi_chu"], r
     assert "chap_nhan=0 nguyen_ven=co snapshot_con=co digest=khop" in final["ghi_chu"]

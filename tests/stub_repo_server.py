@@ -1,12 +1,7 @@
 """
-STUB TOI THIEU cua API kho (docs/repo-format.md muc 10) - CHI DUNG DE TEST client HTTP.
-Ban that do Nguoi B viet (chay sau Caddy mTLS, icacls deny delete, NSSM). Khong dung stub nay
-de chay that.
+Kho gia lap toi thieu de test client HTTP (khong dung de chay that).
 
-Luu tru dung core.repo_local.LocalRepo. Them 2 che do gay loi cho test:
-  fail_after_packs=N  sau N pack ghi thanh cong, moi PUT /packs tra 503 (mo phong dut mang)
-  flaky=K             K request dau tien (bat ky) tra 503 roi binh thuong (loi tam thoi)
-state["received"]: moi chunk_id da nhan trong cac pack ghi thanh cong (de kiem tra gui trung).
+fail_after_packs=N: sau N pack thi tra 503 (gia lap dut mang). flaky=K: K request dau tra 503.
 """
 import hashlib
 import re
@@ -105,7 +100,7 @@ def create_stub_app(root, fail_after_packs=None, flaky=0):
             m = re.fullmatch(r"bytes=(\d*)-(\d*)", rng)
             if not m or (not m.group(1) and not m.group(2)):
                 return err(416, "range_not_satisfiable", rng)
-            if not m.group(1):                                   # dang hau to: bytes=-N
+            if not m.group(1):  # dang hau to: bytes=-N
                 a, b = max(0, len(data) - int(m.group(2))), len(data) - 1
             else:
                 a = int(m.group(1))

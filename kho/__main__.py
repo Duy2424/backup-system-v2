@@ -20,6 +20,9 @@ log = logging.getLogger("kho")
 
 
 def main(argv=None):
+    for s in (sys.stdout, sys.stderr):  # --help / loi tieng Viet khi output bi chuyen huong (cp1252)
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="python -m kho", description="API kho v2 - chỉ thêm, không xoá (chạy sau Caddy mTLS)")
     ap.add_argument("--kho", default=os.environ.get("KHO_DIR", ""), help="thư mục kho (hoặc biến KHO_DIR)")
     ap.add_argument("--host", default=os.environ.get("KHO_HOST", "127.0.0.1"),
@@ -36,7 +39,7 @@ def main(argv=None):
 
     app = create_app(kho)
     repo = app.config["kho_repo"]
-    idx = repo._load_index()                         # dung lai index tu footer + bang ID (pack ghi xong luc sap)
+    idx = repo._load_index()  # dung lai index tu footer + bang ID (pack ghi xong luc sap)
     log.info("KHO v2 %s - thư mục %s: %d pack, %s mẩu, %d snapshot, %s",
              VERSION, kho, len(repo.list_packs()), f"{len(idx):,}", len(repo.list_snapshots()),
              "đã init" if repo.exists() else "CHƯA init (chạy: python -m core init --repo http://...)")

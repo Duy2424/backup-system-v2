@@ -1,11 +1,7 @@
 """
-Thong bao (tuan 6, B): moi su kien dang chu y duoc ghi vao bang `events` (web hien o muc Thong bao) va, neu da
-cau hinh bot Telegram, gui tin kem 2 nut **Binh thuong** / **Su co** de quan tri bam xac nhan ngay tren dien thoai.
+Su kien (muc Thong bao tren web) va tin Telegram kem nut Binh thuong / Su co.
 
-- Token / chat id: nhap o web (Cai dat > Telegram, luu bang settings) hoac bien BACKUP_TELEGRAM_TOKEN / _CHAT_ID.
-- Gui tin chay o thread rieng (khong lam cham request). Loi mang chi ghi log.
-- TelegramPoller: long-poll getUpdates; bam nut -> ack su kien + sua tin (bo nut, ghi "Da xac nhan: ... boi ...");
-  nhan /start hoac /id -> tra loi chat id (de dan vao Cai dat). Khong tu dong gan chat id (ai cung co the nhan bot).
+TelegramPoller nhan nut bam de xac nhan su kien; /start hoac /id tra ve chat id.
 """
 import html
 import json
@@ -23,8 +19,8 @@ log = logging.getLogger("notify")
 API = "https://api.telegram.org/bot{token}/{method}"
 ICON = {"ok": "✅", "info": "ℹ️", "warn": "⚠️", "err": "❌"}
 ACK_TEXT = {"binh_thuong": "Bình thường", "su_co": "Sự cố"}
-SYNC = False            # test: gui dong bo
-LAST_ERROR = ""         # loi gui gan nhat (hien o nut "Gui tin thu")
+SYNC = False  # test: gui dong bo
+LAST_ERROR = ""  # loi gui gan nhat (hien o nut "Gui tin thu")
 
 
 def settings():
@@ -127,7 +123,7 @@ def notify(kind, title, message="", level="info", user_id=None, data=None, butto
     return ev
 
 
-# ---------------------------------------------------------------- su kien tu job / webhook
+# --- su kien tu job / webhook
 def job_finished(job, host=None, user_id=None):
     """Job agent vua ket thuc -> su kien. Tra ve su kien (hoac None neu khong dang chu y)."""
     jt, st, msg = job.get("job_type"), job.get("status"), job.get("message") or ""
@@ -198,7 +194,7 @@ def from_webhook(payload, user_id=None):
     return notify(t or "khac", title + where, str(payload.get("message") or ""), level, user_id, data=payload)
 
 
-# ---------------------------------------------------------------- nhan nut bam tu Telegram
+# --- nhan nut bam tu Telegram
 class TelegramPoller(threading.Thread):
     """Long-poll getUpdates. Bam nut -> ack su kien + sua tin; /start, /id -> tra loi chat id."""
 
@@ -206,16 +202,16 @@ class TelegramPoller(threading.Thread):
         super().__init__(name="telegram-poller", daemon=True)
         self.idle = idle
         self.offset = None
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             s = settings()
             if not (s["enabled"] and s["token"]):
-                self._stop.wait(self.idle)
+                self._halt.wait(self.idle)
                 continue
             try:
                 for u in telegram("getUpdates", s["token"], http_timeout=40, offset=self.offset, timeout=30,
@@ -224,10 +220,10 @@ class TelegramPoller(threading.Thread):
                     self.handle(u, s["token"])
             except (requests.RequestException, RuntimeError) as e:
                 log.warning("Telegram getUpdates lỗi: %s", e)
-                self._stop.wait(self.idle)
-            except Exception:       # noqa: BLE001
+                self._halt.wait(self.idle)
+            except Exception:  # noqa: BLE001
                 log.exception("TelegramPoller lỗi")
-                self._stop.wait(self.idle)
+                self._halt.wait(self.idle)
 
     def handle(self, update, token):
         cq = update.get("callback_query")

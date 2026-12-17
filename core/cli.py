@@ -1,13 +1,9 @@
 """
 python -m core <lenh> --repo <thu muc kho> ...
 
-  init        tao kho moi (hoi mat khau 2 lan)
-  backup      sao luu cac duong dan
-  restore     khoi phuc snapshot vao thu muc dich
-  snapshots   liet ke snapshot
-  check       kiem tra toan ven kho (SHA-256 pack, index, moi mau, snapshot)
+  init, backup, restore, snapshots, check
 
-Mat khau: --password-file FILE, hoac bien moi truong BACKUP_V2_PASSWORD, hoac nhap tay.
+Mat khau: --password-file FILE, bien BACKUP_V2_PASSWORD, hoac nhap tay.
 """
 import argparse
 import getpass
@@ -120,14 +116,14 @@ def cmd_restore(args):
 
 
 def _notify(args, payload):
-    """Gui bao cao JSON toi webhook (vd bot Telegram cua Nguoi B). Loi mang khong lam hong lenh chinh."""
+    """Gui bao cao JSON toi webhook (vd /api/notify cua server). Loi mang khong lam hong lenh chinh."""
     url = getattr(args, "notify_url", None)
     if not url:
         return
     try:
         import requests
         requests.post(url, json=payload, timeout=10)
-    except Exception as e:     # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
         print(f"(không gửi được thông báo tới {url}: {e})", file=sys.stderr)
 
 

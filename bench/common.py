@@ -1,11 +1,4 @@
-"""
-Ham dung chung cho cac script bench: ghi CSV, do byte doc cua tien trinh,
-tinh dung luong thu muc, doi don vi.
-
-Moi so do deu ghi ra CSV trong bench/results/ voi cung bo cot (CSV_COLUMNS)
-de tuan 9 ve bieu do. 7 cot dau la bat buoc theo ke hoach; cac cot sau la
-thong tin bo sung de doc lai so lieu.
-"""
+"""Ham dung chung cho bench: ghi CSV (cot CSV_COLUMNS), do byte doc cua tien trinh, dung luong thu muc."""
 import csv
 import ctypes
 import os
@@ -20,18 +13,18 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = REPO_ROOT / "bench" / "results"
 
 CSV_COLUMNS = [
-    "thoi_gian",          # thoi diem bat dau lan chay (ISO 8601, gio may)
-    "phien_ban",          # v1 / v2 / restic ...
-    "lan_chay",           # 1 = full, 2.. = sau moi lan mutate
-    "giay",               # thoi gian chay (giay, dong ho thuc)
-    "byte_doc",           # byte tien trinh agent doc tu dia (bo dem IO cua he dieu hanh)
-    "byte_gui",           # byte than request gui len kho
-    "dung_luong_kho",     # tong dung luong kho sau lan chay
-    "may",                # ten may do
-    "kich_thuoc_du_lieu", # tong byte du lieu nguon tai lan chay
-    "so_file",            # so file trong ban backup
-    "mo_ta",              # full / mutate 5% vong 1 ...
-    "ghi_chu",            # seed, kich thuoc, che do...
+    "thoi_gian",  # thoi diem bat dau lan chay (ISO 8601, gio may)
+    "phien_ban",  # v1 / v2 / restic ...
+    "lan_chay",  # 1 = full, 2.. = sau moi lan mutate
+    "giay",  # thoi gian chay (giay, dong ho thuc)
+    "byte_doc",  # byte tien trinh agent doc tu dia (bo dem IO cua he dieu hanh)
+    "byte_gui",  # byte than request gui len kho
+    "dung_luong_kho",  # tong dung luong kho sau lan chay
+    "may",  # ten may do
+    "kich_thuoc_du_lieu",  # tong byte du lieu nguon tai lan chay
+    "so_file",  # so file trong ban backup
+    "mo_ta",  # full / mutate 5% vong 1 ...
+    "ghi_chu",  # seed, kich thuoc, che do...
 ]
 
 _UNITS = {"": 1, "B": 1, "K": 1024, "KB": 1024, "KIB": 1024,

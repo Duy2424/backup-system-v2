@@ -1,5 +1,4 @@
-"""Gop y cua thay: sao luu file kieu sao chep, profile mang (them/xoa/ap), router Windows, router MikroTik qua SSH."""
-import base64
+"""Sao luu file kieu sao chep, profile mang (them/xoa/ap), router Windows, router MikroTik qua SSH."""
 import os
 import sys
 import time
@@ -25,7 +24,7 @@ def login(env, username="admin", password="admin-pass-123"):
     return s
 
 
-# ===================================================================== file_copy
+# --- file_copy
 
 def test_sao_chep_folder_van_la_folder_file_van_la_file(tmp_path):
     from agent import file_copy
@@ -47,7 +46,7 @@ def test_sao_chep_folder_van_la_folder_file_van_la_file(tmp_path):
     assert (dest / "TaiLieu" / "a.txt").read_text() == "A2"
     assert not (dest / "TaiLieu" / "cu_thua.txt").exists()
     assert all(it["replaced"] for it in r["items"])
-    assert not [n for n in os.listdir(dest) if ".bks-" in n]          # khong de lai file tam
+    assert not [n for n in os.listdir(dest) if ".bks-" in n]  # khong de lai file tam
 
     # che do ban moi: giu ban cu, them ngay gio vao ten, giu duoi file
     r = file_copy.copy_to_destination([str(src), str(one)], str(dest), "new")
@@ -69,7 +68,7 @@ def test_sao_chep_dung_ten_file_chi_dinh_va_chan_dich_trong_nguon(tmp_path):
     with pytest.raises(file_copy.CopyError):
         file_copy.copy_to_destination([str(src)], str(src / "backup"), "replace")
     with pytest.raises(file_copy.CopyError):
-        file_copy.copy_to_destination([str(src)], str(tmp_path), "replace")        # dich trung chinh nguon
+        file_copy.copy_to_destination([str(src)], str(tmp_path), "replace")  # dich trung chinh nguon
 
 
 def test_huy_giua_chung_ban_cu_con_nguyen(tmp_path):
@@ -111,7 +110,7 @@ def test_khoi_phuc_tu_ban_sao(tmp_path):
     assert (other / "Data" / "a.txt").read_text() == "A"
 
 
-# ===================================================================== web + agent
+# --- web + agent
 
 def test_web_sao_luu_kieu_sao_chep_va_khoi_phuc(env, tmp_path):
     import agent.agent as A
@@ -183,7 +182,7 @@ def test_profile_mang_them_xoa_chup_ap(env, monkeypatch):
     assert sorted(p["name"] for p in profs) == ["Lab", "Văn phòng"]
     vp = next(p for p in profs if p["name"] == "Văn phòng")
     full = s.get(f"{env.url}/api/ui/net/profiles/{vp['id']}").json()["profile"]
-    assert "wifi" not in full["state"] and "route_print" not in full["state"]["router"]     # khong luu mat khau Wi-Fi
+    assert "wifi" not in full["state"] and "route_print" not in full["state"]["router"]  # khong luu mat khau Wi-Fi
     assert full["host"] and vp["summary"]["forwarding_on"] == 1
 
     # ap (chay thu): may hien tai khac -> ke hoach co doi IP + bat forwarding, khong chay lenh nao
@@ -228,7 +227,7 @@ def test_router_windows_ke_hoach_va_so_sanh():
     assert "Add-NetNatStaticMapping" in cmds and "-ExternalPort 8080" in cmds
     assert 'add neighbors "LAN" 192.168.50.1 AA-BB-CC-DD-EE-FF' in cmds
     assert 'netsh interface ipv6 add route fd00:1::/64 "LAN" fd00::1 metric=5 store=persistent' in cmds
-    assert "ProxyOverride -Value '<local>'" in cmds              # ky tu < > di qua PowerShell, khong qua cmd
+    assert "ProxyOverride -Value '<local>'" in cmds  # ky tu < > di qua PowerShell, khong qua cmd
     diffs = router_win.compare(b, c)
     assert any("Forwarding" in d for d in diffs) and any("NAT" in d for d in diffs)
     assert router_win.parse_winhttp("Current WinHTTP proxy settings:\n\n    Proxy Server(s) :  p:8080\n    Bypass List     :  (none)\n") \
@@ -251,16 +250,16 @@ def test_router_mikrotik_qua_web_va_agent(env, monkeypatch):
         rid = r.json()["router"]["id"]
         with database.get_db() as conn:
             sealed = conn.execute("SELECT password_sealed FROM routers WHERE id=?", (rid,)).fetchone()["password_sealed"]
-        assert sealed.startswith("v1:") and "admin123" not in sealed    # mat khau luu dang ma hoa
+        assert sealed.startswith("v1:") and "admin123" not in sealed  # mat khau luu dang ma hoa
         listed = str(s.get(f"{env.url}/api/ui/net/routers").json())
-        assert "admin123" not in listed and "v1:" not in listed         # khong bao gio tra mat khau ve web
+        assert "admin123" not in listed and "v1:" not in listed  # khong bao gio tra mat khau ve web
 
         # kiem tra ket noi -> ghi nhan khoa SSH
         r = s.post(f"{env.url}/api/ui/net/routers/{rid}/test")
         A.run_job(api, api.poll())
         j = database.get_job(r.json()["job"]["id"])
         assert j["status"] == "completed" and "R1-HUTECH" in j["message"], j["message"]
-        assert "admin123" not in (j["params"] or "")                     # mat khau khong nam trong bang jobs
+        assert "admin123" not in (j["params"] or "")  # mat khau khong nam trong bang jobs
         ro = s.get(f"{env.url}/api/ui/net/routers").json()["routers"][0]
         assert ro["host_key"].startswith("SHA256:") and ro["info"]["version"].startswith("7.")
 

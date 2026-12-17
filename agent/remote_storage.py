@@ -1,11 +1,4 @@
-"""
-Giao tiep kho tren server (agent goi).
-
-- upload_stream(): gui than request dang chunked tu 1 generator -> khong can file tam,
-  khong nap ca ban backup vao RAM. Server ghi file tam roi doi ten, tra ve sha256.
-- download_stream(): tra ve response dang stream de giai ma ngay khi tai.
-- KHONG co ham xoa: kho chi cho them (chong ransomware).
-"""
+"""Gui va tai file .bkup voi server dang stream. Khong co ham xoa."""
 import hashlib
 import logging
 

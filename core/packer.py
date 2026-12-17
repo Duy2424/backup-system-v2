@@ -1,5 +1,5 @@
 """
-Pack: gom nhieu mau da ma hoa thanh 1 file (~16 MiB) - docs/repo-format.md muc 6.
+Pack: gom nhieu mau da ma hoa thanh 1 file (~16 MiB).
 
   | 0       | 8          | "BSV2PK" 0x01 0x00                                          |
   | 8       | sum(blob)  | blob_1 || ... || blob_n                                     |
@@ -7,11 +7,7 @@ Pack: gom nhieu mau da ma hoa thanh 1 file (~16 MiB) - docs/repo-format.md muc 6
   | ...     | 32n        | bang ID (ro), cung thu tu blob                               |
   | cuoi-16 | 16         | L (u32) || n (u32) || "BSV2PEND"                             |
 
-  index      = n ban ghi "<32sQII": chunk_id | offset (tu dau pack) | do dai blob | do dai plaintext
-  AAD index  = b"BSV2IDX\\x01" || bang ID   -> kho sua bang ID thi giai ma index se loi
-  pack_id    = SHA-256(ca pack)
-
-parse_structure() KHONG can khoa: kho (Nguoi B) dung de kiem tra pack nhan duoc (muc 6.3).
+pack_id = SHA-256(ca pack). parse_structure() khong can khoa, kho dung de kiem tra pack nhan duoc.
 """
 import hashlib
 import re
@@ -23,10 +19,10 @@ from core.errors import IntegrityError
 HEADER = b"BSV2PK\x01\x00"
 FOOTER_MAGIC = b"BSV2PEND"
 INDEX_AAD = b"BSV2IDX\x01"
-ENTRY = struct.Struct("<32sQII")        # 48 byte
-FOOTER = struct.Struct("<II8s")         # 16 byte
+ENTRY = struct.Struct("<32sQII")  # 48 byte
+FOOTER = struct.Struct("<II8s")  # 16 byte
 ID_LEN = 32
-MIN_BLOB = 12 + 2 + 16                  # nonce + (type + >=1 byte) + tag
+MIN_BLOB = 12 + 2 + 16  # nonce + (type + >=1 byte) + tag
 MAX_PACK_SIZE = 64 * 1024 * 1024
 MAX_CHUNKS = 1 << 20
 DEFAULT_TARGET = 16 * 1024 * 1024
@@ -84,7 +80,7 @@ class PackWriter:
         return hashlib.sha256(data).hexdigest(), data, list(self._entries)
 
 
-# ================================================================ doc / kiem tra
+# --- doc / kiem tra
 
 def parse_footer(tail16, total_size=None):
     """(index_len, n) tu 16 byte cuoi. Kiem tra rang buoc kich thuoc (khong can khoa).
@@ -125,7 +121,7 @@ def tail_size(index_len, n):
 
 
 def parse_structure(data):
-    """Kiem tra cau truc (muc 6.3, khong can khoa). Tra ve (n, index_len, [chunk_id bytes])."""
+    """Kiem tra cau truc (khong can khoa). Tra ve (n, index_len, [chunk_id bytes])."""
     if len(data) > MAX_PACK_SIZE:
         raise IntegrityError("pack: quá lớn")
     if len(data) < len(HEADER) + FOOTER.size or data[:len(HEADER)] != HEADER:

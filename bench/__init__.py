@@ -1,1 +1,1 @@
-"""Cong cu do dac (benchmark) cho v1/v2 - xem bench/README.md."""
+"""Cong cu do dac (benchmark) va dien tap su co."""

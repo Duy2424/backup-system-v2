@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Tuan 5 (B) - thu XOA HAN mot file dang bi Object Lock tren cloud: phai bi TU CHOI (dien tap K5 tren cloud).
+    Thu xoa han mot file dang bi Object Lock tren cloud: phai bi tu choi (dien tap K5 tren cloud).
 
 .DESCRIPTION
     1. Lay mot pack bat ky tren remote (rclone lsf <remote>/packs -R --files-only), hoac -File chi dinh.
@@ -8,8 +8,8 @@
          B2 : rclone deletefile ... --b2-hard-delete   (xoa phien ban that, khong chi "an" file)
          S3 : rclone deletefile ... --s3-versions
        Mong doi: rclone bao loi (B2: "file is locked" / S3: AccessDenied), ma thoat khac 0.
-    3. Liet ke lai: file van con -> ket luan TU CHOI (dung). Ghi JSON (-Report) de dua vao bao cao + chup man hinh.
-    Luu y S3: xoa KHONG kem version id chi tao "delete marker" (file nhin nhu mat nhung phien ban van con, khoi phuc duoc) -
+    3. Liet ke lai: file van con -> ket luan tu choi (dung). Ghi JSON (-Report) de dua vao bao cao + chup man hinh.
+    Luu y S3: xoa khong kem version id chi tao "delete marker" (file nhin nhu mat nhung phien ban van con, khoi phuc duoc) -
     khong phai lo hong; xoa phien ban cu the moi bi tu choi. B2 cung vay: "an" file (hide) khac "xoa phien ban".
     -PrintOnly: chi in lenh (khong can rclone / mang) - dung cho test.
 

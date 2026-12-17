@@ -1,14 +1,10 @@
 """
-Server (trong do an: PC o nha) - web dieu khien + REST API cho agent + kho file backup.
+Server: web dieu khien, API cho agent, kho file .bkup (chi them).
 
-Laptop chi can mo trinh duyet toi http://<IP Tailscale cua PC>:5000 de dieu khien.
+  /api/ui/*                     API cho web (cookie + X-CSRF-Token)
+  /api/jobs/*, /api/storage/*   API cho agent (X-Auth-Token)
 
-  /                     giao dien web (SPA, file tinh trong server/static, khong CDN)
-  /api/ui/*             API cho giao dien: phien dang nhap (cookie) + header X-CSRF-Token
-  /api/jobs/*, /api/storage/*   API cho agent: header X-Auth-Token
-  Kho chi cho THEM: khong co lenh xoa file backup, khong ghi de.
-
-Chay:  python -m server            (hoac server\\start_server.bat)
+Chay: python -m server
 """
 import base64
 import hashlib
@@ -51,7 +47,7 @@ class ApiError(Exception):
         self.status, self.message, self.code = status, message, code or "error"
 
 
-# ===================================================================== tien ich
+# --- tien ich
 
 def _secret_key():
     if config.SECRET_KEY:
@@ -77,7 +73,7 @@ def ts(v):
         return None
     s = str(v)
     try:
-        if "T" not in s:      # CURRENT_TIMESTAMP cua SQLite = UTC
+        if "T" not in s:  # CURRENT_TIMESTAMP cua SQLite = UTC
             return datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).isoformat()
         d = datetime.fromisoformat(s)
         return (d if d.tzinfo else d.astimezone()).isoformat(timespec="seconds")
@@ -162,6 +158,14 @@ def _body():
     return data
 
 
+def _int(value, default, lo, hi):
+    """So nguyen tu query/JSON; sai kieu -> 400 thay vi loi 500."""
+    try:
+        return max(lo, min(int(value if value not in (None, "") else default), hi))
+    except (TypeError, ValueError):
+        raise ApiError(400, "Giá trị số không hợp lệ", "bad_number") from None
+
+
 def _components(value):
     comps = [c for c in (value or []) if c in config.BACKUP_COMPONENTS]
     if not comps:
@@ -180,7 +184,7 @@ def _paths(value):
     return [p.strip() for p in value]
 
 
-_DEST_RE = re.compile(r"^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|/)")    # C:\..., \\may\share..., /...
+_DEST_RE = re.compile(r"^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|/)")  # C:\..., \\may\share..., /...
 
 
 def _copy_options(data, comps):
@@ -242,7 +246,7 @@ class LoginLimiter:
             self.state.pop(ip, None)
 
 
-# ===================================================================== app
+# --- app
 
 def create_app(start_scheduler=False):
     config.ensure_dirs()
@@ -265,7 +269,7 @@ def create_app(start_scheduler=False):
         log.warning("(đã lưu ở %s - đổi mật khẩu rồi xoá file này)", pw_file)
         log.warning("=" * 60)
 
-    # ---------------------------------------------------------------- loi + header
+    # --- loi + header
     @app.errorhandler(ApiError)
     def _api_error(e):
         return jsonify({"error": e.code, "message": e.message}), e.status
@@ -292,7 +296,7 @@ def create_app(start_scheduler=False):
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
-    # ---------------------------------------------------------------- xac thuc UI
+    # --- xac thuc UI
     def ui_auth(admin=False):
         def deco(f):
             @wraps(f)
@@ -331,7 +335,7 @@ def create_app(start_scheduler=False):
                              h.get("X-Agent-Platform", "")[:120] or None,
                              int(port) if port.isdigit() else None, current_job)
 
-    # ---------------------------------------------------------------- trang
+    # --- trang
     @app.get("/")
     def index():
         return render_template("app.html", version=config.VERSION)
@@ -340,7 +344,7 @@ def create_app(start_scheduler=False):
     def api_ping():
         return jsonify({"ok": True, "time": database.now_iso(), "version": config.VERSION})
 
-    # ---------------------------------------------------------------- phien
+    # --- phien
     def _session_payload(user):
         return {"user": user_out(user), "csrf": session["csrf"], "version": config.VERSION,
                 "components": config.BACKUP_COMPONENTS, "default_paths": config.DEFAULT_BACKUP_PATHS}
@@ -377,7 +381,7 @@ def create_app(start_scheduler=False):
         session.clear()
         return jsonify({"ok": True})
 
-    # ---------------------------------------------------------------- tong quan
+    # --- tong quan
     @app.get("/api/ui/overview")
     @ui_auth()
     def ui_overview():
@@ -400,13 +404,12 @@ def create_app(start_scheduler=False):
             "backups": [backup_out(b) for b in database.list_backups(uid, 5)],
             "next_schedule": schedule_out(nxt) if nxt else None,
             "disk": disk, "server_time": database.now_iso(),
-            # tuan 4 (B): RPO xanh/vang/do, may, snapshot, ti le khu trung lap, kho; tuan 6: su kien
             "v2": monitor.overview_v2(uid),
-            "events": [event_out(e) for e in database.list_events(uid, 6)],
+            "events": [event_out(e) for e in database.list_events(uid, 12)],
             "alerts_open": database.count_open_alerts(uid),
         })
 
-    # ---------------------------------------------------------------- backup / restore
+    # --- backup / restore
     @app.get("/api/ui/backups")
     @ui_auth()
     def ui_backups():
@@ -437,7 +440,7 @@ def create_app(start_scheduler=False):
         params = {"filename": b["filename"], "dry_run": bool(data.get("dry_run")),
                   "delete_extra": bool(data.get("delete_extra")), "target_dir": target,
                   "restore_system": bool(data.get("restore_system", True))}
-        if backup_kind(b["filename"]) == "copy":       # ban sao chep: agent chep nguoc tu noi luu
+        if backup_kind(b["filename"]) == "copy":  # ban sao chep: agent chep nguoc tu noi luu
             params["copy_items"] = (backup_out(b).get("copy") or {}).get("items") or []
         _reject_duplicate(g.user["id"], "restore", params)
         jid = database.create_job(g.user["id"], "restore", params, backup_id=backup_id)
@@ -446,7 +449,7 @@ def create_app(start_scheduler=False):
     @app.get("/api/ui/jobs")
     @ui_auth()
     def ui_jobs():
-        limit = min(max(int(request.args.get("limit", 30)), 1), 200)
+        limit = _int(request.args.get("limit"), 30, 1, 200)
         return jsonify({"jobs": [job_out(j) for j in database.list_jobs(g.user["id"], limit)]})
 
     @app.get("/api/ui/jobs/<int:job_id>")
@@ -465,11 +468,11 @@ def create_app(start_scheduler=False):
             raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
         return jsonify({"job": job_out(database.cancel_job(job_id))})
 
-    # ---------------------------------------------------------------- su kien / thong bao (tuan 4-6)
+    # --- su kien / thong bao
     @app.get("/api/ui/events")
     @ui_auth()
     def ui_events():
-        limit = min(max(int(request.args.get("limit", 50)), 1), 500)
+        limit = _int(request.args.get("limit"), 50, 1, 500)
         return jsonify({"events": [event_out(e) for e in database.list_events(g.user["id"], limit,
                                                                               request.args.get("open") == "1")],
                         "alerts_open": database.count_open_alerts(g.user["id"])})
@@ -484,10 +487,10 @@ def create_app(start_scheduler=False):
         if verdict not in database.ACK_VALUES:
             raise ApiError(400, "Chọn 'binh_thuong' hoặc 'su_co'", "bad_verdict")
         ev = database.ack_event(eid, verdict, g.user["username"])
-        notify.after_web_ack(ev)                  # bo nut tren tin Telegram tuong ung (neu da gui)
+        notify.after_web_ack(ev)  # bo nut tren tin Telegram tuong ung (neu da gui)
         return jsonify({"event": event_out(ev)})
 
-    # ---------------------------------------------------------------- kho v2 (tuan 4): trang thai + viec cho agent
+    # --- kho v2: trang thai + viec cho agent
     @app.get("/api/ui/kho")
     @ui_auth()
     def ui_kho():
@@ -503,7 +506,7 @@ def create_app(start_scheduler=False):
     @ui_auth()
     def ui_kho_verify():
         d = request.get_json(silent=True) or {}
-        return _v2_job("verify", {"sample": max(1, min(int(d.get("sample") or 20), 500))})
+        return _v2_job("verify", {"sample": _int(d.get("sample") or 20, 20, 1, 500)})
 
     @app.post("/api/ui/kho/check")
     @ui_auth()
@@ -511,7 +514,7 @@ def create_app(start_scheduler=False):
         d = request.get_json(silent=True) or {}
         return _v2_job("check", {"full": bool(d.get("full"))})
 
-    # ---------------------------------------------------------------- lich
+    # --- lich
     def _own_schedule(sid):
         s = scheduler.get_schedule(sid)
         if not s or (s["user_id"] != g.user["id"] and g.user["role"] != "admin"):
@@ -533,15 +536,15 @@ def create_app(start_scheduler=False):
             raise ApiError(400, "Hãy đặt tên cho lịch", "no_name")
         if stype not in scheduler.TYPES:
             raise ApiError(400, "Kiểu lịch không hợp lệ", "bad_type")
-        hours = int(d.get("interval_hours") or 24)
+        hours = _int(d.get("interval_hours") or 24, 24, 1, 720)
         tod = str(d.get("time_of_day") or "02:00")
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", tod):
             raise ApiError(400, "Giờ chạy phải dạng HH:MM", "bad_time")
-        dow = int(d.get("day_of_week") or 0) % 7
+        dow = _int(d.get("day_of_week") or 0, 0, 0, 6)
         jt = d.get("job_type") if d.get("job_type") in scheduler.JOB_TYPES else "backup"
         comps = _components(d.get("components") or config.BACKUP_COMPONENTS) if jt == "backup" else []
         opts = _copy_options(d, comps)
-        sid = scheduler.create_schedule(g.user["id"], name, stype, max(1, min(hours, 720)), tod, dow, opts.get("paths"),
+        sid = scheduler.create_schedule(g.user["id"], name, stype, hours, tod, dow, opts.get("paths"),
                                         comps, job_type=jt,
                                         options={k: opts[k] for k in ("dest", "copy_mode")} if opts else None)
         return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid))}), 201
@@ -567,7 +570,7 @@ def create_app(start_scheduler=False):
         scheduler.delete_schedule(sid)
         return jsonify({"ok": True})
 
-    # ================================================================ MANG (gop y cua thay): profile + router MikroTik
+    # --- mang: profile + router MikroTik
     def _net_err(fn, *a, **kw):
         try:
             return fn(*a, **kw)
@@ -634,7 +637,7 @@ def create_app(start_scheduler=False):
         name = _net_err(netstore.check_name, d["name"]) if "name" in d else None
         if name and netstore.name_taken(g.user["id"], name, except_id=pid):
             raise ApiError(409, f"Đã có profile tên '{name}'", "exists")
-        if d.get("adapters") is not None or d.get("routes") is not None:      # sua noi dung (kieu nhap tay)
+        if d.get("adapters") is not None or d.get("routes") is not None:  # sua noi dung (kieu nhap tay)
             _net_err(netstore.save_profile, g.user["id"], p["name"], _net_err(netstore.manual_state, d), "manual",
                      profile_id=pid)
         netstore.update_profile_meta(pid, name, str(d["description"]).strip()[:300] if "description" in d else None)
@@ -773,7 +776,7 @@ def create_app(start_scheduler=False):
         return _net_job("router_restore", {"router_id": r["id"], "router_name": r["name"], "router_backup_id": bid,
                                            "mode": mode})
 
-    # ---------------------------------------------------------------- tai khoan
+    # --- tai khoan
     @app.get("/api/ui/me")
     @ui_auth()
     def ui_me():
@@ -810,7 +813,7 @@ def create_app(start_scheduler=False):
                         "storage_dir": config.STORAGE_DIR if g.user["role"] == "admin" else None,
                         "disk": disk, "server_time": database.now_iso()})
 
-    # ---------------------------------------------------------------- quan tri user
+    # --- quan tri user
     @app.get("/api/ui/users")
     @ui_auth(admin=True)
     def ui_users():
@@ -862,10 +865,10 @@ def create_app(start_scheduler=False):
             raise ApiError(409, "Không thể tự xoá tài khoản đang dùng", "self")
         if not database.get_user_by_id(uid):
             raise ApiError(404, "Không tìm thấy người dùng", "not_found")
-        database.delete_user(uid)       # file backup trong kho KHONG bi xoa
+        database.delete_user(uid)  # file backup trong kho khong bi xoa
         return jsonify({"ok": True})
 
-    # ---------------------------------------------------------------- Telegram (tuan 6, B) - chi admin
+    # --- Telegram (chi admin)
     def _telegram_state():
         s = notify.settings()
         tok = s["token"]
@@ -911,7 +914,7 @@ def create_app(start_scheduler=False):
             raise ApiError(502, f"Không gửi được: {notify.last_error()}", "telegram_failed")
         return jsonify({"ok": True, "event": event_out(database.get_event(ev["id"]))})
 
-    # ---------------------------------------------------------------- duyet thu muc may agent
+    # --- duyet thu muc may agent
     def _agent_browser(path, params=None):
         agents = [a for a in database.list_agents(g.user["id"]) if a.get("browser_port")]
         if not agents:
@@ -939,7 +942,7 @@ def create_app(start_scheduler=False):
     def ui_fs_list():
         return _agent_browser("/folders/list", {"path": request.args.get("path", "")})
 
-    # ================================================================ API cho agent
+    # --- API cho agent
     @app.get("/api/jobs/poll")
     @agent_auth
     def api_poll():
@@ -1018,7 +1021,7 @@ def create_app(start_scheduler=False):
             upd["completed_at"] = database.now_iso()
         if upd:
             database.update_job(job_id, **upd)
-            if upd.get("status") in TERMINAL:         # tuan 6: su kien + Telegram khi job ket thuc
+            if upd.get("status") in TERMINAL:  # su kien + Telegram khi job ket thuc
                 notify.job_finished(database.get_job(job_id), host=request.headers.get("X-Agent-Host"),
                                     user_id=g.agent_user["id"])
         _touch_agent(None if upd.get("status") in TERMINAL else job_id)
@@ -1136,7 +1139,7 @@ def create_app(start_scheduler=False):
             raise ApiError(400, str(e), "bad_input") from None
         return jsonify({"ok": True, "router_backup_id": bid})
 
-    # ---------------------------------------------------------------- webhook thong bao (tuan 6)
+    # --- webhook thong bao
     # python -m core verify|backup --notify-url http://127.0.0.1:5000/api/notify?token=<AGENT_TOKEN>
     # verify_sql_restore.ps1 -NotifyUrl ...   -> ghi su kien + Telegram
     @app.post("/api/notify")
@@ -1150,7 +1153,7 @@ def create_app(start_scheduler=False):
         ev = notify.from_webhook(payload, user_id=user["id"])
         return jsonify({"ok": True, "event_id": ev["id"]})
 
-    # ---------------------------------------------------------------- kho (chi them, khong xoa)
+    # --- kho (chi them, khong xoa)
     @app.put("/api/storage/backups/<filename>")
     @agent_auth
     def api_storage_put(filename):
@@ -1179,11 +1182,11 @@ def create_app(start_scheduler=False):
             if request.content_length is not None and size != request.content_length:
                 raise ApiError(400, "Nhận thiếu dữ liệu", "incomplete")
             try:
-                os.link(tmp, dest)          # loi neu dich da co -> khong bao gio ghi de
+                os.link(tmp, dest)  # loi neu dich da co -> khong bao gio ghi de
             except FileExistsError:
                 raise
-            except OSError:                 # o dia khong ho tro hard link (FAT/exFAT...)
-                os.rename(tmp, dest)        # Windows: van loi neu dich da co
+            except OSError:  # o dia khong ho tro hard link (FAT/exFAT...)
+                os.rename(tmp, dest)  # Windows: van loi neu dich da co
             else:
                 os.remove(tmp)
         except BaseException as e:
@@ -1219,8 +1222,8 @@ def create_app(start_scheduler=False):
 
     if start_scheduler:
         scheduler.start_scheduler()
-        notify.start_poller()                              # nhan nut Binh thuong / Su co tu Telegram
-        monitor.start_rpo_monitor(notify.notify)           # RPO doi mau -> su kien + Telegram
+        notify.start_poller()  # nhan nut Binh thuong / Su co tu Telegram
+        monitor.start_rpo_monitor(notify.notify)  # RPO doi mau -> su kien + Telegram
     return app
 
 

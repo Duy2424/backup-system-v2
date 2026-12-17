@@ -1,15 +1,8 @@
 """
-Backend kho tren thu muc local (test, che do offline, va la "loi" cua stub server tuan 3).
+Kho tren thu muc: config, keys/, packs/<ab>/<pack_id>, snapshots/, tmp/.
 
-Bo cuc (docs/repo-format.md muc 9):
-  config, keys/<key_id>, packs/<ab>/<pack_id>, snapshots/<id>, tmp/
-
-- Ghi nguyen tu: ghi tmp/ -> fsync -> os.link sang ten that (loi neu da co => khong bao gio
-  ghi de) -> xoa file tam. O dia khong ho tro hard link thi dung os.rename (Windows van loi
-  neu dich da ton tai).
-- Index chunk_id -> pack_id dung trong RAM bang cach doc footer + bang ID cua tung pack (khong
-  can khoa, khong doc phan du lieu). Index cap nhat SAU khi pack da doi ten xong.
-- Khong co ham xoa.
+Ghi vao tmp/ -> fsync -> hard link sang ten that (da co thi loi, khong ghi de). Index chunk -> pack
+dung lai tu footer cua tung pack, khong can khoa.
 """
 import hashlib
 import os
@@ -34,12 +27,12 @@ def _check_id(i, what="id"):
 class LocalRepo(Backend):
     def __init__(self, root):
         self.root = Path(root)
-        self._index = None          # chunk_id hex -> pack_id hex
+        self._index = None  # chunk_id hex -> pack_id hex
 
     def describe(self):
         return str(self.root)
 
-    # ------------------------------------------------------------ duong dan
+    # --- duong dan
     def _pack_path(self, pid):
         return self.root / "packs" / pid[:2] / pid
 
@@ -74,7 +67,7 @@ class LocalRepo(Backend):
             if tmp.exists():
                 tmp.unlink()
 
-    # ------------------------------------------------------------ config / key
+    # --- config / key
     def exists(self):
         return (self.root / "config").is_file()
 
@@ -108,7 +101,7 @@ class LocalRepo(Backend):
             raise IntegrityError("key_id không khớp SHA-256 nội dung")
         return "created" if self._write_once(self.root / "keys" / key_id, data) else "exists"
 
-    # ------------------------------------------------------------ pack / index
+    # --- pack / index
     def list_packs(self):
         d = self.root / "packs"
         if not d.is_dir():
@@ -134,7 +127,7 @@ class LocalRepo(Backend):
                     for cid in self._ids_of_pack(self._pack_path(pid)):
                         idx.setdefault(cid, pid)
                 except (OSError, IntegrityError):
-                    continue        # pack hong: check se bao, khong tinh mau cua no
+                    continue  # pack hong: check se bao, khong tinh mau cua no
             self._index = idx
         return self._index
 
@@ -184,7 +177,7 @@ class LocalRepo(Backend):
         except FileNotFoundError:
             raise NotFound(f"Không có pack {pack_id}") from None
 
-    # ------------------------------------------------------------ snapshot
+    # --- snapshot
     def put_snapshot(self, snapshot_id, data):
         _check_id(snapshot_id, "snapshot_id")
         if len(data) > MAX_SNAPSHOT or not data.startswith(SNAP_MAGIC):

@@ -1,4 +1,4 @@
--- Sao luu TOAN BO (hang tuan). Bien sqlcmd: DB, FILE
+-- Sao luu toan bo (hang tuan). Bien sqlcmd: DB, FILE
 SET NOCOUNT ON;
 BACKUP DATABASE [$(DB)] TO DISK = N'$(FILE)'
     WITH INIT, CHECKSUM, STATS = 10, NAME = N'$(DB) FULL';

@@ -3,7 +3,7 @@
     Khoi phuc thu CSDL hang tuan: khoi phuc ban moi nhat (Full + Diff + Log) ra CSDL tam <DB>_kiemtra,
     chay DBCC CHECKDB, ghi bao cao JSON, roi xoa CSDL tam. Ma thoat 1 neu loi.
     -PrintOnly: chi in cac buoc (khong can SQL Server) - dung cho test.
-    TOI PHAI TU CHAY tren PC (hoac dat Scheduled Task hang tuan).
+    Chay tay tren PC (hoac dat Scheduled Task hang tuan).
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\sql\verify_sql_restore.ps1 -Database ShopDB -Report D:\SQLBackup\kiemtra.json
 #>
@@ -48,7 +48,7 @@ $rep = [ordered]@{ type = 'verify_sql'; result = $(if ($ok) { 'OK' } else { 'LOI
 $json = $rep | ConvertTo-Json
 if ($Report) { Set-Content -LiteralPath $Report -Value $json -Encoding UTF8 }
 Write-Host $json
-# tuan 6: bao ket qua len web (Thong bao + Telegram): -NotifyUrl "http://127.0.0.1:5000/api/notify?token=<AGENT_TOKEN>"
+# bao ket qua len web (Thong bao + Telegram): -NotifyUrl "http://127.0.0.1:5000/api/notify?token=<AGENT_TOKEN>"
 if ($NotifyUrl) {
     try { Invoke-RestMethod -Method Post -Uri $NotifyUrl -Body ([Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json; charset=utf-8' -TimeoutSec 15 | Out-Null }
     catch { Write-Host "Khong gui duoc thong bao toi $NotifyUrl : $_" }

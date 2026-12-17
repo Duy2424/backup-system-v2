@@ -1,10 +1,4 @@
-"""
-Cau hinh mang nang cao: persistent route, hosts, firewall rule, SMB share, portproxy.
-
-Ghi nhan nam trong system_state.capture_system_state() (1 tien trinh PowerShell).
-Module nay giu: bo phan tich chu cua netsh/route (du phong), cac ham KHOI PHUC
-(lenh giu nguyen tu v1, them safe_arg chong chen lenh) va so sanh.
-"""
+"""Route, hosts, rule tuong lua, SMB share, portproxy: doc ket qua netsh/route (du phong), khoi phuc va so sanh."""
 import logging
 import os
 import re
@@ -16,7 +10,7 @@ HOSTS_PATH = r"C:\Windows\System32\drivers\etc\hosts"
 _IPV4 = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 
-# ===================================================================== phan tich du phong
+# --- phan tich du phong
 
 def parse_route_print(text):
     """Muc 'Persistent Routes' cua `route print -4` (ban Windows tieng Anh)."""
@@ -74,7 +68,7 @@ def capture_network_advanced():
         "network_advanced", {})
 
 
-# ===================================================================== khoi phuc
+# --- khoi phuc
 
 def restore_routing_table(routes):
     for r in routes:
@@ -180,7 +174,7 @@ def restore_network_advanced(na):
         if key in na:
             try:
                 fn(na[key])
-            except Exception as e:      # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 log.error("Khoi phuc %s loi: %s", key, e)
 
 

@@ -66,12 +66,12 @@ def test_khoi_phuc_ve_thoi_diem_chon_dung_file(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     sql = [l[4:] for l in r.stdout.splitlines() if l.startswith("SQL ")]
     assert "ShopDB_FULL_20261011_010000.bak" in sql[0] and "NORECOVERY" in sql[0] and "MOVE" in sql[0]
-    assert "ShopDB_DIFF_20261014_013000.bak" in sql[1]                     # diff moi nhat truoc moc
+    assert "ShopDB_DIFF_20261014_013000.bak" in sql[1]  # diff moi nhat truoc moc
     logs = [s for s in sql if s.startswith("RESTORE LOG")]
     assert [s.split("ShopDB_LOG_")[1][:15] for s in logs] == ["20261014_014500", "20261014_100000", "20261014_101500"]
     assert all("STOPAT = N'2026-10-14T10:07:00'" in s for s in logs)
     assert sql[-1] == "RESTORE DATABASE [ShopDB_khoiphuc] WITH RECOVERY;"
-    assert not any("20261012_090000" in s or "20261018" in s for s in sql)   # log cu / full sau moc bi bo
+    assert not any("20261012_090000" in s or "20261018" in s for s in sql)  # log cu / full sau moc bi bo
 
 
 def test_khoi_phuc_khong_co_full_truoc_moc(tmp_path):

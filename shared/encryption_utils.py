@@ -1,18 +1,8 @@
 """
-Ma hoa file backup.
+Ma hoa file .bkup.
 
-Dinh dang moi "BKP2" (mac dinh): AES-256-GCM theo DOAN 1 MiB (kieu STREAM):
-  header 16 byte = b"BKP2" | version=1 | seg_exp=20 | 2 byte 0 | nonce_prefix 8 byte
-  doan i         = AESGCM(key, nonce = prefix || i (u32 big-endian),
-                          plaintext <= 1 MiB, AAD = header || co_cuoi (1 byte))
-- Moi doan co tag xac thuc: sua 1 byte -> loi InvalidTag, khong tra du lieu sai.
-- Co "doan cuoi" trong AAD: cat bot duoi file -> phat hien duoc.
-- Ma hoa/giai ma dang stream, khong nap ca file vao RAM.
-
-Dinh dang cu "BKUP" (v1 goc: AES-256-CBC, padding 0, KHONG xac thuc) van giai ma
-duoc de khoi phuc cac ban backup cu.
-
-Khoa: chuoi Fernet cua user (CSDL server). BKP2 dung HKDF-SHA256, BKUP dung SHA-256.
+BKP2: AES-256-GCM theo doan 1 MiB, nonce = prefix || so thu tu doan, AAD co co "doan cuoi",
+nen sua 1 byte hay cat bot duoi file deu bi phat hien. BKUP (AES-CBC cu) chi con de giai ma ban cu.
 """
 import io
 import os
@@ -28,7 +18,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 MAGIC_V2 = b"BKP2"
 MAGIC_V1 = b"BKUP"
 SEG_EXP = 20
-SEG_SIZE = 1 << SEG_EXP          # 1 MiB plaintext moi doan
+SEG_SIZE = 1 << SEG_EXP  # 1 MiB plaintext moi doan
 TAG = 16
 HEADER_LEN = 16
 
@@ -48,7 +38,7 @@ def _key_v1(key_str):
     return digest.finalize()
 
 
-# ===================================================================== ghi
+# --- ghi
 
 class EncryptWriter(io.RawIOBase):
     """File-like chi ghi: moi byte ghi vao duoc ma hoa roi day xuong `sink.write`."""
@@ -102,7 +92,7 @@ class EncryptWriter(io.RawIOBase):
         io.RawIOBase.close(self)
 
 
-# ===================================================================== doc
+# --- doc
 
 class _DecryptV2(io.RawIOBase):
     def __init__(self, src, key_str, header):
@@ -213,7 +203,7 @@ def open_decrypt_stream(src, key_str):
     return io.BufferedReader(raw, buffer_size=SEG_SIZE)
 
 
-# ===================================================================== tien ich file
+# --- tien ich file
 
 def encrypt_file(in_path, out_path, key_str):
     with open(in_path, "rb") as fin, open(out_path, "wb") as fout:
@@ -231,7 +221,7 @@ def decrypt_file(in_path, out_path, key_str):
 
 
 def encrypt_file_legacy(in_path, out_path, key_str):
-    """Ghi theo dinh dang v1 goc (CHI dung cho test tuong thich)."""
+    """Ghi theo dinh dang cu BKUP (chi dung cho test tuong thich)."""
     iv = os.urandom(16)
     enc = Cipher(algorithms.AES(_key_v1(key_str)), modes.CBC(iv)).encryptor()
     size = os.path.getsize(in_path)

@@ -1,15 +1,9 @@
 """
-Ap cau hinh mang tu ban sao luu len MAY KHAC (ke hoach DACN tuan 4, Nguoi A).
-
-May moi thuong co card mang ten khac ("Ethernet0" -> "Ethernet 2") va MAC khac. Quy trinh:
-  1. export : ghi nhan cau hinh may cu ra JSON (chi doc)            -> may_cu.json
-  2. plan   : ghep card theo --map (chi dinh tay) > MAC > ten, liet ke KHAC BIET va DUNG cac lenh
-              netsh/route se chay (che do xem truoc cua winexec - khong cham vao may)
-  3. apply  : chi chay khi them --yes (can quyen Administrator)
+Ap cau hinh mang da sao luu len may khac (ten card va MAC co the khac).
 
   python -m agent.netplan export --out may_cu.json
   python -m agent.netplan plan  --state may_cu.json --map "Ethernet0=Ethernet 2"
-  python -m agent.netplan apply --state may_cu.json --map "Ethernet0=Ethernet 2" --yes
+  python -m agent.netplan apply --state may_cu.json --map "Ethernet0=Ethernet 2" --yes   (can Administrator)
 """
 import argparse
 import json
@@ -53,7 +47,7 @@ class Step:
     title: str
     changes: list = field(default_factory=list)
     commands: list = field(default_factory=list)
-    run: object = None          # callable thuc thi that (chi goi khi apply)
+    run: object = None  # callable thuc thi that (chi goi khi apply)
 
 
 def _diff_family(fam, b, c):
@@ -94,7 +88,7 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
             title = f"Card '{b['name']}' -> '{c['name']}' (ghép theo {how})"
             try:
                 cmds = _preview(system_state.restore_network_adapter, target)
-            except ValueError as e:              # gia tri doc hai/hong trong ban sao luu (safe_arg chan)
+            except ValueError as e:  # gia tri doc hai/hong trong ban sao luu (safe_arg chan)
                 warnings.append(f"Bỏ qua {title}: {e}")
                 continue
             steps.append(Step("adapter", title, changes, cmds,
@@ -213,7 +207,7 @@ def apply(steps, log=print):
         log(f"Áp [{i}] {s.title}")
         try:
             s.run()
-        except Exception as e:     # noqa: BLE001 - mot buoc loi khong chan buoc khac
+        except Exception as e:  # noqa: BLE001 - mot buoc loi khong chan buoc khac
             log(f"  LỖI: {e}")
 
 

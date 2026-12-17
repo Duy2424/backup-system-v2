@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Cai agent chay tu dong khi dang nhap Windows (Scheduled Task, quyen cao nhat) - bo cai tuan 8.
+    Cai agent chay tu dong khi dang nhap Windows (Scheduled Task, quyen cao nhat).
 
 .DESCRIPTION
     Agent can quyen Administrator de khoi phuc IP / tuong lua / share, nen chay bang Scheduled Task

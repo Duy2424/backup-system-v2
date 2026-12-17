@@ -1,13 +1,10 @@
 """
-Khoa va ma hoa (docs/repo-format.md muc 3-5).
+Khoa va ma hoa.
 
-  chunk_id  = HMAC-SHA256(id_key, plaintext)                         32 byte
-  payload   = type (0x00 raw | 0x01 zstd) || data                   zstd chi khi lam NHO hon
+  chunk_id  = HMAC-SHA256(id_key, plaintext)
+  payload   = type (0x00 raw | 0x01 zstd) || data        zstd chi khi lam nho hon
   blob      = nonce(12) || AES-256-GCM(enc_key, nonce, payload, AAD = chunk_id) || tag(16)
   key file  = JSON: scrypt(mat khau) -> KEK, KEK boc {"repo_id","enc_key","id_key"} bang AES-GCM
-  key_id    = SHA-256(byte cua key file)
-
-Giai ma mau: GCM xac thuc + tinh lai HMAC so voi chunk ID (kiem tra kep).
 """
 import base64
 import getpass
@@ -65,7 +62,7 @@ class Keys:
     def generate(cls, repo_id):
         return cls(os.urandom(32), os.urandom(32), repo_id)
 
-    # ------------------------------------------------------------ chung
+    # --- chung
     def seal(self, plaintext, aad):
         nonce = os.urandom(NONCE)
         return nonce + self._aead.encrypt(nonce, plaintext, aad)
@@ -78,7 +75,7 @@ class Keys:
         except InvalidTag:
             raise IntegrityError(f"{what}: không xác thực được (bị sửa/hỏng hoặc sai khoá)") from None
 
-    # ------------------------------------------------------------ mau
+    # --- mau
     def chunk_id(self, data):
         return hmac.new(self.id_key, data, hashlib.sha256).digest()
 
@@ -111,7 +108,7 @@ class Keys:
         return data
 
 
-# ================================================================ key file
+# --- key file
 
 def _kek(password, salt, n, r, p):
     return Scrypt(salt=salt, length=32, n=n, r=r, p=p).derive(password.encode("utf-8"))

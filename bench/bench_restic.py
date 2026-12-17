@@ -1,23 +1,10 @@
 """
-So sanh voi restic (tuan 7, E1-E4) tren CUNG bo du lieu, cung kich ban 3 lan nhu bench_v2.py.
+So sanh voi restic tren cung bo du lieu va cung kich ban 3 lan nhu bench_v2.py.
 
-*** TOI PHAI TU CHAY ***  Script KHONG tai restic. Tu tai restic.exe ban chinh thuc
-(https://github.com/restic/restic/releases, kiem tra SHA256SUMS), dat vao PATH hoac
-truyen --restic C:\\duong\\dan\\restic.exe. Neu khong tim thay restic, script dung lai
-va khong ghi so do nao.
+Script khong tai restic: tu tai restic.exe ban chinh thuc, dat vao PATH hoac truyen --restic.
+Ket qua ghi vao bench/results/restic.csv.
 
-  lan 1  full tren bo du lieu vua sinh (--seed, --size)
-  lan 2  sau mutate --mutate% (vong 1)
-  lan 3  sau mutate --mutate% (vong 2)
-  sau do khoi phuc snapshot cuoi va so digest voi du lieu nguon.
-
-Cot CSV nhu bench/common.py, ghi bench/results/restic.csv:
-  byte_doc       = ReadTransferCount cua TIEN TRINH restic (Windows); may khac de trong
-  byte_gui       = data_added_packed trong summary --json (restic >= 0.17); ban cu dung data_added
-  dung_luong_kho = dung luong thu muc kho restic sau lan chay
-Kho restic dung mac dinh cua no (repo v2, nen zstd auto, pack 16 MiB); cache rieng trong thu muc lam viec.
-
-  python bench/bench_restic.py                       # 500MB, seed 2026 -> so voi v2.csv
+  python bench/bench_restic.py
   python bench/bench_restic.py --size 200MB --restic D:\\tools\\restic.exe
 """
 import argparse
@@ -41,7 +28,7 @@ from bench import make_dataset  # noqa: E402
 from bench.common import (RESULTS_DIR, _IoCounters, append_rows, dir_size, fmt_bytes,  # noqa: E402
                           hostname, now_iso, power_note, print_table, setup_console)
 
-PASSWORD = "bench-restic-mat-khau"     # chi dung cho kho thu nghiem, xoa cung thu muc lam viec
+PASSWORD = "bench-restic-mat-khau"  # chi dung cho kho thu nghiem, xoa cung thu muc lam viec
 
 
 def find_restic(arg):

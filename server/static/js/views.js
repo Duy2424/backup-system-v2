@@ -46,7 +46,7 @@ export async function startBackup(ctx, preset, btn) {
   }
 }
 
-// Gop y cua thay: sao luu file = CHEP nguyen file/thu muc ra noi chi dinh; da co ban cu thi thay the hoac luu ban moi.
+// Sao luu file = CHEP nguyen file/thu muc ra noi chi dinh; da co ban cu thi thay the hoac luu ban moi.
 const looksFile = (p) => /\.[A-Za-z0-9]{1,8}$/.test(p.replace(/[\\/]+$/, ""));
 const baseName = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
@@ -110,7 +110,7 @@ export function copyEditor(opts, onChange) {
     h("div", { class: "label", style: { marginTop: "12px" } }, "Nguồn"), srcBox,
     h("div", { class: "field", style: { marginTop: "16px" } }, h("label", { text: "Nơi lưu (trên máy agent)" }),
       h("div", { class: "input-row" }, destInput, destPick),
-      h("span", { class: "hint", text: "Thư mục vẫn lưu thành thư mục, file vẫn giữ nguyên đuôi (.docx, .xlsx…) – không đóng gói." })),
+      h("span", { class: "hint", text: "Thư mục vẫn lưu thành thư mục, file vẫn giữ nguyên đuôi (.docx, .xlsx…) - không đóng gói." })),
     h("div", { class: "field", style: { marginTop: "12px" } }, h("span", { class: "label" }, "Nếu nơi lưu đã có bản cũ"), modeSeg,
       h("span", { class: "hint", text: "Thay thế: chép xong bản mới mới xoá bản cũ (lỗi giữa chừng vẫn còn bản cũ). Bản mới: thêm ngày giờ vào tên, giữ bản cũ." })),
     prev);
@@ -132,137 +132,7 @@ function componentChecks(selected, onChange, { compact = false } = {}) {
   return { make, sync: (root) => root.querySelectorAll("input[type=checkbox][value]").forEach((cb) => { cb.checked = selected.has(cb.value); }) };
 }
 
-// ======================================================================== TONG QUAN
-export function overviewView(ctx) {
-  const quickBtn = h("button", { class: "btn btn-primary", type: "button" });
-  const statusRow = h("section", { class: "panel status-row", "aria-label": "Tình trạng" });
-  const active = h("div", { class: "panel-body" });
-  const jobs = h("div", { class: "panel-body tight" });
-  const backups = h("div", { class: "panel-body tight" });
-  const el = h("div", { class: "view" },
-    pageHead("Tổng quan", null, quickBtn),
-    statusRow,
-    h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Tác vụ hiện tại" })), active),
-    h("div", { class: "grid-2" },
-      h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Tác vụ gần đây" }),
-        h("a", { href: "#/tac-vu", class: "btn btn-ghost btn-sm" }, "Xem tất cả", icon("chev", "ico-sm"))), jobs),
-      h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Bản sao lưu gần đây" }),
-        h("a", { href: "#/ban-sao-luu", class: "btn btn-ghost btn-sm" }, "Xem tất cả", icon("chev", "ico-sm"))), backups)));
-
-  const preset = store.get(PRESET_KEY, null);
-  if (preset) {
-    quickBtn.append(icon("play"), "Sao lưu ngay");
-    quickBtn.title = "Dùng lại lựa chọn của lần sao lưu trước";
-    quickBtn.addEventListener("click", () => startBackup(ctx, preset, quickBtn));
-  } else {
-    quickBtn.append(icon("upload"), "Tạo bản sao lưu");
-    quickBtn.addEventListener("click", () => { location.hash = "#/sao-luu"; });
-  }
-
-  let live = null;
-
-  function cell(label, iconName, value, meta) {
-    return h("div", { class: "status-cell" },
-      h("div", { class: "status-label" }, icon(iconName, "ico-sm"), label),
-      h("div", { class: "status-value" }, value), meta ? h("div", { class: "status-meta" }, meta) : null);
-  }
-
-  function render(ov) {
-    if (!ov) {
-      statusRow.replaceChildren(skeletonRows(2));
-      active.replaceChildren(h("span", { class: "skel" }));
-      return;
-    }
-    const ag = agentOnline(ov);
-    const anyAgent = (ov.agents || [])[0];
-    const last = ov.stats.last_backup;
-    const nx = ov.next_schedule;
-    const disk = ov.disk;
-    statusRow.replaceChildren(
-      cell("Agent", "server",
-        ag ? [h("span", { class: "dot ok" }), h("span", { class: "truncate", text: ag.hostname })]
-          : [h("span", { class: "dot err" }), "Chưa kết nối"],
-        ag ? `Phản hồi ${fmtRelative(ag.last_seen)}`
-          : anyAgent ? `Lần cuối ${fmtRelative(anyAgent.last_seen)} · ${anyAgent.hostname}`
-            : h("a", { href: "#/cai-dat" }, "Cách kết nối agent")),
-      cell("Lần sao lưu gần nhất", "archive",
-        last ? [statusPill(last.status), h("span", { class: "num", text: fmtRelative(last.created_at) })] : "Chưa có",
-        last ? `${fmtDate(last.created_at)} · ${fmtBytes(last.size)}` : "Tạo bản đầu tiên ở mục Sao lưu"),
-      cell("Lịch kế tiếp", "clock",
-        nx ? h("span", { class: "num", text: fmtRelative(nx.next_run) }) : "Chưa đặt lịch",
-        nx ? nx.name : h("a", { href: "#/lich" }, "Đặt lịch sao lưu")),
-      cell("Kho lưu trữ", "drive",
-        h("span", { class: "num", text: fmtBytes(ov.stats.total_size) }),
-        `${fmtInt(ov.stats.total_backups)} bản` + (disk ? ` · ổ còn trống ${fmtBytes(disk.free)}` : "")));
-
-    // tac vu hien tai: cung job + cung trang thai -> chi cap nhat so lieu (thanh tien do chay muot)
-    const j = ov.active_job;
-    if (j && live && live.id === j.id && live.status === j.status && live.cancel === j.cancel_requested) {
-      live.fill.style.transform = `scaleX(${j.progress / 100})`;
-      live.bar.setAttribute("aria-valuenow", String(j.progress));
-      if (j.status !== "pending") live.pct.textContent = `${j.progress}%`;
-      if (j.status !== "pending") live.msg.textContent = j.message;
-      live.foot.textContent = j.started_at
-        ? `Bắt đầu ${fmtRelative(j.started_at)} · đã chạy ${fmtDuration(secondsBetween(j.started_at))}`
-        : `Tạo ${fmtRelative(j.created_at)}`;
-    } else if (j) {
-      const pending = j.status === "pending";
-      const cancel = h("button", { class: "btn btn-sm btn-danger", type: "button", disabled: j.cancel_requested },
-        icon("stop", "ico-sm"), j.cancel_requested ? "Đang dừng…" : pending ? "Huỷ" : "Dừng");
-      cancel.addEventListener("click", async () => {
-        busy(cancel, true, "Đang dừng…");
-        try { await api(`/api/ui/jobs/${j.id}/cancel`, { method: "POST" }); ctx.refresh(); }
-        catch (e) { toast(e.message, "err"); busy(cancel, false); }
-      });
-      const fill = h("i", { style: { transform: `scaleX(${j.progress / 100})` } });
-      const bar = h("div", { class: `bar lg${pending ? " indeterminate" : ""}`, role: "progressbar",
-        "aria-label": "Tiến độ", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(j.progress) }, fill);
-      const pct = h("div", { class: "job-live-pct num", text: pending ? "" : `${j.progress}%` });
-      const msg = h("div", { class: "job-live-msg", text: pending ? (ag ? "Đang chờ agent nhận việc…" :
-        "Agent chưa kết nối — tác vụ sẽ chạy ngay khi agent online.") : j.message });
-      const foot = h("span", { class: "subtle num", text: j.started_at
-        ? `Bắt đầu ${fmtRelative(j.started_at)} · đã chạy ${fmtDuration(secondsBetween(j.started_at))}`
-        : `Tạo ${fmtRelative(j.created_at)}` });
-      live = { id: j.id, status: j.status, cancel: j.cancel_requested, fill, bar, pct, msg, foot };
-      active.replaceChildren(h("div", { class: "job-live" },
-        h("div", { class: "job-live-top" },
-          h("div", {}, h("div", { class: "job-live-title", text: `${jobTitle(j)} #${j.id}` }), statusPill(j.status)), pct),
-        bar, msg, h("div", { class: "job-live-foot" }, foot, cancel)));
-    } else {
-      live = null;
-      const lastJob = (ov.jobs || [])[0];
-      active.replaceChildren(h("div", { class: "idle" },
-        h("div", {}, h("p", { text: "Không có tác vụ nào đang chạy." }),
-          lastJob ? h("p", { class: "subtle", text: `Lần trước: ${jobTitle(lastJob)} #${lastJob.id} – ${lastJob.message || ""}` }) : null)));
-    }
-
-    jobs.replaceChildren((ov.jobs || []).length
-      ? h("ul", { class: "list" }, ov.jobs.slice(0, 6).map((x) => h("li", { class: "list-item" },
-        statusPill(x.status),
-        h("div", { class: "grow" }, h("div", { class: "t truncate", text: `${jobTitle(x)} #${x.id}` }),
-          h("div", { class: "m truncate", text: x.message || "—", title: x.message || "" })),
-        h("span", { class: "subtle nowrap", text: fmtRelative(x.created_at) }))))
-      : emptyState("list", "Chưa có tác vụ nào", "Các lần sao lưu và khôi phục sẽ hiện ở đây."));
-
-    backups.replaceChildren((ov.backups || []).length
-      ? h("ul", { class: "list" }, ov.backups.map((b) => h("li", { class: "list-item" },
-        icon("archive"),
-        h("div", { class: "grow" }, h("div", { class: "t tnum nowrap", text: fmtDate(b.created_at) }),
-          h("div", { class: "m truncate", title: b.components.map(compLabel).join(", ") },
-            [fmtBytes(b.size), b.files != null ? `${fmtInt(b.files)} file` : null,
-              b.components.length === ALL_COMPONENTS.length ? "Toàn bộ" : b.components.map(compLabel).join(", ")]
-              .filter(Boolean).join(" · "))),
-        h("a", { class: "btn btn-sm", href: `#/ban-sao-luu/${b.id}` }, icon("restore", "ico-sm"), "Khôi phục"))))
-      : emptyState("archive", "Chưa có bản sao lưu", "Bản đầu tiên chứa toàn bộ dữ liệu đã chọn.",
-        h("a", { class: "btn btn-primary", href: "#/sao-luu" }, icon("upload"), "Tạo bản sao lưu")));
-  }
-
-  render(ctx.state.overview);
-  const off = ctx.on("overview", (e) => render(e.detail));
-  return { el, destroy: off };
-}
-
-// ======================================================================== SAO LUU (tao moi)
+// --- SAO LUU (tao moi)
 export function backupView(ctx) {
   const saved = store.get(PRESET_KEY, null);
   const selected = new Set(saved ? saved.components : ALL_COMPONENTS);
@@ -328,7 +198,7 @@ export function backupView(ctx) {
   return { el: form, destroy() {} };
 }
 
-// ======================================================================== BAN SAO LUU + KHOI PHUC
+// --- ban sao luu + khoi phuc
 export function backupsView(ctx, param) {
   const search = h("input", { class: "input", type: "search", placeholder: "Tìm theo ngày, tên file, thành phần", "aria-label": "Tìm" });
   const count = h("span", { class: "subtle" });
@@ -405,7 +275,7 @@ export function backupsView(ctx, param) {
       busy(btn, true, "Đang gửi…");
       try {
         const r = await api(`/api/ui/backups/${b.id}/restore`, { method: "POST", body: payload });
-        toast(dry ? `Đã tạo tác vụ chạy thử #${r.job.id} – kết quả hiện ở Tổng quan` : `Đã tạo tác vụ khôi phục #${r.job.id}`);
+        toast(dry ? `Đã tạo tác vụ chạy thử #${r.job.id} - kết quả hiện ở Tổng quan` : `Đã tạo tác vụ khôi phục #${r.job.id}`);
         ctx.refresh();
         location.hash = "#/";
       } catch (e) { toast(e.message, "err"); } finally { busy(btn, false); }
@@ -527,7 +397,7 @@ export function backupsView(ctx, param) {
   return { el, destroy: off };
 }
 
-// ======================================================================== TAC VU
+// --- tac vu
 export function jobsView(ctx) {
   const body = h("div", {}, skeletonRows(5));
   const el = h("div", { class: "view" }, pageHead("Tác vụ", "Lịch sử sao lưu, khôi phục và kết quả của từng lần chạy."),
@@ -583,7 +453,7 @@ export function jobsView(ctx) {
   return { el, destroy() { clearTimeout(timer); off(); off2(); } };
 }
 
-// ======================================================================== LICH
+// --- lich
 const DOW = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
 
 function freqText(s) {
@@ -607,7 +477,7 @@ export function schedulesView(ctx) {
     const copy = { paths: [], dest: "", copy_mode: "replace" };
     const checks = componentChecks(selected, () => sync(), { compact: true });
     const name = h("input", { class: "input", required: true, maxlength: "80", placeholder: "vd Sao lưu hằng đêm" });
-    // tuan 6: lich co the la "khoi phuc thu" (agent khoi phuc vai file ngau nhien, so SHA-256, bao ket qua)
+    // lich co the la "khoi phuc thu" (agent khoi phuc vai file ngau nhien, so SHA-256, bao ket qua)
     const jobKind = h("div", { class: "segmented", role: "radiogroup", "aria-label": "Việc" },
       [["backup", "Sao lưu"], ["verify", "Khôi phục thử"]].map(([v, l]) => h("label", {},
         h("input", { type: "radio", name: "jkind", value: v, checked: v === "backup", onchange: () => sync() }), h("span", { text: l }))));
@@ -714,7 +584,7 @@ export function schedulesView(ctx) {
   return { el, destroy() {} };
 }
 
-// ======================================================================== NGUOI DUNG (admin)
+// --- NGUOI DUNG (admin)
 export function usersView(ctx) {
   const body = h("div", {}, skeletonRows(3));
   const uname = h("input", { class: "input", required: true, placeholder: "Tên đăng nhập", autocomplete: "off", "aria-label": "Tên đăng nhập" });
@@ -747,7 +617,7 @@ export function usersView(ctx) {
           catch (e) { toast(e.message, "err"); sel.value = u.role; }
         });
         const copy = h("button", { class: "btn btn-sm btn-ghost", type: "button", title: "Chép token" }, icon("copy", "ico-sm"), `${u.token.slice(0, 6)}…`);
-        copy.addEventListener("click", async () => toast(await copyText(u.token) ? "Đã chép token" : "Không chép được – hãy chép tay ở trang Cài đặt", "info"));
+        copy.addEventListener("click", async () => toast(await copyText(u.token) ? "Đã chép token" : "Không chép được - hãy chép tay ở trang Cài đặt", "info"));
         const pwBtn = h("button", { class: "btn btn-sm", type: "button" }, icon("key", "ico-sm"), "Đặt mật khẩu");
         pwBtn.addEventListener("click", () => setPasswordDialog(u));
         const tokBtn = h("button", { class: "btn btn-sm", type: "button" }, icon("refresh", "ico-sm"), "Token mới");
@@ -790,7 +660,7 @@ export function usersView(ctx) {
   return { el, destroy() {} };
 }
 
-// ======================================================================== CAI DAT
+// --- cai dat
 export function settingsView(ctx) {
   const el = h("div", { class: "view stack" }, pageHead("Cài đặt"));
   const agentBody = h("div", { class: "panel-body" }, h("span", { class: "skel" }));
@@ -828,7 +698,7 @@ export function settingsView(ctx) {
       h("div", { class: "panel-body" }, theme, h("p", { class: "subtle", style: { marginTop: "8px" },
         text: "Nền sáng dễ đọc hơn khi chiếu lên máy chiếu." }))),
     h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Máy chủ" })), sysBody));
-  renderSettingsExtras(ctx, el);            // tuan 4-6: Kho v2 + Telegram (views_v2.js)
+  renderSettingsExtras(ctx, el);            // Kho v2 + Telegram (views_v2.js)
 
   async function loadAgent() {
     try {
@@ -839,9 +709,9 @@ export function settingsView(ctx) {
       eye.addEventListener("click", () => { shown = !shown; tok.type = shown ? "text" : "password"; });
       const snippet = `SERVER_URL=${location.origin}\nAGENT_TOKEN=${user.token}`;
       const copyTok = h("button", { class: "btn", type: "button" }, icon("copy"), "Chép");
-      copyTok.addEventListener("click", async () => toast(await copyText(user.token) ? "Đã chép token" : "Trình duyệt chặn chép tự động – bấm hiện rồi chép tay", "info"));
+      copyTok.addEventListener("click", async () => toast(await copyText(user.token) ? "Đã chép token" : "Trình duyệt chặn chép tự động - bấm hiện rồi chép tay", "info"));
       const copySnip = h("button", { class: "btn btn-sm", type: "button" }, icon("copy", "ico-sm"), "Chép cấu hình");
-      copySnip.addEventListener("click", async () => toast(await copyText(snippet) ? "Đã chép cấu hình" : "Không chép được – hãy chọn và chép tay", "info"));
+      copySnip.addEventListener("click", async () => toast(await copyText(snippet) ? "Đã chép cấu hình" : "Không chép được - hãy chọn và chép tay", "info"));
       const rotate = h("button", { class: "btn btn-danger", type: "button" }, icon("refresh"), "Tạo token mới");
       rotate.addEventListener("click", async () => {
         if (!await confirmDialog({ title: "Tạo token mới?", message: "Agent đang chạy sẽ mất kết nối cho tới khi bạn sửa agent_config.txt và khởi động lại agent.", confirmLabel: "Tạo token mới", danger: true })) return;

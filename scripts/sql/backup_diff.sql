@@ -1,4 +1,4 @@
--- Sao luu SAI KHAC so voi ban FULL gan nhat (hang ngay). Bien sqlcmd: DB, FILE
+-- Sao luu sai khac so voi ban FULL gan nhat (hang ngay). Bien sqlcmd: DB, FILE
 SET NOCOUNT ON;
 BACKUP DATABASE [$(DB)] TO DISK = N'$(FILE)'
     WITH DIFFERENTIAL, INIT, CHECKSUM, STATS = 10, NAME = N'$(DB) DIFF';

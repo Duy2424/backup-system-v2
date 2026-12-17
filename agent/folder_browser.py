@@ -1,14 +1,8 @@
 """
-Folder browser: HTTP mini tren agent de web UI (qua server) duyet thu muc may agent.
+HTTP nho tren agent de web (qua server) duyet thu muc cua may agent.
 
-  GET /folders/quick           -> thu muc hay dung + o dia
-  GET /folders/list?path=...   -> thu muc con (va toi da 200 file) tai path
-  GET /folders/ping
-
-Bao mat (v1 goc nghe 0.0.0.0, khong xac thuc, cho CORS *):
-  - BAT BUOC header X-Auth-Token = token cua agent (server gui kem khi proxy).
-  - Mac dinh chi nghe 127.0.0.1 (agent cung may voi server). Server o may khac thi dat
-    BROWSER_HOST=0.0.0.0 trong agent_config.txt.
+  GET /folders/quick, /folders/list?path=..., /folders/ping
+Bat buoc header X-Auth-Token. Mac dinh chi nghe 127.0.0.1; server o may khac thi dat BROWSER_HOST=0.0.0.0.
 """
 import hmac
 import json
@@ -106,7 +100,7 @@ class BrowserHandler(BaseHTTPRequestHandler):
             if u.path == "/folders/ping":
                 return self._json({"ok": True, "hostname": platform.node()})
             return self._json({"error": "not_found"}, 404)
-        except Exception as e:      # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.exception("Loi folder browser")
             return self._json({"error": str(e)}, 500)
 

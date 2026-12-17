@@ -1,15 +1,9 @@
-"""
-Giao dien backend kho (docs/repo-format.md muc 10). RepoLocal (thu muc) va client HTTP (tuan 3)
-cung cai dat cac ham nay, nen tang tren (repository.py) khong biet kho o dau.
-
-ID (chunk, pack, snapshot, key) luon la chuoi hex thuong 64 ky tu.
-KHONG co ham xoa. Moi ham put_* khong ghi de: da co -> tra ve "exists".
-"""
+"""Giao dien chung cua kho (LocalRepo va client HTTP). ID la hex 64 ky tu; khong co ham xoa, put_* khong ghi de."""
 from abc import ABC, abstractmethod
 
 
 class Backend(ABC):
-    # ---- 4 lenh chinh (muc 10.1)
+    # ---- 4 lenh chinh
     @abstractmethod
     def missing_chunks(self, ids):
         """ids: list hex -> list hex chua co (giu thu tu, bo trung)."""
@@ -30,7 +24,7 @@ class Backend(ABC):
     def put_snapshot(self, snapshot_id, data):
         """-> "created" | "exists". Luon goi SAU CUNG."""
 
-    # ---- lenh doc / ghi-mot-lan bo sung (muc 10.2)
+    # ---- lenh doc / ghi mot lan
     @abstractmethod
     def list_snapshots(self):
         """-> [{"id", "size", "mtime"}]"""

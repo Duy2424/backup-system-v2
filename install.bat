@@ -1,8 +1,6 @@
 @echo off
 title BACKUP SYSTEM - Cai dat
-echo ============================================================
-echo  BACKUP SYSTEM - Cai dat moi truong Python (.venv)
-echo ============================================================
+echo BACKUP SYSTEM - Cai dat moi truong Python (.venv)
 echo.
 
 cd /d "%~dp0"

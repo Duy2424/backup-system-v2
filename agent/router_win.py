@@ -1,15 +1,10 @@
 """
-Sao luu / khoi phuc phan "router" cua may Windows (gop y cua thay: lam sau vao mang va router).
+Sao luu / khoi phuc phan router cua may Windows.
 
-Thanh phan moi (them vao config.BACKUP_COMPONENTS):
-  router : may Windows lam router - IP forwarding tung card (IPv4/IPv6), IPEnableRouter, NAT (New-NetNat)
-           + anh xa cong tinh, ARP tinh, toan bo persistent route IPv4 + IPv6 (co ten card),
-           bang dinh tuyen dang chay (route print, de doi chieu), trang thai dich vu RRAS
-  wifi   : cac profile Wi-Fi (netsh wlan export, kem mat khau neu agent chay quyen Administrator)
-  proxy  : proxy WinHTTP (dich vu he thong) + proxy cua nguoi dung (Internet Settings)
-
-Ghi nhan bang MOT tien trinh PowerShell, xuat JSON UTF-8. Khoi phuc qua netsh / cmdlet,
-moi gia tri lay tu ban sao luu deu qua safe_arg (chong chen lenh) hoac boc chuoi PowerShell.
+  router  IP forwarding, NAT, ARP tinh, route IPv4/IPv6, RRAS
+  wifi    cac profile Wi-Fi
+  proxy   proxy WinHTTP va proxy cua nguoi dung
+Gia tri lay tu ban sao luu deu qua safe_arg truoc khi dua vao lenh.
 """
 import json
 import logging
@@ -124,7 +119,7 @@ def capture(components):
     return res
 
 
-# ===================================================================== khoi phuc
+# --- khoi phuc
 
 def _ps_str(s):
     """Chuoi PowerShell boc nhay don (khong mo rong bien)."""
@@ -213,7 +208,7 @@ def restore_router(router, current=None):
                       ("routes", lambda: restore_routes(router, current))):
         try:
             fn()
-        except Exception as e:      # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.error("Khoi phuc router/%s loi: %s", label, e)
 
 
@@ -276,11 +271,11 @@ def restore(state, current=None):
         if key in state:
             try:
                 fn(state[key])
-            except Exception as e:      # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 log.error("Khoi phuc %s loi: %s", key, e)
 
 
-# ===================================================================== so sanh
+# --- so sanh
 
 def _fwd_map(router):
     return {(f.get("alias"), f.get("family")): str(f.get("forwarding", "")).lower() for f in (router or {}).get("forwarding") or []}

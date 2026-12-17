@@ -1,13 +1,4 @@
-"""
-Quet thu muc cho v2.
-
-- scan(): duyet de quy (os.scandir), bo qua theo mau exclude (glob theo TEN, khong phan biet
-  hoa thuong), tra ve Entry cho ca thu muc (de khoi phuc thu muc rong) lan file:
-  path tuong doi dang "<ten goc>/a/b.txt", size, mtime_ns, attrs (thuoc tinh file Windows).
-- Ho tro duong dan > 260 ky tu (tien to \\\\?\\).
-- FileCache: tra lai danh sach chunk cua file KHONG doi (cung path + size + mtime_ns) tu snapshot
-  truoc -> khong can doc lai file.
-"""
+"""Quet thu muc cho v2 (ho tro duong dan > 260 ky tu). FileCache dung lai danh sach mau cua file khong doi."""
 import os
 import stat as _stat
 from dataclasses import dataclass
@@ -18,9 +9,9 @@ from shared.snapshot import ExcludeMatcher, long_path, root_names, strip_long
 
 @dataclass
 class Entry:
-    path: str          # "<ten goc>/con/file.txt" (luon dung '/')
-    type: str          # "file" | "dir"
-    abs: str           # duong dan tuyet doi binh thuong (khong co \\?\)
+    path: str  # "<ten goc>/con/file.txt" (luon dung '/')
+    type: str  # "file" | "dir"
+    abs: str  # duong dan tuyet doi binh thuong (khong co \\?\)
     size: int
     mtime_ns: int
     attrs: int

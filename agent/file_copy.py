@@ -1,15 +1,9 @@
 """
-Sao luu file kieu SAO CHEP ra noi chi dinh (gop y cua thay, thay cho dong goi .bkup voi phan file).
+Sao luu file bang cach chep nguyen file/thu muc ra noi nguoi dung chon.
 
-  - Nguon la THU MUC  -> ban sao luu van la thu muc:   E:\\Backup\\TaiLieu\\...
-  - Nguon la FILE     -> ban sao luu van la file cung duoi:   E:\\Backup\\baocao.docx
-  - Dich da co ban cu -> nguoi dung chon:
-        replace : thay the ban cu (chep vao ten tam roi moi doi ten -> loi giua chung khong mat ban cu)
-        new     : giu ban cu, luu ban moi them ngay gio vao ten: baocao_20261212_153000.docx
-  - Mot nguon la file + dich co duoi file (vd E:\\bk\\baocao_ban_sao.docx) -> chep dung vao file do.
-
-Khoi phuc: chep nguoc tu ban sao ve vi tri goc (hoac thu muc khac), chi ghi file thieu/khac;
-xoa file thua chi khi nguoi dung bat delete_extra.
+replace: chep vao ten tam roi moi doi ten, loi giua chung khong mat ban cu.
+new: giu ban cu, ban moi them ngay gio vao ten (baocao_20261212_153000.docx).
+Khoi phuc chi ghi file thieu hoac khac; file thua chi xoa khi bat delete_extra.
 """
 import logging
 import os
@@ -139,6 +133,15 @@ def _rmtree(p):
     shutil.rmtree(long_path(p), ignore_errors=True)
 
 
+def _keep_previous(it, rel, tmp):
+    prev = os.path.join(it["target"], rel)
+    if it["existed"] and os.path.isfile(long_path(prev)):
+        try:
+            _copy_file(prev, os.path.join(tmp, rel), lambda n: None)
+        except OSError as e:
+            log.warning("Không giữ được bản cũ của %s: %s", rel, e)
+
+
 def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=None):
     """
     Chep tung nguon ra dest. progress_cb(pct, msg) co the nem ngoai le (Huy) -> don file tam, ban cu con nguyen.
@@ -167,16 +170,14 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
                 for rel, src, size in files:
                     try:
                         _copy_file(src, os.path.join(tmp, rel), prog)
-                    except PermissionError as e:
+                    except OSError as e:
+                        if not isinstance(e, PermissionError) and getattr(e, "winerror", None) not in (32, 33):
+                            raise  # 32/33: file dang bi khoa
                         skipped.append({"path": src, "error": str(e)})
                         prog(size)
+                        # file khong doc duoc: giu ban cua lan truoc
+                        _keep_previous(it, rel, tmp)
                         continue
-                    except OSError as e:
-                        if getattr(e, "winerror", None) in (32, 33):      # file dang bi khoa
-                            skipped.append({"path": src, "error": str(e)})
-                            prog(size)
-                            continue
-                        raise
                     copied += 1
                     cbytes += size
             else:
@@ -214,7 +215,7 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
     return {"dest": dest, "mode": mode, "items": out, "files": n_files, "bytes": n_bytes, "skipped": skipped[:500]}
 
 
-# ===================================================================== khoi phuc
+# --- khoi phuc
 
 def _same(a_size, a_mtime, b_path):
     try:

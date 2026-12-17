@@ -1,18 +1,18 @@
 <#
 .SYNOPSIS
-    Thu VSS (Volume Shadow Copy) tren PC: chup o dia, doc 1 file Word DANG MO
+    Thu VSS (Volume Shadow Copy) tren PC: chup o dia, doc 1 file Word dang mo
     qua ban chup, in SHA-256, roi xoa ban chup.
 
 .DESCRIPTION
     Windows ban client (10/11) khong co "vssadmin create shadow", nen script
     tao shadow copy qua WMI/CIM: Win32_ShadowCopy.Create (Context=ClientAccessible).
     Ban chup duoc gan vao 1 thu muc bang mklink /d toi
-    \\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN\  (BAT BUOC co dau \ cuoi).
-    Moi buoc deu in thoi gian de ghi vao bao cao. Cuoi cung LUON go link va xoa
+    \\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN\  (bat buoc co dau \ cuoi).
+    Moi buoc deu in thoi gian de ghi vao bao cao. Cuoi cung luon go link va xoa
     shadow copy (ke ca khi loi giua chung).
 
-    PHAI chay bang PowerShell 64-bit, quyen Administrator.
-    TOI PHAI TU CHAY tren PC - xem docs/vss-test.md.
+    phai chay bang PowerShell 64-bit, quyen Administrator.
+    Chay tay tren PC.
 
 .PARAMETER FilePath
     File Word dang mo trong Word (vd C:\Users\Duy\Documents\vss_test.docx).
@@ -22,7 +22,7 @@
     O dia can chup, mac dinh C:\
 
 .PARAMETER MountPath
-    Thu muc tam de gan ban chup, mac dinh C:\vss_mount_test (phai CHUA ton tai).
+    Thu muc tam de gan ban chup, mac dinh C:\vss_mount_test (phai chua ton tai).
 
 .PARAMETER CopyTo
     (Tuy chon) Chep file doc tu ban chup ra day de mo thu bang Word.
@@ -51,7 +51,7 @@ $vssErrors = @{
     12 = 'Shadow copy provider failure'; 13 = 'Unknown error'
 }
 
-# ---------- 0. Kiem tra dieu kien ----------
+# --- 0. Kiem tra dieu kien
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw 'Can chay PowerShell bang quyen Administrator (Run as administrator).' }
@@ -72,7 +72,7 @@ Write-Host "Thoi gian: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 Write-Host "File     : $FilePath  ($((Get-Item -LiteralPath $FilePath).Length) byte)"
 Write-Host ''
 
-# ---------- 1. Doc truc tiep file dang mo (doi chung) ----------
+# --- 1. Doc truc tiep file dang mo (doi chung)
 Step 'Thu doc TRUC TIEP file dang mo (khong qua VSS)...'
 try {
     $fs = [IO.File]::Open($FilePath, 'Open', 'Read', 'ReadWrite')
@@ -87,7 +87,7 @@ try {
 $shadow = $null
 $linked = $false
 try {
-    # ---------- 2. Tao shadow copy ----------
+    # --- 2. Tao shadow copy
     Step "Tao shadow copy cho $Volume (Win32_ShadowCopy.Create, ClientAccessible)..."
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create `
@@ -102,14 +102,14 @@ try {
     Write-Host "    DeviceObject = $($shadow.DeviceObject)"
     Write-Host ("    Tao mat {0:N2} s" -f $sw.Elapsed.TotalSeconds)
 
-    # ---------- 3. Gan ban chup bang mklink /d ----------
+    # --- 3. Gan ban chup bang mklink /d
     $target = $shadow.DeviceObject.TrimEnd('\') + '\'
     Step "mklink /d $MountPath -> $target"
     $out = cmd /c mklink /d "$MountPath" "$target" 2>&1
     if ($LASTEXITCODE -ne 0) { throw "mklink loi: $out" }
     $linked = $true
 
-    # ---------- 4. Doc file qua ban chup ----------
+    # --- 4. Doc file qua ban chup
     $rel = $FilePath.Substring($Volume.Length)
     $snapFile = Join-Path $MountPath $rel
     Step "Doc file qua ban chup: $snapFile"
@@ -128,7 +128,7 @@ try {
     }
 }
 finally {
-    # ---------- 5. Don dep: go link (KHONG de quy) roi xoa shadow copy ----------
+    # --- 5. Don dep: go link (khong de quy) roi xoa shadow copy
     if ($linked -and (Test-Path -LiteralPath $MountPath)) {
         Step "Go link $MountPath (rmdir khong /s - chi xoa link, khong dung vao du lieu)"
         cmd /c rmdir "$MountPath" | Out-Null
@@ -142,4 +142,4 @@ finally {
     }
 }
 
-Step 'XONG. Chup man hinh toan bo cua so nay dan vao docs/vss-test.md.'
+Step 'XONG.'

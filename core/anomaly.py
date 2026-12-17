@@ -1,15 +1,8 @@
 """
-Cong chan bat thuong truoc khi gui (tuan 6, A + B): phat hien som dau hieu ransomware.
+Cong chan bat thuong truoc khi sao luu (dau hieu ransomware).
 
-Chay SAU khi quet + so voi snapshot cha, TRUOC khi doc/gui du lieu. Cac tin hieu:
-  - file moi (canary): file ten "~bks_canary*" (hoac --canary) - nguoi dung khong bao gio sua;
-    bi sua/xoa => bao dong ngay.
-  - ti le thay doi: so file doi + them + mat / tong so file cua snapshot cha.
-  - do ngau nhien: doc 64 KiB dau cua file da doi; file loai "van ban" (txt, csv, docx->xml...) ma
-    entropy > 7,5 bit/byte la dau hieu bi ma hoa. Loai von da nen (jpg, zip, mp4...) khong tinh.
-  - duoi file la (.locked, .encrypted, .crypt...).
-Bao dong khi: file moi bi dong, HOAC (ti le thay doi >= max_change_ratio VA ti le file dang ngo
-trong so file doi >= max_suspicious_ratio). Nguong chinh trong thresholds.
+Bao dong khi file moi ~bks_canary* bi sua/xoa, hoac khi ti le file doi >= max_change_ratio va trong so do
+ti le file dang ngo (entropy > 7,5 bit/byte, duoi .locked/.encrypted...) >= max_suspicious_ratio.
 """
 import fnmatch
 import math

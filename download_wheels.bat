@@ -1,10 +1,8 @@
 @echo off
 title Tai thu vien de cai offline
-echo ============================================================
-echo  Chay tren may CO Internet de tai san cac goi (Windows 64-bit,
-echo  Python 3.11) vao thu muc "wheels", roi chep sang may khong co mang
-echo  va chay install.bat.
-echo ============================================================
+echo Chay tren may CO Internet de tai san cac goi (Windows 64-bit,
+echo Python 3.11) vao thu muc "wheels", roi chep sang may khong co mang
+echo va chay install.bat.
 echo.
 
 cd /d "%~dp0"

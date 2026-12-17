@@ -1,6 +1,5 @@
 """
-Test tuan 3: backup qua HTTP (stub API kho), dut mang giua chung, thu lai, mTLS that, toc do.
-Stub chi de test - API kho that do Nguoi B viet.
+Backup qua HTTP (stub API kho), dut mang giua chung, thu lai, mTLS that, toc do.
 """
 import ipaddress
 import ssl
@@ -61,7 +60,7 @@ def http(url, **kw):
     return HttpRepo(url, **kw)
 
 
-# ---------------------------------------------------------------- 3a/3c backup + restore qua HTTP
+# --- 3a/3c backup + restore qua HTTP
 def test_backup_restore_qua_http_khop_hash(stub, data, tmp_path):
     s = stub()
     repo = init_repo(http(s.url), PASSWORD, scrypt=FAST_SCRYPT)
@@ -72,11 +71,11 @@ def test_backup_restore_qua_http_khop_hash(stub, data, tmp_path):
     repo2 = Repository.open(http(s.url), PASSWORD)
     repo2.restore(repo2.resolve("latest"), out)
     assert file_hashes(out / "du_lieu") == file_hashes(data)
-    assert repo2.check()["errors"] == []                          # check qua HTTP (khong co list_packs)
+    assert repo2.check()["errors"] == []  # check qua HTTP (khong co list_packs)
     assert len(s.state["received"]) == len(set(s.state["received"])) == r1["stats"]["chunks_new"]
 
 
-# ---------------------------------------------------------------- 3b dut mang giua chung
+# --- 3b dut mang giua chung
 def test_dut_mang_sau_n_pack_chay_lai_khong_gui_trung(stub, data, tmp_path):
     s = stub(fail_after_packs=2)
     repo = init_repo(http(s.url), PASSWORD, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
@@ -84,14 +83,14 @@ def test_dut_mang_sau_n_pack_chay_lai_khong_gui_trung(stub, data, tmp_path):
         repo.backup([str(data)])
     assert s.state["packs_ok"] == 2
     da_gui = set(s.state["received"])
-    assert http(s.url).list_snapshots() == []                     # chua co snapshot: khong ai thay ban do dang
+    assert http(s.url).list_snapshots() == []  # chua co snapshot: khong ai thay ban do dang
 
-    s.state["fail_after"] = None                                   # "cam lai day mang"
+    s.state["fail_after"] = None  # "cam lai day mang"
     res = Repository.open(http(s.url), PASSWORD).backup([str(data)])
     st = res["stats"]
     print(f"\n[3b] lan 1 gui {len(da_gui)} mau roi dut; lan 2 gui them {st['chunks_new']}/{st['chunks']} mau")
     dem = Counter(s.state["received"])
-    assert max(dem.values()) == 1                                  # khong mau nao gui 2 lan
+    assert max(dem.values()) == 1  # khong mau nao gui 2 lan
     assert st["chunks_new"] == len(set(dem)) - len(da_gui)
     out = tmp_path / "ra"
     r = Repository.open(http(s.url), PASSWORD)
@@ -115,7 +114,7 @@ def test_ma_loi_duoc_chuyen_dung_kieu(stub):
     with pytest.raises(RepoError):
         http(s.url).put_config(b"{}") and http(s.url).put_config(b'{"khac":1}')
     import requests
-    assert requests.delete(f"{s.url}/packs/{'a' * 64}").status_code == 405       # khong co lenh xoa
+    assert requests.delete(f"{s.url}/packs/{'a' * 64}").status_code == 405  # khong co lenh xoa
 
 
 def test_het_lan_thu_thi_bao_loi_ro(stub):
@@ -124,7 +123,7 @@ def test_het_lan_thu_thi_bao_loi_ro(stub):
         http(s.url, retries=2).list_snapshots()
 
 
-# ---------------------------------------------------------------- mTLS that
+# --- mTLS that
 def _cert(subject, issuer_key, issuer_name, key, ca=False, server=False):
     now = datetime.now(timezone.utc)
     b = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer_name).public_key(key.public_key())
@@ -142,10 +141,10 @@ def _cert(subject, issuer_key, issuer_name, key, ca=False, server=False):
 @pytest.fixture(scope="module")
 def pki(tmp_path_factory):
     d = tmp_path_factory.mktemp("pki")
-    pem = lambda c: c.public_bytes(serialization.Encoding.PEM)                      # noqa: E731
-    kpem = lambda k: k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,   # noqa: E731
+    pem = lambda c: c.public_bytes(serialization.Encoding.PEM)  # noqa: E731
+    kpem = lambda k: k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,  # noqa: E731
                                      serialization.NoEncryption())
-    name = lambda cn: x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])        # noqa: E731
+    name = lambda cn: x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])  # noqa: E731
     ca_key, srv_key, cli_key = (ec.generate_private_key(ec.SECP256R1()) for _ in range(3))
     ca = _cert(name("CA thu"), ca_key, name("CA thu"), ca_key, ca=True)
     srv = _cert(name("kho"), ca_key, ca.subject, srv_key, server=True)
@@ -162,9 +161,9 @@ def test_mtls_bat_buoc_chung_chi_client(stub, pki, tmp_path):
     ctx.load_verify_locations(pki / "ca.pem")
     ctx.verify_mode = ssl.CERT_REQUIRED
     s = stub(ssl_context=ctx)
-    with pytest.raises(RepoError):                                 # khong co chung chi client
+    with pytest.raises(RepoError):  # khong co chung chi client
         http(s.url, ca=str(pki / "ca.pem"), retries=0).list_snapshots()
-    with pytest.raises(RepoError):                                 # khong tin CA cua server
+    with pytest.raises(RepoError):  # khong tin CA cua server
         http(s.url, cert=str(pki / "cli.pem"), key=str(pki / "cli.key"), retries=0).list_snapshots()
     c = http(s.url, cert=str(pki / "cli.pem"), key=str(pki / "cli.key"), ca=str(pki / "ca.pem"))
     src = tmp_path / "nho"
