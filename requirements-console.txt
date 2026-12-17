@@ -1,0 +1,5 @@
+# App quan tri desktop (Backup Console) - cai tren may cua quan tri vien
+# python -m pip install -r requirements-console.txt
+-r requirements.txt
+# PySide6 - Qt 6 cho Python (giao dien native Windows, khay he thong, HiDPI)
+PySide6==6.8.1

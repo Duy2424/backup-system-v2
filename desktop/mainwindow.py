@@ -1,0 +1,372 @@
+"""
+Cua so chinh: thanh ben navy (nhom chuc nang), vung noi dung, thanh trang thai (ket noi, viec dang chay),
+icon khay he thong (bao khi sao luu xong / that bai / co canh bao moi). Lay tong quan dinh ky de cap nhat
+huy hieu va thong bao, ke ca khi dang o man hinh khac.
+"""
+import importlib
+import logging
+import time
+
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton,
+                               QStackedWidget, QStatusBar, QSystemTrayIcon, QVBoxLayout, QWidget)
+
+from desktop import APP_NAME, fmt, icons, tasks, theme
+from desktop.widgets import Toast, label
+
+log = logging.getLogger("desktop.main")
+
+# (nhom, [(khoa, module, lop)])
+NAV = [
+    ("GIÁM SÁT", [("overview", "overview", "OverviewPage"), ("agents", "agents", "AgentsPage"),
+                  ("jobs", "jobs", "JobsPage"), ("events", "events", "EventsPage")]),
+    ("SAO LƯU & KHÔI PHỤC", [("backup", "backup", "BackupPage"), ("backups", "backups", "BackupsPage"),
+                             ("schedules", "schedules", "SchedulesPage")]),
+    ("HẠ TẦNG", [("kho", "kho", "KhoPage"), ("cloud", "cloud", "CloudPage"), ("network", "network", "NetworkPage")]),
+    ("HỆ THỐNG", [("settings", "settings", "SettingsPage")]),
+]
+POLL_MS = 4000
+
+
+class NavButton(QPushButton):
+    def __init__(self, text, icon_name):
+        super().__init__(text.replace("&", "&&"))  # "&" la phim tat trong nhan nut Qt -> hien dung ky tu &
+        self.setObjectName("navButton")
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setIcon(icons.icon(icon_name, theme.color("side-ink"), 18, active_color="#ffffff"))
+        self.setIconSize(QSize(18, 18))
+        self.setMinimumHeight(38)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 10, 0)
+        lay.addStretch(1)
+        self.badge = QLabel("")
+        self.badge.setObjectName("navBadge")
+        self.badge.setAlignment(Qt.AlignCenter)
+        self.badge.setMinimumWidth(18)
+        self.badge.hide()
+        lay.addWidget(self.badge)
+
+    def set_badge(self, n, tip=""):
+        self.badge.setText(str(n) if n else "")
+        self.badge.setVisible(bool(n))
+        self.badge.setToolTip(tip)
+
+
+class MainWindow(QMainWindow):
+    overview_changed = Signal(dict)
+    auth_lost = Signal()
+
+    def __init__(self, api, controller=None):
+        super().__init__()
+        self.api = api
+        self.controller = controller
+        self.overview = None
+        self.pages, self.buttons, self.page_cls = {}, {}, {}
+        self._job_states, self._last_event_id, self._first_poll = {}, None, True
+        self._online = None
+        self.setWindowTitle(f"{APP_NAME} - {api.host}")
+        self.setWindowIcon(icons.app_icon())
+        self.resize(1360, 860)
+        self.setMinimumSize(1100, 680)
+        api.on_auth_lost = self.auth_lost.emit  # goi tu luong nen -> signal ve luong giao dien
+        self.auth_lost.connect(self._on_auth_lost, Qt.QueuedConnection)
+
+        central = QWidget()
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_sidebar())
+        self.stack = QStackedWidget()
+        root.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
+        self._build_statusbar()
+        self._build_tray()
+
+        for i, key in enumerate([k for _, items in NAV for k, _, _ in items if k in self.buttons][:9], 1):
+            QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda k=key: self.navigate(k))
+            self.buttons[key].setToolTip(f"Ctrl+{i}")
+        QShortcut(QKeySequence("F5"), self, activated=self.refresh_current)
+        # Ctrl+N: sao luu ngay (viec hay lam nhat), Ctrl+F: o tim / loc cua trang dang mo (neu co)
+        if "backup" in self.buttons:
+            QShortcut(QKeySequence.New, self, activated=lambda: self.navigate("backup"))
+        QShortcut(QKeySequence.Find, self, activated=self._focus_filter)
+
+        self._poll_timer = QTimer(self, timeout=self.poll, interval=POLL_MS)
+        self._poll_timer.start()
+        self._clock = QTimer(self, timeout=self._update_age, interval=1000)
+        self._clock.start()
+        self._last_ok = None
+        self.poll()
+        self.navigate("overview")
+
+    # --- thanh ben
+    def _build_sidebar(self):
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(240)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(10, 16, 10, 12)
+        v.setSpacing(2)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(8, 0, 0, 0)
+        logo = QLabel()
+        logo.setPixmap(icons.app_icon().pixmap(34, 34))
+        brand.addWidget(logo)
+        bt = QVBoxLayout()
+        bt.setSpacing(0)
+        bt.addWidget(label(APP_NAME, "brandTitle"))
+        srv = (self.api.session_info or {}).get("server") or {}
+        self.brand_sub = label(srv.get("hostname") or self.api.host, "brandSub")
+        self.brand_sub.setToolTip(f"Server: {self.api.base}")
+        bt.addWidget(self.brand_sub)
+        brand.addLayout(bt, 1)
+        v.addLayout(brand)
+        v.addSpacing(10)
+
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        for gname, items in NAV:
+            visible = []
+            for key, mod, cls in items:
+                pc = getattr(importlib.import_module(f"desktop.pages.{mod}"), cls)
+                if pc.admin_only and not self.api.is_admin:
+                    continue
+                visible.append((key, pc))
+            if not visible:
+                continue
+            v.addWidget(label(gname, "navGroup"))
+            for key, pc in visible:
+                b = NavButton(pc.title, pc.icon)
+                b.clicked.connect(lambda _c=False, k=key: self.navigate(k))
+                self.group.addButton(b)
+                v.addWidget(b)
+                self.buttons[key], self.page_cls[key] = b, pc
+        v.addStretch(1)
+
+        foot = QWidget()
+        foot.setObjectName("sideFoot")
+        fl = QVBoxLayout(foot)
+        fl.setContentsMargins(8, 10, 4, 0)
+        fl.setSpacing(2)
+        u = self.api.user
+        fl.addWidget(label(u.get("username", "?"), "sideUser"))
+        fl.addWidget(label("Quản trị viên" if u.get("role") == "admin" else "Người dùng", "sideRole"))
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 8, 0, 0)
+        out = QPushButton("Đăng xuất")
+        out.setIcon(icons.icon("logout", theme.color("side-ink"), 16))
+        out.setCursor(Qt.PointingHandCursor)
+        out.clicked.connect(self.logout)
+        row.addWidget(out)
+        row.addStretch(1)
+        fl.addLayout(row)
+        v.addWidget(foot)
+        return side
+
+    def _build_statusbar(self):
+        sb = QStatusBar()
+        sb.setSizeGripEnabled(False)
+        self.setStatusBar(sb)
+        self.conn_icon = QLabel()
+        self.conn_text = QLabel("Đang kết nối…")
+        sb.addWidget(self.conn_icon)
+        sb.addWidget(self.conn_text)
+        self.jobs_text = QLabel("")
+        sb.addWidget(self.jobs_text)
+        self.age_text = QLabel("")
+        self.age_text.setMinimumWidth(self.age_text.fontMetrics().horizontalAdvance("Cập nhật 9999 giây trước") + 16)
+        self.age_text.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        sb.addPermanentWidget(self.age_text)
+        srv = (self.api.session_info or {}).get("server") or {}
+        sb.addPermanentWidget(QLabel(f"{self.api.base}  ·  server {srv.get('version') or (self.api.session_info or {}).get('version', '?')}"))
+
+    def _build_tray(self):
+        self.tray = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.tray = QSystemTrayIcon(icons.app_icon(), self)
+        self.tray.setToolTip(f"{APP_NAME} - {self.api.host}")
+        m = QMenu()
+        m.addAction(QAction("Mở cửa sổ", self, triggered=self._show_from_tray))
+        m.addSeparator()
+        m.addAction(QAction("Thoát", self, triggered=self.close))
+        self.tray.setContextMenu(m)
+        self.tray.activated.connect(lambda r: self._show_from_tray() if r == QSystemTrayIcon.Trigger else None)
+        self.tray.messageClicked.connect(self._show_from_tray)
+        self.tray.show()
+
+    def _show_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def notify_tray(self, title, text, kind="info"):
+        if self.tray and not self.isActiveWindow():
+            ic = {"err": QSystemTrayIcon.Critical, "warn": QSystemTrayIcon.Warning}.get(kind, QSystemTrayIcon.Information)
+            self.tray.showMessage(title, text, ic, 8000)
+
+    # --- dieu huong
+    def navigate(self, key, **kw):
+        if key not in self.page_cls:
+            return
+        cur = self.stack.currentWidget()
+        page = self.pages.get(key)
+        if page is None:
+            page = self.page_cls[key](self)
+            self.pages[key] = page
+            self.stack.addWidget(page)
+            self.overview_changed.connect(page.on_overview)
+            if self.overview:
+                page.on_overview(self.overview)
+        if cur is not None and cur is not page and hasattr(cur, "deactivate"):
+            cur.deactivate()
+        self.stack.setCurrentWidget(page)
+        self.buttons[key].setChecked(True)
+        if kw:
+            page.open_with(**kw)
+        page.activate()
+
+    def _focus_filter(self):
+        box = getattr(self.stack.currentWidget(), "f_text", None)
+        if box is not None:
+            box.setFocus()
+            box.selectAll()
+
+    def refresh_current(self):
+        p = self.stack.currentWidget()
+        if p is not None:
+            p.refresh()
+        self.poll()
+
+    # --- lay tong quan dinh ky
+    def poll(self):
+        if getattr(self, "_polling", False):
+            return
+        self._polling = True
+        tasks.run(lambda: self.api.get("/api/ui/overview", timeout=12), self._on_overview, self._on_poll_err, owner=self)
+
+    def _on_poll_err(self, e):
+        self._polling = False
+        if getattr(e, "status", None) == 401:
+            return
+        self._set_online(False, str(e))
+
+    def _on_overview(self, d):
+        self._polling = False
+        self._set_online(True)
+        self.overview = d
+        self._last_ok = time.monotonic()
+        active = d.get("active_jobs") or []
+        self.jobs_text.setText(f"·  Đang chạy {len(active)} tác vụ" if active else "·  Không có tác vụ đang chạy")
+        if "jobs" in self.buttons:
+            self.buttons["jobs"].set_badge(len(active), "Tác vụ đang chờ / đang chạy")
+        if "events" in self.buttons:
+            self.buttons["events"].set_badge(d.get("alerts_open") or 0, "Cảnh báo chưa xác nhận")
+        self._detect_changes(d)
+        self.overview_changed.emit(d)
+
+    def _detect_changes(self, d):
+        jobs = {j["id"]: j for j in (d.get("jobs") or []) + (d.get("active_jobs") or [])}
+        if not self._first_poll:
+            for jid, j in jobs.items():
+                old = self._job_states.get(jid)
+                if old in ("pending", "running") and j["status"] in ("completed", "failed", "cancelled"):
+                    ok = j["status"] == "completed"
+                    title = f"{fmt.job_title(j)} - {fmt.JOB_STATUS.get(j['status'], (j['status'],))[0]}"
+                    text = f"{fmt.job_machine(j)}: {j.get('message') or ''}"[:240]
+                    kind = "ok" if ok else ("err" if j["status"] == "failed" else "info")
+                    from desktop.widgets import toast
+                    toast(f"{title}\n{text}", kind, 7000)
+                    self.notify_tray(title, text, "info" if ok else "err")
+        self._job_states.update({jid: j["status"] for jid, j in jobs.items()})
+        evs = d.get("events") or []
+        top = max((e["id"] for e in evs), default=None)
+        if not self._first_poll and top and self._last_event_id and top > self._last_event_id:
+            for e in sorted((e for e in evs if e["id"] > self._last_event_id), key=lambda e: e["id"]):
+                if e.get("level") in ("err", "warn"):
+                    self.notify_tray(e.get("title", "Cảnh báo"), (e.get("message") or "")[:240], e["level"])
+        if top:
+            self._last_event_id = max(top, self._last_event_id or 0)
+        self._first_poll = False
+
+    def _set_online(self, ok, why=""):
+        if ok == self._online and ok:
+            return
+        self._online = ok
+        col = theme.color("ok" if ok else "err")
+        self.conn_icon.setPixmap(icons.pixmap("ok" if ok else "err", col, 14))
+        self.conn_text.setText(f"Đã kết nối {self.api.host}" if ok else f"Mất kết nối: {why}")
+        self.conn_text.setToolTip(why)
+        if not ok:
+            self.age_text.setText("")
+
+    def _update_age(self):
+        if self._online and self._last_ok:
+            s = int(time.monotonic() - self._last_ok)
+            self.age_text.setText("Cập nhật vừa xong" if s < 3 else f"Cập nhật {s} giây trước")
+
+    # --- thong bao noi
+    def _restack_toasts(self):
+        ts = [c for c in self.children() if isinstance(c, Toast) and c.isVisible()]
+        y = self.height() - self.statusBar().height() - 16
+        for t in reversed(ts):
+            t.adjustSize()
+            w = min(460, max(300, t.sizeHint().width()))
+            t.resize(w, t.sizeHint().height())
+            y -= t.height()
+            t.move(self.width() - w - 20, y)
+            t.raise_()
+            y -= 10
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._restack_toasts()
+
+    # --- phien
+    def _on_auth_lost(self):
+        if getattr(self, "_relogin", False):
+            return
+        self._relogin = True
+        self._poll_timer.stop()
+        from desktop.login import LoginDialog
+        dlg = LoginDialog(self, message="Phiên đăng nhập đã hết hạn - đăng nhập lại để tiếp tục.",
+                          server=self.api.base, username=self.api.user.get("username"))
+        if dlg.exec() and dlg.api:
+            if dlg.api.user.get("id") != self.api.user.get("id") and self.controller:
+                self._relogin = False
+                self.controller.restart(dlg.api)
+                return
+            self.api.jar.clear()
+            self.api.jar.update(dlg.api.jar)
+            self.api.csrf, self.api.session_info = dlg.api.csrf, dlg.api.session_info
+            self._relogin = False
+            self._poll_timer.start()
+            self.refresh_current()
+        else:
+            self._relogin = False
+            self.close()
+
+    def logout(self):
+        from desktop.widgets import confirm
+        if not confirm(self, "Đăng xuất", f"Đăng xuất khỏi {self.api.host}?", confirm_label="Đăng xuất"):
+            return
+        self._poll_timer.stop()
+        api = self.api
+        tasks.run(api.logout)
+        if self.controller:
+            self.controller.logout(self)
+        else:
+            self.close()
+
+    def closeEvent(self, e):
+        self._poll_timer.stop()
+        for p in self.pages.values():
+            p.deactivate()
+        if self.tray:
+            self.tray.hide()
+        super().closeEvent(e)
+        if not getattr(self, "_replacing", False):  # nguoi dung dong cua so = thoat app
+            from PySide6.QtWidgets import QApplication
+            QApplication.quit()

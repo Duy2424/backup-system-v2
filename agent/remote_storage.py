@@ -4,6 +4,8 @@ import logging
 
 import requests
 
+from shared import config
+
 log = logging.getLogger("agent.storage")
 
 
@@ -12,12 +14,18 @@ class StorageError(RuntimeError):
 
 
 class RemoteStorageClient:
-    def __init__(self, server_url, token, timeout=(10, 300)):
+    def __init__(self, server_url, token=None, timeout=(10, 300), headers=None):
+        """headers: header xac thuc cua may (X-Agent-Id/X-Agent-Key); khong co thi dung token tai khoan."""
         self.server_url = server_url.rstrip("/")
         self.token = token
         self.timeout = timeout
         self.session = requests.Session()
-        self.session.headers["X-Auth-Token"] = token
+        if headers:
+            self.session.headers.update(headers)
+        elif token:
+            self.session.headers["X-Auth-Token"] = token
+        if config.SERVER_CA:
+            self.session.verify = False if config.SERVER_CA == "0" else config.SERVER_CA
 
     def _url(self, path):
         return f"{self.server_url}{path}"

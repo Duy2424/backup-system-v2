@@ -6,8 +6,10 @@ TelegramPoller nhan nut bam de xac nhan su kien; /start hoac /id tra ve chat id.
 import html
 import json
 import logging
+import queue
 import re
 import threading
+import time
 from datetime import datetime
 
 import requests
@@ -33,14 +35,20 @@ def settings():
 
 
 def telegram(method, token, http_timeout=15, **params):
-    r = requests.post(API.format(token=token, method=method), json=params, timeout=http_timeout)
-    try:
-        d = r.json()
-    except ValueError:
-        raise RuntimeError(f"Telegram trả về HTTP {r.status_code}") from None
-    if not d.get("ok"):
-        raise RuntimeError(d.get("description") or f"HTTP {r.status_code}")
-    return d["result"]
+    for attempt in (0, 1):
+        r = requests.post(API.format(token=token, method=method), json=params, timeout=http_timeout)
+        try:
+            d = r.json()
+        except ValueError:
+            raise RuntimeError(f"Telegram trả về HTTP {r.status_code}") from None
+        if r.status_code == 429 and attempt == 0:  # gui qua nhanh: Telegram bao cho N giay roi gui lai 1 lan
+            wait = (d.get("parameters") or {}).get("retry_after") or 3
+            if wait <= 60:
+                time.sleep(wait)
+                continue
+        if not d.get("ok"):
+            raise RuntimeError(d.get("description") or f"HTTP {r.status_code}")
+        return d["result"]
 
 
 def _time(iso):
@@ -93,6 +101,116 @@ def last_error():
     return LAST_ERROR
 
 
+IMPORTANT = ("warn", "err")
+
+
+def send_digest(evs, title=None):
+    """Nhieu su kien mot luc -> 1 tin tom tat (khong nut; xac nhan trong app). Tra ve message_id hoac None."""
+    global LAST_ERROR
+    s = settings()
+    if not (s["token"] and s["chat_id"]) or not s["enabled"]:
+        return None
+    evs = [e for e in evs if s["notify_ok"] or e["level"] in IMPORTANT]
+    if not evs:
+        return None
+    bad = sum(1 for e in evs if e["level"] in IMPORTANT)
+    head = title or (f"{len(evs)} sự kiện" + (f" ({bad} cảnh báo / lỗi)" if bad else ""))
+    lines = [f"{ICON.get(e['level'], '')} {html.escape(e['title'])}" for e in evs[:15]]
+    if len(evs) > 15:
+        lines.append(f"… và {len(evs) - 15} sự kiện khác - xem trong app quản trị")
+    text = f"{ICON['warn'] if bad else ICON['info']} <b>{html.escape(head)}</b>\n" + "\n".join(lines)
+    try:
+        m = telegram("sendMessage", s["token"], chat_id=s["chat_id"], text=text[:4000], parse_mode="HTML")
+        LAST_ERROR = ""
+        return m["message_id"]
+    except (requests.RequestException, RuntimeError) as e:
+        LAST_ERROR = str(e)
+        log.warning("Không gửi được tin tóm tắt Telegram (%d sự kiện): %s", len(evs), e)
+        return None
+
+
+class Sender(threading.Thread):
+    """Mot luong gui Telegram tuan tu, dung nhip (Telegram: ~1 tin/giay moi chat, ~20 tin/phut moi nhom).
+    Truoc day moi su kien 1 luong -> tram may cung xong viec = tram tin cung luc, Telegram chan (429), canh bao
+    loi bi chim. Gio: it su kien -> gui tung tin co nut; bao su kien -> canh bao / loi van gui rieng (toi da
+    MAX_EACH tin), phan con lai gop thanh 1 tin tom tat."""
+    GAP = 1.1        # giay giua 2 tin
+    GATHER = 0.5     # giay gom cac su kien den sat nhau
+    BURST = 5        # <= BURST su kien mot dot: gui tung tin
+    MAX_EACH = 10    # bao su kien: toi da chung nay canh bao / loi gui rieng
+
+    def __init__(self, send=None, digest=None):
+        super().__init__(name="telegram-send", daemon=True)
+        self.q = queue.Queue(maxsize=5000)
+        self._send, self._digest = send or send_event, digest or send_digest
+        self._last = 0.0
+        self.dropped = 0
+
+    def put(self, ev, buttons=True):
+        try:
+            self.q.put_nowait((ev, buttons, str(config.DB_PATH)))
+        except queue.Full:
+            self.dropped += 1
+            if self.dropped % 100 == 1:
+                log.warning("Hàng đợi Telegram đầy - bỏ %d sự kiện (vẫn có trong app)", self.dropped)
+
+    def _pace(self):
+        wait = self._last + self.GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self._last = time.monotonic()
+
+    def drain(self):
+        items = [self.q.get()]
+        time.sleep(self.GATHER)
+        while True:
+            try:
+                items.append(self.q.get_nowait())
+            except queue.Empty:
+                break
+        db = str(config.DB_PATH)  # su kien cua CSDL khac (chi xay ra khi test doi CSDL) -> bo
+        return [(ev, buttons) for ev, buttons, path in items if path == db]
+
+    def flush(self, items):
+        if len(items) <= self.BURST:
+            each, rest = items, []
+        else:
+            imp = [x for x in items if x[0]["level"] in IMPORTANT]
+            each = imp[:self.MAX_EACH]
+            rest = [x[0] for x in items if x not in each]
+        for ev, buttons in each:
+            self._pace()
+            try:
+                self._send(ev, buttons)
+            except Exception:  # noqa: BLE001 - luong gui khong duoc chet
+                log.exception("Gửi Telegram lỗi")
+        if rest:
+            self._pace()
+            try:
+                self._digest(rest)
+            except Exception:  # noqa: BLE001
+                log.exception("Gửi tin tóm tắt Telegram lỗi")
+
+    def run(self):
+        while True:
+            items = self.drain()
+            if items:
+                self.flush(items)
+
+
+_sender = None
+_sender_lock = threading.Lock()
+
+
+def sender():
+    global _sender
+    with _sender_lock:
+        if _sender is None or not _sender.is_alive():
+            _sender = Sender()
+            _sender.start()
+    return _sender
+
+
 def after_web_ack(ev):
     """Quan tri xac nhan tren web -> sua tin Telegram tuong ung (bo 2 nut, ghi ket qua)."""
     if not ev.get("telegram_msg_id"):
@@ -119,7 +237,7 @@ def notify(kind, title, message="", level="info", user_id=None, data=None, butto
     if SYNC:
         send_event(ev, buttons)
     else:
-        threading.Thread(target=send_event, args=(ev, buttons), daemon=True, name="telegram-send").start()
+        sender().put(ev, buttons)
     return ev
 
 

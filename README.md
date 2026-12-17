@@ -11,23 +11,30 @@ nhiều thời gian nhất khi dựng lại một máy chủ.
 
 | Thành phần | Chạy ở đâu | Làm gì |
 |---|---|---|
-| `server/` | PC giữ dữ liệu, cổng 5000 | Web điều khiển, API cho agent, lịch sao lưu, theo dõi RPO, thông báo |
-| `agent/` | Máy cần bảo vệ | Nhận việc từ server, chép file, chụp và áp lại cấu hình mạng |
-| `kho/` | PC giữ dữ liệu, cổng 8080 | API kho v2, chỉ cho thêm: không có lệnh xoá, không ghi đè |
+| `desktop/` | Máy của quản trị viên | **App quản trị Backup Console** (PySide6/Qt): giám sát, sao lưu, khôi phục, quản lý máy, cloud |
+| `server/` | Máy chủ, cổng 5000 | API cho app và agent, giao việc theo từng máy, lịch, RPO, thông báo, đẩy kho lên cloud |
+| `agent/` | Từng máy cần bảo vệ | Tự đăng ký, nhận việc của đúng máy mình, sao lưu file và cấu hình Windows, khôi phục |
+| `kho/` | Máy chủ, cổng 8080 (chỉ nghe nội bộ) | API kho v2, chỉ cho thêm: không có lệnh xoá, không ghi đè |
 | `core/` | Dùng chung | Chia mẩu, khử trùng lặp, mã hoá, cổng chặn bất thường |
+| Cloud S3 | AWS S3 / Backblaze B2 / Wasabi / MinIO | Bản sao bất biến của kho (Object Lock): không ai xoá được trước hạn |
 
-Trình duyệt chỉ cần mở `http://<IP server>:5000`. Giao diện web không cần build và không tải gì từ Internet.
+Giao diện web cũ (`http://<server>:5000`) vẫn chạy được, nhưng công cụ chính là app desktop.
 
 ## Luồng hoạt động
 
 ```
- Trình duyệt ──HTTP──► server ◄── hỏi việc vài giây/lần ── agent ──► nơi lưu bản chép file (ổ khác, ổ mạng)
-                         │                                  │
-                         └──── đọc thống kê ────► kho v2 ◄──┘  cấu hình hệ thống, đã mã hoá
+                       Tailscale / VPN (mã hoá WireGuard, không mở cổng ra Internet)
+ App quản trị ──HTTPS/HTTP──► SERVER :5000 ◄──── long-poll việc + kênh điều khiển ──── agent máy 1, 2, ... N
+ (Backup Console)               │   ▲                                                    │  khoá riêng từng máy
+                                │   └──────── kho qua server (/api/kho) ◄────────────────┘  (dữ liệu đã mã hoá)
+                                ▼
+                           kho v2 :8080 ──── đẩy hằng ngày, chỉ thêm ────► S3 + Object Lock (COMPLIANCE, N ngày)
 ```
 
-**1. Giao việc.** Người dùng bấm Sao lưu trên web, server ghi một job vào CSDL. Agent hỏi server vài giây một lần,
-nhận job của đúng tài khoản sở hữu token, làm xong thì báo tiến độ và kết quả lên server.
+**1. Giao việc theo từng máy.** Mỗi agent tự đăng ký lần đầu bằng token tài khoản và nhận một **khoá riêng của máy**
+(server chỉ giữ SHA-256 của khoá). Quản trị viên khoá hoặc gỡ một máy mà các máy khác không bị ảnh hưởng. Mỗi tác vụ
+ghi rõ máy đích; agent giữ một kết nối long-poll nên việc xuống máy gần như tức thì. Agent không mở cổng nào: app duyệt
+thư mục hay xem thông tin máy trạm qua **kênh điều khiển ngược** (server → agent), chạy được qua NAT và Tailscale.
 
 **2. Sao lưu file.** Agent chép nguyên file và thư mục ra nơi người dùng chọn. Trước khi chép, cổng chặn so danh sách
 file với lần chép thành công trước. Có dấu hiệu ransomware thì job dừng ngay và bản sao cũ giữ nguyên. Khi chép,
@@ -55,22 +62,140 @@ khác; file thừa (ví dụ file `.locked` do ransomware tạo) chỉ bị xoá
 khi kho nhận và khi khôi phục, nên sửa 1 byte trong kho cũng bị phát hiện.
 
 **7. Theo dõi.** Trang Tổng quan cho biết RPO, tức tuổi của bản sao lưu thành công gần nhất: xanh khi trong mục tiêu
-24 giờ, vàng khi trễ hoặc lần gần nhất thất bại, đỏ khi quá hạn. Sự kiện quan trọng hiện ở mục Thông báo, có nút xác
-nhận Bình thường / Sự cố, và được gửi qua Telegram nếu đã cấu hình bot.
+24 giờ, vàng khi trễ hoặc lần gần nhất thất bại, đỏ khi quá hạn, tính riêng cho **từng máy**. Sự kiện quan trọng hiện
+ở mục Cảnh báo, có nút xác nhận Bình thường / Sự cố, hiện thông báo ở khay hệ thống và gửi Telegram nếu đã cấu hình bot.
+
+**8. Cloud bất biến.** Server đẩy kho lên S3 có Object Lock: chỉ đẩy file mới (kho chỉ thêm nên file cũ không đổi),
+snapshot đẩy sau cùng, mỗi file kiểm MD5 khi tải lên. Chế độ COMPLIANCE khiến cả tài khoản root của cloud cũng không xoá
+hay sửa được trước hạn giữ. Nút "Thử xoá bản đang khoá" chứng minh điều đó: cloud phải trả lỗi từ chối. Khi mất trắng
+máy chủ, "Khôi phục từ cloud" tải kho về, kiểm SHA-256 từng pack rồi khôi phục như bình thường.
 
 ## Cài đặt
 
 Cần Windows 10/11 hoặc Windows Server và Python 3.11.
 
 ```bat
-install.bat
+install.bat            rem máy chủ / máy trạm (server + agent)
+install.bat console    rem máy quản trị: thêm app desktop
+install.bat dev        rem máy phát triển: thêm moto (S3 giả lập) và PyInstaller
 ```
 
-`install.bat` tạo `.venv` và cài thư viện trong `requirements.txt`. Máy không có Internet thì chạy
-`download_wheels.bat` ở máy có mạng rồi chép thư mục `wheels\` sang.
+`install.bat` tạo `.venv` và cài thư viện theo vai trò (`requirements.txt`, `requirements-console.txt`,
+`requirements-dev.txt`). Máy không có Internet: chạy `download_wheels.bat <vai trò>` ở máy có mạng rồi chép `wheels\`
+sang. Đặt `NO_PAUSE=1` để hai file không dừng chờ phím khi gọi từ script khác.
 
-Chạy thủ công: `server\start_server.bat`, `kho\start_kho.bat`, rồi `agent\start_agent.bat` bằng quyền Administrator
-(khôi phục IP và tường lửa cần quyền này). Token cho agent lấy ở trang Cài đặt trên web.
+## Triển khai trong doanh nghiệp (nhiều máy, không dùng localhost)
+
+1. **Mạng.** Cài [Tailscale](https://tailscale.com) trên máy chủ và mọi máy trạm, đăng nhập cùng một tailnet. Mỗi máy
+   có IP `100.x.y.z` và tên MagicDNS cố định, kết nối mã hoá đầu-cuối, không cần mở cổng trên router. VPN công ty hoặc
+   cùng mạng LAN cũng dùng được.
+2. **Máy chủ** (PowerShell quyền Administrator, tại thư mục mã nguồn):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://may-chu.tailnet-abc.ts.net:5000
+   ```
+
+   Server chạy nền bằng SYSTEM khi máy khởi động, tự chạy lại khi lỗi. Tường lửa chỉ mở cổng 5000 cho dải Tailscale
+   `100.64.0.0/10` (thêm `-AllowLan` để mở cho mạng LAN). `-PublicUrl` là địa chỉ máy trạm dùng để tới server;
+   script từ chối `localhost` / `127.0.0.1`. Kho chạy kèm theo `kho\start_kho.bat` (chỉ nghe 127.0.0.1, agent đi
+   qua server). Mật khẩu admin lần đầu nằm ở `instance\admin_password.txt`.
+3. **App quản trị** trên máy của quản trị viên: `desktop\start_console.bat` (hoặc `BackupConsole.exe`), nhập địa chỉ
+   server, đăng nhập. Muốn dùng HTTPS với chứng chỉ riêng của công ty thì tick "CA tự ký" và chọn file CA.
+4. **Thêm máy trạm.** Trong app: Máy trạm → Thêm máy. Hộp thoại gợi ý địa chỉ server (ưu tiên Tailscale, cảnh báo nếu là
+   loopback) và sinh sẵn cấu hình. Trên máy trạm (Administrator):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\agent\cai_dat_agent.ps1 -ServerUrl http://may-chu.tailnet-abc.ts.net:5000 -Token <token>
+   ```
+
+   Agent chạy nền bằng SYSTEM khi máy khởi động (không cần ai đăng nhập), tự đăng ký và hiện trong app sau vài giây.
+   File mật khẩu kho (`V2_PASSWORD_FILE`) được khoá quyền chỉ SYSTEM + Administrators đọc.
+5. **Cloud.** Trong app: Cloud bất biến → nhập endpoint S3, bucket, access key → Tạo bucket (bật Object Lock) → chọn
+   COMPLIANCE và số ngày giữ → bật đẩy hằng ngày → Thử xoá bản đang khoá để kiểm chứng. Demo không cần tài khoản cloud:
+   chạy MinIO trên một máy trong tailnet (`minio server D:\minio-data`), endpoint `http://<IP Tailscale>:9000`, tick
+   Path-style.
+
+Đóng gói `.exe` để chép sang máy không cài Python (cần `install.bat dev`): `deploy\build_desktop.ps1`, thêm
+`-Agent` để đóng gói cả agent. Kết quả là `dist\BackupConsole\` (khoảng 120 MB) và `dist\BackupAgent\` (khoảng 30 MB); chép
+nguyên thư mục. Kiểm tra bản đóng gói: `BackupConsole.exe --selftest kiem_tra.png --server http://<server>:5000`
+(mã thoát 0 là đạt, chi tiết trong `%APPDATA%\BackupSystem\Backup Console\logs\console.log`). Trên máy trạm, agent
+đóng gói đọc `agent\agent_config.txt` nằm cạnh `BackupAgent.exe`; cài dịch vụ bằng
+`deploy\agent\cai_dat_agent.ps1 -Exe <thư mục>\BackupAgent.exe -RepoDir <thư mục>`.
+
+Chạy thủ công để thử: `server\start_server.bat`, `kho\start_kho.bat`, `agent\start_agent.bat` (Administrator),
+`desktop\start_console.bat`.
+
+Phím tắt trong app: `Ctrl+1`…`Ctrl+9` chuyển màn hình theo thứ tự thanh bên, `Ctrl+N` mở Sao lưu ngay, `Ctrl+F` tới ô
+tìm của màn hình đang mở, `F5` làm mới. Bấm vào một tác vụ sao lưu đã xong → "Xem bản sao lưu" mở đúng bản đó; bấm một
+sự kiện ở Tổng quan mở đúng sự kiện đó (bỏ lọc nếu đang giấu nó).
+
+## Sức chứa và kiểm thử áp lực
+
+Server chạy một tiến trình (waitress, SQLite WAL). Agent bản này lúc rảnh giữ đúng một kết nối tới server: một
+long-poll vừa nhận việc vừa làm kênh điều khiển. Agent bản cũ giữ hai kết nối.
+
+| | Windows | Linux |
+|---|---|---|
+| Kết nối TCP tối đa (`BACKUP_CONNECTION_LIMIT`) | 480, vì `select()` của Python chỉ nhận 512 socket | 2000, dùng `poll()` |
+| Long-poll giữ cùng lúc | 240 (nửa số kết nối) | 448 |
+| Luồng xử lý (`BACKUP_THREADS`) | 512 | 512 |
+
+Khi vượt ngưỡng long-poll, server trả lời ngay `503` kèm `Retry-After` (vẫn giao việc hoặc lệnh điều khiển đang chờ,
+nếu có). Máy đó chuyển sang hỏi ngắn 2–6 giây một lần: nhận việc chậm hơn vài giây chứ không bị bỏ. Báo cáo quan trọng
+(sao lưu xong, trạng thái cuối) được agent gửi lại khi server quá tải hoặc mất kết nối; server bỏ qua lần gửi trùng.
+
+Server tính độ đông theo cả số long-poll lẫn tổng kết nối đang mở. Khi đông, agent đang chạy việc báo tiến độ thưa hơn,
+hỏi kênh điều khiển 5 giây một lần thay vì giữ long-poll, và gửi kèm `Connection: close` để server đóng kết nối ngay
+sau khi trả lời. Nếu để agent tự đóng thì server chỉ dọn socket khi luồng I/O của nó rảnh; lúc đo 200 máy có tới
+khoảng 260 kết nối đã đóng phía agent vẫn chiếm chỗ của server, đủ để server chạm trần 480 kết nối. Các lệnh ghi
+SQLite xếp hàng trên một khoá trong tiến trình: người trước commit xong thì người sau chạy ngay. Nếu để SQLite tự chờ,
+luồng bị chặn ngủ từng nhịp 1 đến 100 ms dù khoá đã nhả. Trên máy đo, cách này cho số lệnh ghi mỗi giây cao gấp 3 đến 9
+lần.
+
+Kết quả `bench\ap_luc.py` trên một máy Windows 11 (server, máy trạm giả lập và app giả lập chạy chung máy): 2.000 tác vụ
+sao lưu tạo dồn trong 55–75 giây, 5 app quản trị làm mới liên tục, lệnh điều khiển dồn dập. "Giao việc" tính từ lúc
+app gửi lệnh tạo tới lúc máy trạm nhận việc.
+
+| Số máy | Tác vụ xong | Trùng / nhầm máy / mất | Xong hết sau | Giao việc p50 / p99 | Báo cáo phải gửi lại | Lỗi trong log server | Chạm trần kết nối | RAM server |
+|---|---|---|---|---|---|---|---|---|
+| 200 | 2.000 / 2.000 | 0 / 0 / 0 | 55 giây (37 tác vụ/giây) | 42 ms / 0,18 giây | 0 | 0 | không | 281 MB |
+| 300 | 2.000 / 2.000 | 0 / 0 / 0 | 76 giây (26 tác vụ/giây) | 33 ms / 5,0 giây | 37 | 0 | có, lúc cao điểm | 271 MB |
+
+"Lỗi trong log server" gồm traceback và `database is locked`. Ở 200 máy server giao việc kịp tốc độ app tạo việc. Ở 300
+máy server Windows đã bão hoà: tiến trình dùng hết một nhân CPU (giới hạn GIL của Python), luồng I/O dọn socket chậm
+nên lúc cao điểm vẫn chạm trần 480 kết nối. 37 báo cáo "sao lưu xong" bị từ chối kết nối và agent gửi lại được hết;
+không việc nào bị mất hay trùng.
+
+So với trước:
+
+| Lần đo | Kết quả |
+|---|---|
+| Trước đợt tối ưu chịu tải | 30 máy chỉ đạt 5 tác vụ/giây, có lỗi `database is locked`, mất một tác vụ. 200 máy thì server hết 100 kết nối và máy trạm bị từ chối kết nối khoảng 7 phút |
+| Trước khoá ghi SQLite và `Connection: close` | 200 máy xong sau 101 giây (20 tác vụ/giây), giao việc p99 43 giây, chạm trần kết nối; 300 máy 11 tác vụ/giây |
+
+Khuyến nghị: tối đa khoảng 250 máy cho một server Windows. Nhiều hơn thì chạy server trên Linux, hoặc mỗi chi nhánh một
+server.
+
+App quản trị với 300 máy và 5.000 bản sao lưu (`bench\app_muot.py`; server và một tiến trình ghi 3 bản sao lưu mới
+mỗi 2 giây chạy riêng, như triển khai thật). "Đứng hình" là khoảng lâu nhất giao diện không phản hồi:
+
+| Thao tác | Đứng hình lâu nhất | Trước khi tối ưu |
+|---|---|---|
+| Mở trang Tổng quan / Máy trạm / Bản sao lưu / Tác vụ / Sự kiện | 17 / 65 / 100 / 73 / 37 ms | Máy trạm 528 ms |
+| Bản sao lưu tự làm mới khi có bản mới (500 dòng) | 52 ms | 724 ms |
+| Tác vụ tự làm mới | 25 ms | |
+| "Tải thêm" 500 bản (lên 1.000 dòng) | 52 ms | 975 ms |
+| Lọc theo một máy | 25 ms | |
+
+Bảng tự vẽ nhãn trạng thái và thanh tiến độ (không tạo widget cho từng ô), khi làm mới chỉ vẽ lại dòng đổi, đo độ rộng
+cột một lần sau cả đợt cập nhật (trước đó bảng 500 dòng đang hiện mất khoảng 25 giây để vẽ lại) và chỉ báo "đổi dòng
+chọn" một lần, nếu thật sự đổi. Bản sao lưu tải 500 bản một lần, có nút "Tải thêm". Lọc theo máy làm ở server.
+
+```powershell
+.venv\Scripts\python bench\ap_luc.py --agents 200 --jobs 2000 --rpc 200
+.venv\Scripts\python bench\ap_luc.py --agents 200 --agent-mode legacy
+.venv\Scripts\python bench\app_muot.py --machines 300 --backups 5000
+```
 
 ## Hướng dẫn demo trên một máy
 
@@ -161,20 +286,37 @@ Nếu tường lửa chưa bật lại: `netsh advfirewall set allprofiles state
 
 ## Kiểm thử
 
-```bat
-.venv\Scripts\python -m pytest -q
-.venv\Scripts\python bench\dien_tap.py k8      rem lật bit trong kho tạm, check và restore phải bắt được
+```powershell
+.\tasks.ps1 test                     # toàn bộ test (app desktop chạy offscreen)
+.\tasks.ps1 test -K "chiu_tai"       # chỉ test có tên khớp
+.\tasks.ps1 stress -Agents 200       # đo áp lực server
+.\tasks.ps1 app-bench                # đo độ mượt app với 300 máy / 5.000 bản sao lưu
+.\tasks.ps1 build -Agent             # đóng gói BackupConsole.exe + BackupAgent.exe
+.venv\Scripts\python bench\dien_tap.py k8   # lật bit trong kho tạm, check và restore phải bắt được
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) chạy toàn bộ test trên Windows mỗi lần push / pull request; gắn tag `v*`
+(hoặc bấm chạy tay ở tab Actions) thì đóng gói thêm hai file `.exe` và đính kèm vào lần chạy.
+
+`tests\test_nhieu_may.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
+kênh điều khiển, khoá / gỡ máy, nâng cấp từ agent cũ, kho qua server. `tests\test_chiu_tai.py` kiểm tra các cơ chế chịu
+tải: vượt ngưỡng long-poll, đánh thức đúng máy, báo sao lưu xong gửi trùng, phân trang, agent gửi lại, Telegram gộp
+tin. `tests\test_ra_soat_dong_thoi.py` giữ các lỗi tìm ra khi rà soát (huỷ job đúng lúc máy nhận, báo lỗi sau khi đã báo xong,
+RPO báo trùng, job vừa sao lưu file vừa cấu hình). `tests\test_desktop_bang.py` kiểm tra bảng của app làm mới từng phần
+luôn khớp với vẽ lại từ đầu; `tests\test_desktop_dieu_huong.py` chạy app thật với server: từ tác vụ mở đúng bản sao lưu
+của nó, từ Tổng quan mở đúng sự kiện. `tests\test_cloud_s3.py` chạy trên S3 giả lập
+(moto, cần `requirements-dev.txt`): Object Lock, chỉ đẩy phần mới, thử xoá bị từ chối, khôi phục thảm hoạ từ cloud.
 
 ## Cấu trúc thư mục
 
 ```
-server/        web + API (server.py), lịch, RPO, thông báo; static/ là giao diện
+desktop/       app quản trị Backup Console (PySide6): app.py khởi động, mainwindow.py, pages/ từng màn hình
+server/        API (server.py), agenthub (long-poll, kênh điều khiển), cloud.py (S3 Object Lock), lịch, RPO, thông báo
 agent/         vòng nhận việc, chép file, cổng chặn, cấu hình Windows, router
 kho/           API kho v2 chỉ cho thêm
 core/          chia mẩu, mã hoá, pack, kho, cổng chặn bất thường, CLI (python -m core)
 shared/        cấu hình, CSDL SQLite, mã hoá file .bkup
-deploy/        cài kho (Caddy mTLS, NTFS chặn xoá), cài agent, đẩy lên cloud, script demo
+deploy/        cài server / agent (SYSTEM, tường lửa), đóng gói .exe, cài kho (Caddy mTLS, NTFS chặn xoá), script demo
 scripts/       sao lưu và kiểm tra SQL Server
 bench/         đo đạc và diễn tập sự cố
 test-scripts/  .bat đổi / kiểm tra cấu hình mạng

@@ -9,8 +9,11 @@ Cau hinh chung cho server va agent. Uu tien: bien moi truong > agent/agent_confi
 """
 import os
 import platform
+import sys
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ban dong goi (PyInstaller): thu muc chua .exe dong vai thu muc goc (agent\agent_config.txt, work\, instance\ nam canh exe)
+BASE_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False)
+            else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IS_WINDOWS = platform.system() == "Windows"
 VERSION = "1.5.0"
 
@@ -45,6 +48,9 @@ SQL_BACKUP_TEMP = os.path.join(WORK_DIR, "sql_backups")
 INSTANCE_DIR = _env("BACKUP_INSTANCE_DIR", os.path.join(BASE_DIR, "instance"))
 STORAGE_DIR = _env("BACKUP_STORAGE_DIR", os.path.join(BASE_DIR, "storage"))
 DB_PATH = _env("BACKUP_DB", os.path.join(BASE_DIR, "backup_system.db"))
+DB_SYNC = _env("BACKUP_DB_SYNC", "NORMAL").upper()
+if DB_SYNC not in ("OFF", "NORMAL", "FULL", "EXTRA"):
+    DB_SYNC = "NORMAL"
 
 # ===== SERVER =====
 SERVER_HOST = _env("BACKUP_HOST", "0.0.0.0")
@@ -53,14 +59,37 @@ SECRET_KEY = _env("BACKUP_SECRET_KEY")  # None -> server tu sinh va luu
 ADMIN_PASSWORD = _env("BACKUP_ADMIN_PASSWORD")  # chi dung khi CSDL chua co user nao
 COOKIE_SECURE = _env("BACKUP_COOKIE_SECURE", "0") == "1"
 MAX_UPLOAD_BYTES = int(_env("BACKUP_MAX_UPLOAD_GB", "64")) * 1024 ** 3
-AGENT_ONLINE_SECONDS = 20  # agent im lang lau hon -> coi la offline
+# agent giu long-poll ~20 giay/lan; im lang lau hon nguong nay -> coi la offline
+AGENT_ONLINE_SECONDS = int(_env("BACKUP_AGENT_ONLINE_SECONDS", "45"))
+# Suc chua (waitress: moi yeu cau dang xu ly chiem 1 luong; long-poll chiem luong toi ~20 giay):
+#  - agent moi khi ranh giu 1 long-poll (nhan viec + kenh dieu khien chung), dang chay viec thi giu kenh dieu khien;
+#    agent cu luon giu 2
+#  - CONNECTION_LIMIT: so ket noi TCP mo dong thoi. Windows: select() cua Python toi da 512 socket -> mac dinh 480
+#  - long-poll dong thoi toi da = min(THREADS - max(LONGPOLL_RESERVE, THREADS/8), CONNECTION_LIMIT / 2): phan con
+#    lai luon de danh cho app quan tri / yeu cau ngan; vuot nguong -> agent duoc tra loi ngay (kem job neu co) "thu
+#    lai sau N giay" (503 + Retry-After) - thanh hoi ngan thay vi chiem luong / ket noi. Windows: 240 long-poll;
+#    tren muc do may van chay, chi nhan viec cham hon vai giay. Linux: 448
+#  - luong dang cho chi ngu tren Condition (khong ton CPU): 512 luong ~ 200 MB RAM
+SERVER_THREADS = int(_env("BACKUP_THREADS", "512"))
+LONGPOLL_RESERVE = int(_env("BACKUP_LONGPOLL_RESERVE", "32"))
+CONNECTION_LIMIT = int(_env("BACKUP_CONNECTION_LIMIT", "480" if sys.platform == "win32" else "2000"))
 
 # ===== AGENT =====
 AGENT_CONFIG_FILE = os.path.join(BASE_DIR, "agent", "agent_config.txt")
 _agent_cfg = _read_kv(AGENT_CONFIG_FILE)
 SERVER_URL = _env("BACKUP_SERVER_URL", _agent_cfg.get("SERVER_URL", "http://127.0.0.1:5000")).rstrip("/")
+# Token TAI KHOAN chi dung de dang ky may lan dau; sau do agent dung khoa rieng (AGENT_IDENTITY_FILE)
 AGENT_TOKEN = _env("BACKUP_AGENT_TOKEN", _agent_cfg.get("AGENT_TOKEN", ""))
 AGENT_POLL_INTERVAL = float(_env("BACKUP_POLL_INTERVAL", _agent_cfg.get("POLL_INTERVAL", "3")))
+# long-poll: server giu ket noi toi da N giay cho toi khi co viec (0 = hoi kieu cu moi POLL_INTERVAL giay)
+AGENT_LONG_POLL = float(_env("BACKUP_LONG_POLL", _agent_cfg.get("LONG_POLL", "20")))
+AGENT_IDENTITY_FILE = _env("BACKUP_AGENT_IDENTITY", _agent_cfg.get("IDENTITY_FILE", "")) or None  # None -> INSTANCE_DIR
+# Ten hien thi cua may tren server (mac dinh = ten may Windows)
+AGENT_NAME = _env("BACKUP_AGENT_NAME", _agent_cfg.get("AGENT_NAME", ""))
+# Bat cong trinh duyet thu muc kieu cu (server goi vao agent). Mac dinh TAT: dung kenh dieu khien nguoc.
+BROWSER_LEGACY = _env("BACKUP_BROWSER_LEGACY", _agent_cfg.get("BROWSER_LEGACY", "0")) == "1"
+# HTTPS toi server: file CA (PEM) de tin chung chi tu ky; "0" = khong kiem tra (chi de thu)
+SERVER_CA = _env("BACKUP_SERVER_CA", _agent_cfg.get("SERVER_CA", ""))
 # Folder browser cua agent (server goi vao de web UI duyet thu muc may agent).
 # 127.0.0.1 khi agent va server cung may (khuyen nghi); 0.0.0.0 neu server o may khac.
 BROWSER_HOST = _env("BACKUP_BROWSER_HOST", _agent_cfg.get("BROWSER_HOST", "127.0.0.1"))
@@ -72,6 +101,7 @@ BROWSER_PORT = int(_env("BACKUP_BROWSER_PORT", _agent_cfg.get("BROWSER_PORT", "5
 ENGINE = _env("BACKUP_ENGINE", _agent_cfg.get("ENGINE", "v1")).lower()
 V2_REPO = _env("BACKUP_V2_REPO", _agent_cfg.get("V2_REPO", ""))
 V2_PASSWORD_FILE = _env("BACKUP_V2_PASSWORD_FILE", _agent_cfg.get("V2_PASSWORD_FILE", ""))
+# V2_REPO=server (hoac de trong khi ENGINE=v2): gui qua proxy kho cua server, dung khoa rieng cua may
 V2_CERT = _agent_cfg.get("V2_CERT", "")
 V2_KEY = _agent_cfg.get("V2_KEY", "")
 V2_CA = _agent_cfg.get("V2_CA", "")
