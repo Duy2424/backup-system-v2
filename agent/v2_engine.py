@@ -23,25 +23,39 @@ def is_v2_name(name):
     return isinstance(name, str) and name.startswith(PREFIX) and len(name) == len(PREFIX) + 64
 
 
+def via_server(repo_setting):
+    """V2_REPO=server (hoac de trong): gui qua proxy kho cua server - 1 cong, xac thuc bang khoa cua may."""
+    return (repo_setting or "").strip().lower() in ("", "server")
+
+
 class V2Engine:
-    def __init__(self, cfg=config):
+    def __init__(self, cfg=config, server_auth=None, server_verify=None):
+        """server_auth: ham tra ve header xac thuc cua may (dung khi V2_REPO=server)."""
         self.cfg = cfg
+        self.server_auth, self.server_verify = server_auth, server_verify
         self._repo = None
+
+    def _limiter(self):
+        if self.cfg.V2_LIMIT_SCHEDULE:
+            from core.ratelimit import RateLimiter, Schedule
+            return RateLimiter(Schedule.load(self.cfg.V2_LIMIT_SCHEDULE))
+        return None
 
     def repo(self):
         if self._repo is None:
             c = self.cfg
-            if not c.V2_REPO or not c.V2_PASSWORD_FILE:
-                raise RuntimeError("ENGINE=v2 nhưng thiếu V2_REPO / V2_PASSWORD_FILE trong agent_config.txt")
+            if not c.V2_PASSWORD_FILE:
+                raise RuntimeError("ENGINE=v2 nhưng thiếu V2_PASSWORD_FILE (file mật khẩu kho) trong agent_config.txt")
             with open(c.V2_PASSWORD_FILE, encoding="utf-8-sig") as f:
                 password = f.readline().rstrip("\r\n")
-            if c.V2_REPO.startswith(("http://", "https://")):
-                limiter = None
-                if c.V2_LIMIT_SCHEDULE:
-                    from core.ratelimit import RateLimiter, Schedule
-                    limiter = RateLimiter(Schedule.load(c.V2_LIMIT_SCHEDULE))
+            if via_server(c.V2_REPO):
+                if not self.server_auth:
+                    raise RuntimeError("V2_REPO=server cần agent đang kết nối server (chạy bằng python -m agent)")
+                backend = HttpRepo(c.SERVER_URL.rstrip("/") + "/api/kho", headers=self.server_auth(),
+                                   verify=self.server_verify, limiter=self._limiter())
+            elif c.V2_REPO.startswith(("http://", "https://")):
                 backend = HttpRepo(c.V2_REPO, cert=c.V2_CERT or None, key=c.V2_KEY or None, ca=c.V2_CA or None,
-                                   limiter=limiter)
+                                   limiter=self._limiter())
             else:
                 backend = LocalRepo(c.V2_REPO)
             self._repo = Repository.open(backend, password)

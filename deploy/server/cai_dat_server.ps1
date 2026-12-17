@@ -1,0 +1,102 @@
+<#
+.SYNOPSIS
+    Cai server sao luu chay nen tren may chu (Scheduled Task \BackupSystem\BackupServer) + mo tuong lua dung pham vi.
+
+.DESCRIPTION
+    1. Task chay bang SYSTEM khi may khoi dong (khong can ai dang nhap), tu chay lai khi loi.
+    2. Tuong lua: chi cho phep TCP <Port> tu dai dia chi Tailscale 100.64.0.0/10
+       (them -AllowLan de cho ca mang LAN cung subnet; -NoFirewall de bo qua).
+    3. -PublicUrl: dia chi may tram dung de toi server (ten MagicDNS hoac IP 100.x cua Tailscale) -
+       duoc dua vao cau hinh agent khi Them may trong app quan tri. KHONG dung localhost / 127.0.0.1.
+    -Uninstall: go task + rule tuong lua.   -PrintOnly: chi in ke hoach (khong can admin).
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://may-chu.tailnet-abc.ts.net:5000
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://100.101.102.103:5000 -AllowLan
+#>
+[CmdletBinding()]
+param(
+    [string]$PublicUrl = '',
+    [int]$Port = 5000,
+    [string]$AllowFrom = '100.64.0.0/10',
+    [switch]$AllowLan,
+    [switch]$NoFirewall,
+    [string]$RepoDir = '',
+    [string]$PythonExe = '',
+    [string]$TaskName = 'BackupServer',
+    [switch]$Uninstall,
+    [switch]$PrintOnly
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $here '..\..')).Path }
+if (-not $PythonExe) {
+    $venv = Join-Path $RepoDir '.venv\Scripts\python.exe'
+    if (Test-Path $venv) { $PythonExe = $venv } else { $PythonExe = 'python.exe' }
+}
+$taskPath = '\BackupSystem\'
+$ruleName = "BackupSystem - Server API TCP $Port"
+
+if (-not $PrintOnly) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $isAdmin) { throw 'Can PowerShell quyen Administrator (chuot phai > Run as administrator).' }
+}
+
+if ($Uninstall) {
+    if ($PrintOnly) { Write-Host "TASK remove $taskPath$TaskName"; Write-Host "RULE remove '$ruleName'"; exit 0 }
+    $t = Get-ScheduledTask -TaskPath $taskPath -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($t) { Stop-ScheduledTask -InputObject $t -ErrorAction SilentlyContinue; Unregister-ScheduledTask -InputObject $t -Confirm:$false; Write-Host "Da go $TaskName" }
+    Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    Write-Host "Da xoa rule '$ruleName'"
+    exit 0
+}
+
+if ($PublicUrl -match '^(https?://)?(127\.|localhost|\[?::1\]?)') {
+    throw "PublicUrl '$PublicUrl' la dia chi loopback - may tram khac khong toi duoc. Dung ten/IP Tailscale cua may nay."
+}
+
+# ---- 1. tuong lua: chi Tailscale (+ LAN neu chon)
+$remote = @($AllowFrom)
+if ($AllowLan) { $remote += 'LocalSubnet' }
+$desc = "RULE '$ruleName': inbound TCP $Port Allow tu $($remote -join ', ')"
+if ($NoFirewall) { Write-Host 'Bo qua tuong lua (-NoFirewall)' }
+elseif ($PrintOnly) { Write-Host $desc }
+else {
+    Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow `
+        -RemoteAddress $remote -Profile Any -Description 'Tao boi deploy\server\cai_dat_server.ps1' | Out-Null
+    Write-Host "Da tao $desc"
+    if (-not (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'Tailscale' -or $_.Name -match 'Tailscale' })) {
+        Write-Host 'CANH BAO: chua thay card Tailscale tren may nay - cai Tailscale va dang nhap tailnet de may tram o mang khac toi duoc.'
+    }
+}
+
+# ---- 2. dia chi cho may tram
+if ($PublicUrl) {
+    if ($PrintOnly) { Write-Host "PUBLIC_URL $PublicUrl" }
+    else {
+        Push-Location $RepoDir
+        try { & $PythonExe -B -m server --set-public-url $PublicUrl; if ($LASTEXITCODE) { throw "Khong luu duoc PublicUrl" } }
+        finally { Pop-Location }
+    }
+}
+
+# ---- 3. scheduled task SYSTEM luc khoi dong
+$arg = "-B -m server --port $Port"
+if ($PrintOnly) {
+    Write-Host "TASK $taskPath$TaskName [AtStartup SYSTEM, RunLevel Highest]: $PythonExe $arg  (cwd $RepoDir)"
+    exit 0
+}
+$action = New-ScheduledTaskAction -Execute $PythonExe -Argument $arg -WorkingDirectory $RepoDir
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskPath $taskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
+    -Settings $settings -Description 'Backup server - SYSTEM luc khoi dong (deploy\server\cai_dat_server.ps1)' -Force | Out-Null
+Start-ScheduledTask -TaskPath $taskPath -TaskName $TaskName
+Write-Host "Da cai task $taskPath$TaskName va chay ngay. Log: $RepoDir\work\logs\server.log"
+$pw = Join-Path $RepoDir 'instance\admin_password.txt'
+if (Test-Path $pw) { Write-Host "Lan dau: mat khau admin o $pw - dang nhap app quan tri, doi mat khau roi xoa file nay." }
+Write-Host 'App quan tri: python -m desktop  (hoac BackupConsole.exe), nhap dia chi server o man hinh dang nhap.'

@@ -37,19 +37,21 @@ def compute_next_run(schedule_type, interval_hours, time_of_day, day_of_week, fr
 
 
 def create_schedule(user_id, name, schedule_type, interval_hours, time_of_day, day_of_week,
-                    backup_paths, components=None, job_type="backup", options=None):
+                    backup_paths, components=None, job_type="backup", options=None, agent_id=None):
+    """agent_id: may chay lich nay (None = may nao cua tai khoan nhan truoc)."""
     if job_type not in JOB_TYPES:
         raise ValueError(f"job_type khong hop le: {job_type}")
     nxt = compute_next_run(schedule_type, interval_hours, time_of_day, day_of_week).isoformat(timespec="seconds")
     with database.get_db() as conn:
         cur = conn.execute(
             """INSERT INTO schedules (user_id, name, schedule_type, interval_hours, time_of_day, day_of_week,
-                                      backup_paths, components, enabled, next_run, created_at, job_type, options)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)""",
+                                      backup_paths, components, enabled, next_run, created_at, job_type, options,
+                                      agent_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)""",
             (user_id, name, schedule_type, interval_hours, time_of_day, day_of_week,
              json.dumps(backup_paths, ensure_ascii=False) if backup_paths else None,
              json.dumps(components) if components else None, nxt, database.now_iso(), job_type,
-             json.dumps(options, ensure_ascii=False) if options else None))
+             json.dumps(options, ensure_ascii=False) if options else None, agent_id))
         return cur.lastrowid
 
 
@@ -124,16 +126,32 @@ def check_due(now=None):
             due = True
         if not due:
             continue
-        active = database.active_job(s["user_id"])
-        if active and json.loads(active.get("params") or "{}").get("schedule_id") == s["id"]:
+        # moi job dang cho/chay cua tai khoan (nhieu may chay song song), khong chi job dau tien
+        busy = any((json.loads(j.get("params") or "{}") or {}).get("schedule_id") == s["id"]
+                   for j in database.list_active_jobs(s["user_id"]))
+        if busy:
             log.info("Lịch '%s' đến hạn nhưng lần trước chưa xong - bỏ qua lần này", s["name"])
         else:
             jt = s.get("job_type") or "backup"
-            database.create_job(s["user_id"], jt, params=job_params(s))
+            database.create_job(s["user_id"], jt, params=job_params(s), agent_id=s.get("agent_id"))
             created += 1
-            log.info("Tạo job %s theo lịch '%s' (user %s)", jt, s["name"], s["user_id"])
+            log.info("Tạo job %s theo lịch '%s' (user %s, máy %s)", jt, s["name"], s["user_id"],
+                     s.get("agent_id") or "bất kỳ")
         _mark_run(s, now)
     return created
+
+
+def fail_stale():
+    """Job 'running' ma may chay no mat lien lac qua lau -> that bai (tranh treo vinh vien, chan lich sau)."""
+    ids = database.fail_stale_jobs()
+    for jid in ids:
+        log.warning("Job #%s: mất liên lạc với máy đang chạy - chuyển sang thất bại", jid)
+        try:
+            from server import notify
+            notify.job_finished(database.get_job(jid), host=None, user_id=database.get_job(jid)["user_id"])
+        except Exception:  # noqa: BLE001
+            log.exception("Không báo được job #%s", jid)
+    return ids
 
 
 _started = False
@@ -153,6 +171,10 @@ def start_scheduler(interval=30):
                 check_due()
             except Exception:  # noqa: BLE001
                 log.exception("Lỗi khi quét lịch")
+            try:
+                fail_stale()
+            except Exception:  # noqa: BLE001
+                log.exception("Lỗi khi dọn job treo")
             _time.sleep(interval)
 
     threading.Thread(target=loop, daemon=True, name="backup-scheduler").start()

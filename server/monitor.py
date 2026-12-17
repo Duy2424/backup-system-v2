@@ -154,30 +154,65 @@ def snapshot_out(b):
             "components": ss.get("components") or [], "anomaly": bool(st.get("anomaly_alarm")), "status": b.get("status")}
 
 
-def overview_v2(user_id):
-    backups = database.list_backups(user_id, 300)
-    completed = sorted((b for b in backups if b.get("status") == "completed"),
-                       key=lambda b: str(b.get("created_at") or ""), reverse=True)  # moi nhat truoc
-    last_job = (database.list_jobs(user_id, 1) or [None])[0]
-    last_failed = bool(last_job and last_job["job_type"] == "backup" and last_job["status"] == "failed")
-    rpo = rpo_status(completed[0]["created_at"] if completed else None, last_failed=last_failed)
+def _completed(backups):
+    return sorted((b for b in backups if b.get("status") == "completed"),
+                  key=lambda b: str(b.get("created_at") or ""), reverse=True)  # moi nhat truoc
 
-    by_host = {}
-    for b in completed:  # list_backups: moi nhat truoc
+
+def _last_backup_failed(user_id, agent_id=None):
+    """Lan SAO LUU gan nhat (khong tinh job khac) cua tai khoan / cua mot may co that bai khong."""
+    for j in database.list_jobs(user_id, 50):
+        if j["job_type"] != "backup" or j["status"] not in ("completed", "failed"):
+            continue
+        if agent_id is not None and agent_id not in (j.get("claimed_by"), j.get("agent_id")):
+            continue
+        return j["status"] == "failed"
+    return False
+
+
+def machines(user_id, hub=None, backups=None):
+    """Moi may: online, lan sao luu thanh cong gan nhat, RPO rieng. Ban sao luu cu (truoc khi co agent_id)
+    khop theo ten may."""
+    completed = _completed(backups if backups is not None else database.list_backups(user_id, 300))
+    by_agent, by_host = {}, {}
+    for b in completed:
+        if b.get("agent_id") is not None:
+            by_agent.setdefault(b["agent_id"], b)
         by_host.setdefault(b.get("host") or "?", b)
-    machines, seen = [], set()
+    out, seen_hosts = [], set()
     for a in database.list_agents(user_id):
-        b = by_host.get(a["hostname"])
-        machines.append({"hostname": a["hostname"], "online": _online(a), "last_seen": a.get("last_seen"),
-                         "ip": a.get("ip"), "last_backup": b["created_at"] if b else None,
-                         "rpo": rpo_status(b["created_at"] if b else None)})
-        seen.add(a["hostname"])
-    for host, b in by_host.items():
-        if host not in seen:
-            machines.append({"hostname": host, "online": False, "last_seen": None, "ip": None,
-                             "last_backup": b["created_at"], "rpo": rpo_status(b["created_at"])})
+        b = by_agent.get(a["id"])
+        if b is None:  # ban sao luu cu chua gan agent_id: khop theo ten may
+            b = next((x for x in completed if x.get("agent_id") is None and x.get("host") == a["hostname"]), None)
+        online = _online(a) or bool(hub and hub.is_connected(a["id"]))
+        out.append({"agent_id": a["id"], "hostname": a["hostname"], "name": database.agent_label(a), "online": online,
+                    "last_seen": a.get("last_seen"), "ip": a.get("ip"), "disabled": bool(a.get("disabled")),
+                    "last_backup": b["created_at"] if b else None,
+                    "rpo": rpo_status(b["created_at"] if b else None,
+                                      last_failed=_last_backup_failed(user_id, a["id"]))})
+        seen_hosts.add(a["hostname"])
+    for host, b in by_host.items():  # may da gui ban sao luu nhung khong con trong danh sach agent
+        if host not in seen_hosts and host != "?":
+            out.append({"agent_id": None, "hostname": host, "name": host, "online": False, "last_seen": None, "ip": None,
+                        "disabled": False, "last_backup": b["created_at"], "rpo": rpo_status(b["created_at"])})
+    return out
+
+
+def overview_v2(user_id, hub=None):
+    backups = database.list_backups(user_id, 300)
+    completed = _completed(backups)
+    rpo = rpo_status(completed[0]["created_at"] if completed else None, last_failed=_last_backup_failed(user_id))
+    ms = machines(user_id, hub, backups)
+    # RPO tong = may te nhat trong cac may DA tung duoc sao luu (1 may qua han la he thong chua an toan).
+    # May moi chua sao luu lan nao hien do o danh sach may, khong keo ca he thong.
+    order = {"xanh": 0, "vang": 1, "do": 2}
+    active = [m for m in ms if not m.get("disabled") and m.get("agent_id") is not None and m.get("last_backup")]
+    if active:
+        worst = max(active, key=lambda m: order.get(m["rpo"]["status"], 2))
+        if order.get(worst["rpo"]["status"], 2) > order.get(rpo["status"], 2):
+            rpo = dict(worst["rpo"], message=f"{worst['name']}: {worst['rpo']['message']}")
     snapshots = [snapshot_out(b) for b in completed if _stats(b).get("engine") in ("v2", "copy")][:8]
-    return {"rpo": rpo, "machines": machines, "snapshots": snapshots, "dedup": dedup(backups), "kho": kho_stats()}
+    return {"rpo": rpo, "machines": ms, "snapshots": snapshots, "dedup": dedup(backups), "kho": kho_stats()}
 
 
 # --- theo doi RPO
