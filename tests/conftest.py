@@ -7,7 +7,7 @@ from werkzeug.serving import make_server
 
 from shared import config, database
 
-for _s in (sys.stdout, sys.stderr):      # in tieng Viet ra console cp1252 (Git Bash) khong loi
+for _s in (sys.stdout, sys.stderr):  # in tieng Viet ra console cp1252 (Git Bash) khong loi
     try:
         _s.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):

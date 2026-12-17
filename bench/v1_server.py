@@ -1,13 +1,7 @@
 """
-Bat server v1 o tien trinh RIENG, chi phuc vu bench_v1.
+Bat server o tien trinh rieng cho bench_v1 (DB va kho trong thu muc cua lan do, cong ngau nhien).
 
-  --src <thu muc>  ma nguon can do: repo hien tai (ban toi uu) hoac git worktree cua tag v1-goc.
-
-Khong sua code server: doi duong dan DB/kho sang thu muc cua lan bench, nghe 127.0.0.1
-(cong ngau nhien), boc ung dung bang 1 WSGI middleware dem byte than request (dung ca voi
-upload chunked khong co Content-Length) ghi ra <workdir>/v1_requests.jsonl. Scheduler KHONG bat.
-
-Dong dau tien in ra stdout la JSON: {"port", "id", "username", "token", "encryption_key"}.
+Dem byte than request, ghi ra <workdir>/v1_requests.jsonl. Dong dau stdout la JSON: port, username, token...
 """
 import argparse
 import json
@@ -77,7 +71,7 @@ def _new_style(src, work):
 def _old_style(src, work):
     for sub in ("shared", "server"):
         sys.path.insert(0, str(src / sub))
-    import config  # v1 goc: shared/config.py
+    import config  # ban goc: shared/config.py
     config.DB_PATH = str(work / "v1_server.db")
     config.STORAGE_DIR = str(work / "v1_kho")
     os.makedirs(config.STORAGE_DIR, exist_ok=True)

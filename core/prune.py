@@ -1,19 +1,8 @@
 """
-Tuan 5 (A): giu ban sao luu theo chinh sach + don du lieu khong con dung.
+Don kho theo chinh sach giu ban (mac dinh 24 gio / 7 ngay / 4 tuan / 3 thang).
 
-CHAY CUC BO tren PC giu kho, bang tai khoan quan tri, trong khung gio bao tri (dung dich vu API kho
-truoc - viec cua Nguoi B). API kho van KHONG co lenh xoa (docs/repo-format.md muc 13).
-
-Chinh sach mac dinh: giu 24 ban theo gio / 7 theo ngay / 4 theo tuan / 3 theo thang (kieu restic:
-moi "khung" giu ban MOI NHAT; ban moi nhat cua moi nhom may+thu muc luon duoc giu; snapshot khong
-giai ma duoc thi KHONG xoa).
-
-Thu tu an toan khi --apply:
-  1. pack chi con mot phan duoc dung -> chep cac blob con dung (giu nguyen ban ma hoa) sang pack moi
-  2. xoa snapshot het han
-  3. xoa pack khong con dung + pack da chep lai
-  4. dung lai index, kiem tra MOI mau cua snapshot duoc giu van con -> neu thieu: bao loi to
-Sap giua chung: chi de lai pack mo coi (lan don sau xu ly), khong mat du lieu cua ban duoc giu.
+Chay tren may giu kho, khi API kho dang dung. Thu tu: chep blob con dung sang pack moi -> xoa snapshot het han
+-> xoa pack thua -> dung lai index va kiem tra snapshot con giu. Dung giua chung chi de lai pack mo coi.
 """
 import os
 from dataclasses import dataclass, field
@@ -82,8 +71,8 @@ def select_keep(snaps, policy=None):
 class PrunePlan:
     keep: dict
     forget: list
-    delete_packs: list = field(default_factory=list)       # khong con mau nao duoc dung
-    repack: dict = field(default_factory=dict)              # pack -> [chunk id con dung]
+    delete_packs: list = field(default_factory=list)  # khong con mau nao duoc dung
+    repack: dict = field(default_factory=dict)  # pack -> [chunk id con dung]
     bytes_free: int = 0
     bytes_repack: int = 0
 

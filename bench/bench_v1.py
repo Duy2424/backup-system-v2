@@ -1,36 +1,12 @@
 """
-Do nen (baseline) cho v1: goi THANG agent.backup_logic.perform_backup cua v1
-tren bo du lieu mau tat dinh, ghi so do ra CSV.
+Do ban .bkup (agent.backup_logic) tren bo du lieu mau, ghi ket qua vao bench/results/v1.csv.
 
-Mac dinh 3 lan chay tren cung 1 bo du lieu:
-  lan 1  full tren bo du lieu vua sinh (--seed, --size)
-  lan 2  sau mutate --mutate% (vong 1)
-  lan 3  sau mutate --mutate% (vong 2)
-v1 luon backup full nen moi lan deu nen + ma hoa + gui lai toan bo.
+Tu bat server rieng (bench/v1_server.py) tren 127.0.0.1. Chay 3 lan: full, roi 2 lan sau khi sua --mutate% file.
+Mac dinh bo qua chup cau hinh he thong; them --with-system-state neu muon do ca phan do.
 
-Server v1:
-  * Mac dinh bench TU BAT server v1 o tien trinh rieng (bench/v1_server.py),
-    nghe 127.0.0.1, DB + kho nam trong thu muc lam viec cua lan bench.
-    Khong can bat server.py bang tay, khong dung toi DB/storage that.
-  * Muon do qua mang that (vd PC qua Tailscale): bat server v1 tren may kia
-    (server/start_server.bat), lay token user tren trang Admin, roi chay
-      python bench/bench_v1.py --server-url http://100.x.y.z:5000 --token <token>
-    Khi do byte_gui = kich thuoc .bkup (khong dem duoc o phia server),
-    dung_luong_kho = tong .bkup da gui trong lan bench nay.
-
-Do dac (ghi CSV, xem bench/common.py CSV_COLUMNS):
-  giay           thoi gian perform_backup (dong ho thuc)
-  byte_doc       byte tien trinh agent doc (GetProcessIoCounters), gom ca
-                 doc file tam tar.gz/.bkup cua v1
-  byte_gui       tong Content-Length cac request agent gui len server
-  dung_luong_kho tong dung luong thu muc kho cua server sau lan chay
-
-Mac dinh BO QUA chup system state (PowerShell/netsh) de chi so sanh phan du
-lieu file voi v2; them --with-system-state neu muon do ca phan do.
-
-Vi du:
-  python bench/bench_v1.py                       # 500MB, seed 2026, 3 lan, mutate 5%
-  python bench/bench_v1.py --size 50MB --runs 2  # chay thu nhanh
+  python bench/bench_v1.py
+  python bench/bench_v1.py --size 50MB --runs 2
+  python bench/bench_v1.py --server-url http://100.x.y.z:5000 --token <token>
 """
 import argparse
 import base64
@@ -70,14 +46,14 @@ def _source_dir(ref):
 
 def _import_v1(work, src):
     """Nap module backup cua `src` va chuyen thu muc tam vao `work`. Ho tro ca cau truc cu lan moi."""
-    if (src / "shared" / "__init__.py").exists():           # ban toi uu (package)
+    if (src / "shared" / "__init__.py").exists():  # ban toi uu (package)
         if str(src) not in sys.path:
             sys.path.insert(0, str(src))
         from shared import config
         from agent import backup_logic
         config.BACKUP_TEMP_DIR = str(work / "v1_tmp")
         config.RESTORE_TEMP_DIR = str(work / "v1_restore")
-    else:                                                   # v1 goc (sys.path tung thu muc)
+    else:  # ban goc (sys.path tung thu muc)
         for sub in ("shared", "agent"):
             sys.path.insert(0, str(src / sub))
         import config

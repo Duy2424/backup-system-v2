@@ -7,11 +7,11 @@
 .DESCRIPTION
     Truoc khi tao task (chay bang tai khoan admin dang cai SQL Server):
       1. ensure_full_recovery.sql: dat recovery model FULL
-      2. grant_system.sql: cap quyen TOI THIEU cho NT AUTHORITY\SYSTEM (khong phai sysadmin)
+      2. grant_system.sql: cap quyen toi thieu cho NT AUTHORITY\SYSTEM (khong phai sysadmin)
       3. sau khi tao task: chay ngay BackupSQL-Full mot lan de bat dau chuoi log
     -PrintOnly: chi in ke hoach (khong can quyen admin, khong can SQL Server) - dung cho test.
 
-    TOI PHAI TU CHAY tren PC, PowerShell quyen Administrator.
+    Chay tay tren PC, PowerShell quyen Administrator.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\sql\register_tasks.ps1 -Database ShopDB -OutDir D:\SQLBackup
 #>
@@ -52,7 +52,7 @@ function New-Trigger([string]$mode) {
     }
 }
 
-# ---------- 1-2. Recovery FULL + quyen cho SYSTEM ----------
+# --- 1-2. Recovery FULL + quyen cho SYSTEM
 if (-not $SkipGrant) {
     foreach ($db in $Database) {
         foreach ($f in 'ensure_full_recovery.sql', 'grant_system.sql') {
@@ -64,7 +64,7 @@ if (-not $SkipGrant) {
     }
 }
 
-# ---------- 3. Tao task ----------
+# --- 3. Tao task
 foreach ($t in $tasks) {
     $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`" -Mode $($t.Mode) " +
            "-Database $dbArg -Instance `"$Instance`" -OutDir `"$OutDir`""

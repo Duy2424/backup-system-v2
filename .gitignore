@@ -1,4 +1,4 @@
-# ===== Python =====
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -8,13 +8,13 @@ __pycache__/
 .installed.cfg
 *.egg
 
-# ===== Virtual environment =====
+# Virtual environment
 venv/
 env/
 ENV/
 .venv
 
-# ===== Backup system runtime data =====
+# Backup system runtime data
 backup_system.db
 *.db
 *.sqlite
@@ -26,15 +26,15 @@ work/*
 snapshots/
 wheels/
 
-# ===== Backup files =====
+# Backup files
 *.bkup
 *.bak
 
-# ===== Logs =====
+# Logs
 *.log
 logs/
 
-# ===== IDE / Editor =====
+# IDE / Editor
 .vscode/
 .idea/
 *.swp
@@ -44,30 +44,30 @@ logs/
 Thumbs.db
 desktop.ini
 
-# ===== Windows =====
+# Windows
 *.exe
 *.msi
 *.dll
 
-# ===== Credentials / Secrets =====
+# Credentials / Secrets
 credentials.json
 secret_key.txt
 *.pem
 *.key
 
-# ===== Config local =====
+# Config local
 agent_config.local.txt
 config.local.py
 
-# ===== Server: khoa phien, mat khau admin lan dau =====
+# Server: khoa phien, mat khau admin lan dau
 instance/
 
-# ===== v2: benchmark / test =====
+# v2: benchmark / test
 # Bo du lieu mau va thu muc lam viec cua bench (sinh lai duoc tu seed)
 bench/data/
 bench/work/
 .pytest_cache/
 
-# ===== Tuan 3 (B): chung chi mTLS + log Caddy (sinh boi deploy/kho/make_certs.ps1) =====
+# Chung chi mTLS + log Caddy (sinh boi deploy/kho/make_certs.ps1)
 deploy/kho/certs/
 deploy/kho/logs/

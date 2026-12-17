@@ -1,4 +1,4 @@
-"""Tuan 4 (A): khoi phuc tung file - duyet snapshot, chi tai dung mau cua file (Range), so SHA-256."""
+"""Khoi phuc tung file - duyet snapshot, chi tai dung mau cua file (Range), so SHA-256."""
 import hashlib
 import os
 import threading
@@ -36,7 +36,7 @@ def test_ls_va_sha256_tung_file(tmp_path, data):
     f = next(i for i in items if i["type"] == "file")
     real = data / f["path"].split("/", 1)[1]
     assert f["sha256"] == hashlib.sha256(real.read_bytes()).hexdigest()
-    sid2 = repo.backup([str(data)])["snapshot_id"]                      # lan 2 lay tu cache: van co sha256
+    sid2 = repo.backup([str(data)])["snapshot_id"]  # lan 2 lay tu cache: van co sha256
     assert all(e.get("sha256") for e in repo.ls(sid2) if e["type"] == "file")
 
 
@@ -51,7 +51,7 @@ def test_khoi_phuc_1_file_chi_tai_dung_mau(tmp_path, data):
     print(f"\n[4] khoi phuc 1 file {f['size']:,} byte: tai {st['bytes_downloaded']:,} / {total_packs:,} byte pack")
     assert st["bytes_downloaded"] < f["size"] + 200_000 < total_packs
     full = repo.restore(sid, tmp_path / "ra_full")
-    assert full["bytes_downloaded"] == total_packs                       # khoi phuc het: tai ca pack
+    assert full["bytes_downloaded"] == total_packs  # khoi phuc het: tai ca pack
 
 
 def test_khoi_phuc_1_file_qua_http_range(tmp_path, data):
@@ -81,15 +81,15 @@ def test_sua_mau_cua_file_bi_phat_hien_mau_khac_khong_anh_huong(tmp_path, data):
     p = tmp_path / "kho" / "packs" / pid[:2] / pid
     raw = bytearray(p.read_bytes())
     e = next(x for x in packer.read_index(repo.keys, bytes(raw)) if x.id.hex() == cid)
-    raw[e.offset + e.length // 2] ^= 0x40                                # sua 1 byte trong blob cua file
+    raw[e.offset + e.length // 2] ^= 0x40  # sua 1 byte trong blob cua file
     os.chmod(p, 0o600)
     p.write_bytes(bytes(raw))
     r = reopen(tmp_path / "kho")
     with pytest.raises(IntegrityError):
         r.restore(sid, tmp_path / "ra", include=f["path"])
-    assert not (tmp_path / "ra" / f["path"]).exists()                    # khong ghi du lieu sai
+    assert not (tmp_path / "ra" / f["path"]).exists()  # khong ghi du lieu sai
     other = next(x for x in r.ls(sid) if x["type"] == "file" and x["path"] != f["path"]
                  and pid not in r.backend.locate_chunks(next(e["chunks"] for e in r.load_snapshot(sid)["tree"]
                                                               if e["path"] == x["path"])).values())
-    r.restore(sid, tmp_path / "ra2", include=other["path"])              # file khac van lay duoc
-    assert r.check()["errors"]                                           # check toan kho van bao loi
+    r.restore(sid, tmp_path / "ra2", include=other["path"])  # file khac van lay duoc
+    assert r.check()["errors"]  # check toan kho van bao loi

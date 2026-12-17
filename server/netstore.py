@@ -1,9 +1,4 @@
-"""
-Luu tru phia server cho phan MANG (gop y cua thay):
-  - network_profiles : nhieu profile mang dat ten (chup tu may agent / nhap tay / nhap file JSON), them / sua / xoa / ap
-  - routers          : thiet bi router MikroTik (mat khau SSH ma hoa AES-256-GCM bang khoa suy tu SECRET_KEY cua server)
-  - router_backups   : moi lan sao luu router = 1 file .rsc (chu) + 1 file .backup (nhi phan) trong kho, CHI THEM
-"""
+"""Du lieu phan Mang tren server: profile mang, router MikroTik (mat khau SSH ma hoa AES-256-GCM), ban sao luu router."""
 import base64
 import difflib
 import hashlib
@@ -37,7 +32,7 @@ def _loads(v, default=None):
         return default
 
 
-# ===================================================================== ma hoa mat khau router
+# --- ma hoa mat khau router
 
 def _key(secret):
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=b"bks-router-pw", info=b"v1").derive(secret.encode())
@@ -55,11 +50,11 @@ def unseal(token, secret):
     raw = base64.b64decode(token.split(":", 1)[1])
     try:
         return AESGCM(_key(secret)).decrypt(raw[:12], raw[12:], b"router").decode("utf-8")
-    except Exception:       # noqa: BLE001 - khoa server da doi
+    except Exception:  # noqa: BLE001 - khoa server da doi
         raise InputError("Không giải mã được mật khẩu router (khoá server đã đổi?) - hãy nhập lại mật khẩu") from None
 
 
-# ===================================================================== profile mang
+# --- profile mang
 
 def _ip(v, label, version=4):
     try:
@@ -128,7 +123,7 @@ def clean_state(state):
     if isinstance(st.get("router"), dict):
         st["router"] = {k: v for k, v in st["router"].items() if k != "route_print"}
     comps = [c for c in (st.get("components") or []) if c in PROFILE_COMPONENTS]
-    if not comps:          # file JSON tu 'netplan export' cu: suy ra thanh phan tu khoa co mat
+    if not comps:  # file JSON tu 'netplan export' cu: suy ra thanh phan tu khoa co mat
         comps = [c for c in PROFILE_COMPONENTS if c in st] + (["ipv4"] if st.get("adapters") else [])
         na = st.get("network_advanced") or {}
         comps += [c for c, k in (("route", "routing_table"), ("hosts", "hosts_file"), ("shares", "network_shares"),
@@ -230,7 +225,7 @@ def delete_profile(pid):
         conn.execute("DELETE FROM network_profiles WHERE id=?", (pid,))
 
 
-# ===================================================================== router
+# --- router
 
 def check_router_input(d, need_password=True):
     name = str(d.get("name") or "").strip()[:60]
@@ -300,7 +295,7 @@ def update_router(rid, d, secret):
     r = get_router(rid)
     sets = {"name": d["name"], "host": d["host"], "port": d["port"], "username": d["username"]}
     if (r["host"], r["port"]) != (d["host"], d["port"]):
-        sets["host_key"] = None                 # doi dia chi -> ghi nhan lai khoa SSH
+        sets["host_key"] = None  # doi dia chi -> ghi nhan lai khoa SSH
     if d.get("password"):
         sets["password_sealed"] = seal(d["password"], secret)
     with database.get_db() as conn:

@@ -1,4 +1,4 @@
-"""Tuan 6: cong chan bat thuong (ransomware) truoc khi gui + khoi phuc thu hang tuan."""
+"""Cong chan bat thuong (ransomware) truoc khi gui + khoi phuc thu hang tuan."""
 import os
 import random
 
@@ -46,14 +46,14 @@ def test_ransomware_ma_hoa_file_bi_chan_truoc_khi_gui(setup):
     files = text_files(root)
     rng = random.Random(1)
     for p in rng.sample(files, int(len(files) * 0.8)):
-        p.write_bytes(os.urandom(max(p.stat().st_size, 1)))             # "ma hoa" giu nguyen ten
+        p.write_bytes(os.urandom(max(p.stat().st_size, 1)))  # "ma hoa" giu nguyen ten
     before = counts(tmp)
     with pytest.raises(AnomalyDetected) as ex:
         repo.backup([str(root)])
     print(f"\n[6] {ex.value.report['reasons']}")
-    assert counts(tmp) == before                                         # KHONG gui pack/snapshot nao
+    assert counts(tmp) == before  # khong gui pack/snapshot nao
     assert ex.value.report["suspicious"] >= len(files) // 2
-    assert repo.backup([str(root)], force=True)["anomaly"]["alarm"]      # --force van chay (co danh dau)
+    assert repo.backup([str(root)], force=True)["anomaly"]["alarm"]  # --force van chay (co danh dau)
 
 
 def test_file_moi_bi_sua_bao_dong_ngay(setup):
@@ -75,7 +75,7 @@ def test_khoi_phuc_thu_ok_va_phat_hien_pack_hong(setup):
     repo, root, tmp = setup
     rep = repo.verify_restore(sample=10, seed=3, workdir=tmp)
     assert rep["result"] == "OK" and rep["ok"] == rep["checked"] == 10
-    for pid in LocalRepo(tmp / "kho").list_packs():                      # lam hong moi pack
+    for pid in LocalRepo(tmp / "kho").list_packs():  # lam hong moi pack
         p = tmp / "kho" / "packs" / pid[:2] / pid
         raw = bytearray(p.read_bytes())
         raw[len(raw) // 3] ^= 0xFF
@@ -83,4 +83,4 @@ def test_khoi_phuc_thu_ok_va_phat_hien_pack_hong(setup):
         p.write_bytes(bytes(raw))
     bad = reopen(tmp / "kho").verify_restore(sample=10, seed=3, workdir=tmp)
     assert bad["result"] == "LỖI" and bad["failed"]
-    assert not [d for d in os.listdir(tmp) if d.startswith("bks-verify-")]   # khong de lai thu muc tam
+    assert not [d for d in os.listdir(tmp) if d.startswith("bks-verify-")]  # khong de lai thu muc tam

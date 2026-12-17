@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Chuan bi demo tren MOT may (tuan 8): .venv, du lieu mau, kho v2 + mat khau, tai khoan admin, bien moi truong.
+    Chuan bi demo tren mot may: .venv, du lieu mau, kho v2 + mat khau, tai khoan admin, bien moi truong.
     Sau do chay deploy\demo\demo_1_may.bat de mo 3 cua so (kho, server, agent) va trinh duyet.
 
 .DESCRIPTION
@@ -30,7 +30,7 @@ $repo = (Resolve-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Pat
 Set-Location $repo
 if ($AdminPassword.Length -lt 8 -or $AdminPassword -match "['`"]") { throw 'Mat khau admin >= 8 ky tu, khong chua dau nhay' }
 
-# ------------------------------------------------------------------ 1. Python + .venv
+# --- 1. Python + .venv
 $py = Join-Path $repo '.venv\Scripts\python.exe'
 if (-not (Test-Path $py)) {
     Write-Host '== 1. Tao .venv va cai thu vien (lan dau, can Internet) ...'
@@ -45,14 +45,14 @@ if (-not (Test-Path $py)) {
     if ($LASTEXITCODE -ne 0) { throw 'pip install that bai' }
 } else { Write-Host "== 1. .venv da co ($py)" }
 
-# ------------------------------------------------------------------ 2. thu muc demo
+# --- 2. thu muc demo
 if ($Reset -and (Test-Path $Root)) { Write-Host "== Reset: xoa $Root"; Remove-Item -Recurse -Force -LiteralPath $Root }
 foreach ($d in '', 'kho', 'DuLieu', 'server', 'work', 'secrets', 'logs') {
     New-Item -ItemType Directory -Force -Path (Join-Path $Root $d) | Out-Null
 }
 Write-Host "== 2. Thu muc demo: $Root"
 
-# ------------------------------------------------------------------ 3. du lieu mau
+# --- 3. du lieu mau
 $data = Join-Path $Root 'DuLieu'
 $mau = Join-Path $data 'du_lieu_mau'
 if (-not (Test-Path $mau)) {
@@ -67,7 +67,7 @@ if (-not (Test-Path $canary)) {
     [IO.File]::WriteAllText($canary, "File moi (canary) - KHONG AI DUOC SUA.`r`nNoi dung doi = dau hieu ransomware -> cong chan dung sao luu.`r`n")
 }
 
-# ------------------------------------------------------------------ 4. mat khau kho (chi may nay giu, server web khong biet)
+# --- 4. mat khau kho (chi may nay giu, server web khong biet)
 $pwFile = Join-Path $Root 'secrets\kho.txt'
 if (-not (Test-Path $pwFile)) {
     $chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -76,7 +76,7 @@ if (-not (Test-Path $pwFile)) {
     Write-Host "== 4. Da tao mat khau kho: $pwFile (mat file = mat du lieu kho)"
 } else { Write-Host "== 4. Mat khau kho da co: $pwFile" }
 
-# ------------------------------------------------------------------ 5. init kho (truc tiep tren thu muc, cung bo cuc voi API kho)
+# --- 5. init kho (truc tiep tren thu muc, cung bo cuc voi API kho)
 $kho = Join-Path $Root 'kho'
 if (-not (Test-Path (Join-Path $kho 'config'))) {
     Write-Host '== 5. Khoi tao kho v2 ...'
@@ -84,7 +84,7 @@ if (-not (Test-Path (Join-Path $kho 'config'))) {
     if ($LASTEXITCODE -ne 0) { throw 'core init that bai' }
 } else { Write-Host "== 5. Kho da init: $kho" }
 
-# ------------------------------------------------------------------ 6. CSDL web + token admin (khong can server chay)
+# --- 6. CSDL web + token admin (khong can server chay)
 $env:BACKUP_DB = Join-Path $Root 'server\backup_system.db'
 $env:BACKUP_STORAGE_DIR = Join-Path $Root 'server\storage'
 $env:BACKUP_INSTANCE_DIR = Join-Path $Root 'server\instance'
@@ -93,7 +93,7 @@ $token = (& $py -c "from shared import database; database.init_db('$AdminPasswor
 if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Khong tao duoc CSDL web / token admin' }
 Write-Host '== 6. Tai khoan web: admin / (mat khau da chon). Token agent da lay.'
 
-# ------------------------------------------------------------------ 7. bien moi truong cho demo_1_may.bat
+# --- 7. bien moi truong cho demo_1_may.bat
 $envFile = Join-Path $Root 'demo.env.cmd'
 $lines = @(
     '@echo off',

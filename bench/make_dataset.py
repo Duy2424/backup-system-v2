@@ -1,24 +1,9 @@
 """
-Sinh bo du lieu mau TAT DINH cho benchmark v1/v2.
+Sinh bo du lieu mau tat dinh cho bench: cung --seed va --size thi ra cung file, cung noi dung.
 
-Cung --seed + --size => cung ten file, cung noi dung, cung mtime (kiem chung
-bang --digest). Nho vay v1, v2, restic chay tren DUNG mot bo du lieu.
+Gom 1 file CSDL lon, anh va file nen, file van phong, van ban tieng Viet, nhieu file cau hinh nho.
+--mutate X gia lap mot ngay lam viec: sua, xoa, them X% so file.
 
-Thanh phan (ty le theo --size):
-  40%  1 file lon        csdl/ban_hang.mdf   khoi 1 MiB: ngau nhien / ban ghi / vung trong
-  20%  anh + file nen     hinh_anh/ luu_tru/ video/   noi dung ngau nhien => kho nen
-  15%  van phong          tai_lieu/           .docx/.xlsx la file zip that (XML + anh nhung)
-  17%  van ban            van_ban/            .txt/.csv/.md tieng Viet => nen tot
-   8%  nhieu file nho     cau_hinh/a/b/       .json/.ini/.xml/.txt 512 B - 16 KiB
-
---mutate X (mo phong 1 ngay lam viec, tat dinh theo --seed va --round):
-  chon X% so file (tru file lon): 70% sua, 15% xoa; them file moi = 15% so file da chon;
-  file lon bi ghi de ngau nhien X% so byte theo vung 1 MiB (giong trang CSDL bi sua).
-
-Ten file/thu muc tranh cac chuoi con ma bo loc exclude cua v1 se loai nham
-(vd "ac", "wer", "tmp") - test tests/test_make_dataset.py kiem tra dieu nay.
-
-Vi du:
   python bench/make_dataset.py --out bench/data/ds --size 500MB --seed 2026
   python bench/make_dataset.py --out bench/data/ds --mutate 5 --round 1 --seed 2026
   python bench/make_dataset.py --out bench/data/ds --digest
@@ -44,8 +29,8 @@ SEED_DEFAULT = 2026
 SIZE_DEFAULT = "500MB"
 BIG_REL = "csdl/ban_hang.mdf"
 BLOCK = 1024 * 1024
-BASE_MTIME = 1767225600          # 2026-01-01 00:00:00 UTC
-MUTATE_BASE_MTIME = 1769904000   # 2026-02-01 00:00:00 UTC
+BASE_MTIME = 1767225600  # 2026-01-01 00:00:00 UTC
+MUTATE_BASE_MTIME = 1769904000  # 2026-02-01 00:00:00 UTC
 
 FRACTIONS = (("lon", 0.40), ("anh_nen", 0.20), ("van_phong", 0.15),
              ("van_ban", 0.17), ("nho", 0.08))
@@ -70,7 +55,7 @@ WORDS = ("công ty khách hàng hợp đồng doanh thu báo cáo kế hoạch n
          "trân trọng cảm ơn anh chị đã hỗ trợ trong thời gian qua").split()
 
 
-# ---------------------------------------------------------------- tien ich
+# --- tien ich
 
 def _rng(*parts):
     """RNG rieng cho tung muc dich -> them/bot 1 file khong lam lech cac file khac."""
@@ -198,7 +183,7 @@ def _office_bytes(ext, rng, target):
     media = b""
     if rng.random() < 0.6 and target > 64 * 1024:
         media = b"\xff\xd8\xff\xe0" + rng.randbytes(int(target * rng.uniform(0.3, 0.8)))
-    raw_text = max(2048, (target - len(media)) * 3)   # XML nen ~3 lan
+    raw_text = max(2048, (target - len(media)) * 3)  # XML nen ~3 lan
     if ext == ".docx":
         main_name, main = "word/document.xml", _DOC_HEAD + "".join(_paragraphs(rng, raw_text)) + _DOC_TAIL
         over = ('<Override PartName="/word/document.xml" ContentType="application/'
@@ -276,7 +261,7 @@ def _sizes(rng, budget, lo, hi):
     return out
 
 
-# ---------------------------------------------------------------- sinh du lieu
+# --- sinh du lieu
 
 def generate(out, size=SIZE_DEFAULT, seed=SEED_DEFAULT, verbose=False):
     """Sinh bo du lieu vao thu muc `out` (phai rong hoac chua ton tai). Tra ve tom tat."""
@@ -371,7 +356,7 @@ def _small_config(ext, rng, n):
     return f'<?xml version="1.0" encoding="UTF-8"?><cau_hinh>{body}</cau_hinh>'.encode("ascii")
 
 
-# ---------------------------------------------------------------- mutate
+# --- mutate
 
 def iter_files(root):
     """(duong dan tuong doi dang posix, Path) cua moi file, sap xep theo ten."""
@@ -415,7 +400,7 @@ def mutate(root, percent, seed=SEED_DEFAULT, round_no=1):
             new = b"\n".join(lines)
         elif ext in (".docx", ".xlsx"):
             new = _edit_office(p, frng)
-        else:   # anh/video/zip bi luu lai -> noi dung moi hoan toan
+        else:  # anh/video/zip bi luu lai -> noi dung moi hoan toan
             new = _media_bytes(ext, frng, int(p.stat().st_size * frng.uniform(0.9, 1.1)))
         _write(p, new)
         touch(p)
@@ -453,7 +438,7 @@ def mutate(root, percent, seed=SEED_DEFAULT, round_no=1):
             "vung_file_lon": big_regions}
 
 
-# ---------------------------------------------------------------- kiem chung
+# --- kiem chung
 
 def dataset_digest(root):
     """SHA-256 tren (duong dan, kich thuoc, SHA-256 noi dung) cua moi file, theo thu tu ten."""

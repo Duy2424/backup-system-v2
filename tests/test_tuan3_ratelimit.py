@@ -43,7 +43,7 @@ def test_parse_rate():
 
 
 def test_toc_do_trung_binh_trong_10_phan_tram():
-    c = FakeClock(datetime(2026, 10, 14, 10, 0))                      # thu Tu, gio hanh chinh
+    c = FakeClock(datetime(2026, 10, 14, 10, 0))  # thu Tu, gio hanh chinh
     lim = limiter(c, Schedule(GIO_HANH_CHINH))
     send(lim, 40 * MB)
     rate = 40 * MB / c.elapsed
@@ -52,18 +52,18 @@ def test_toc_do_trung_binh_trong_10_phan_tram():
 
 
 def test_ngoai_gio_va_cuoi_tuan_khong_gioi_han():
-    for start in (datetime(2026, 10, 14, 18, 0), datetime(2026, 10, 18, 10, 0)):     # 18h thu Tu, Chu Nhat
+    for start in (datetime(2026, 10, 14, 18, 0), datetime(2026, 10, 18, 10, 0)):  # 18h thu Tu, Chu Nhat
         c = FakeClock(start)
         send(limiter(c, Schedule(GIO_HANH_CHINH)), 100 * MB)
         assert c.elapsed == 0
 
 
 def test_doi_muc_ngay_khi_qua_moc_gio():
-    c = FakeClock(datetime(2026, 10, 14, 17, 29, 50))                 # con 10 s nua het gio hanh chinh
+    c = FakeClock(datetime(2026, 10, 14, 17, 29, 50))  # con 10 s nua het gio hanh chinh
     send(limiter(c, Schedule(GIO_HANH_CHINH)), 200 * MB)
     # 10 s dau ~20 MB o 2 MB/s, phan con lai khong gioi han -> xong ngay sau moc 17:30
     assert 10 <= c.elapsed <= 10.5
-    c2 = FakeClock(datetime(2026, 10, 14, 7, 59, 58))                 # sap vao gio: 2 s dau khong gioi han
+    c2 = FakeClock(datetime(2026, 10, 14, 7, 59, 58))  # sap vao gio: 2 s dau khong gioi han
     send(limiter(c2, Schedule(GIO_HANH_CHINH)), 6 * MB)
     assert c2.elapsed == 0 or c2.now() >= datetime(2026, 10, 14, 8, 0)
 
@@ -76,5 +76,5 @@ def test_toc_do_co_dinh_va_file_cau_hinh(tmp_path):
     f.write_text('{"mac_dinh": "8MB/s", "khung_gio": [{"thu": [2], "tu": "00:00", "den": "24:00", "toc_do": null}]}',
                  encoding="utf-8")
     s = Schedule.load(f)
-    assert s.rate_at(datetime(2026, 10, 12, 12, 0)) is None            # Thu Hai: khong gioi han
-    assert s.rate_at(datetime(2026, 10, 13, 12, 0)) == 8 * MB          # ngay khac: mac dinh
+    assert s.rate_at(datetime(2026, 10, 12, 12, 0)) is None  # Thu Hai: khong gioi han
+    assert s.rate_at(datetime(2026, 10, 13, 12, 0)) == 8 * MB  # ngay khac: mac dinh

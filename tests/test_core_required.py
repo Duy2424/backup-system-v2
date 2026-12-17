@@ -1,12 +1,6 @@
 """
-Test BAT BUOC tuan 2 (ke hoach DACN):
-  1. Backup roi restore toan bo bo du lieu -> SHA-256 tung file khop 100%.
-  2. Sua 1 byte bat ky trong 1 pack -> restore/check PHAI bao loi xac thuc, khong tra du lieu sai.
-  3. Backup 2 lan lien tiep khong doi gi -> lan 2 sinh 0 chunk moi, 0 pack moi.
-  4. Sua 1 doan giua file lon -> chi vai chunk moi (in ra so chunk moi/tong).
-  5. Sai mat khau khoa -> khong mo duoc kho.
-  6. File rong, file 0 byte, ten tieng Viet co dau, duong dan > 260 ky tu.
-Chay xem so lieu in ra:  python -m pytest -s tests/test_core_required.py
+Test chinh cua kho v2: khoi phuc khop SHA-256, sua 1 byte bi phat hien, chay lai khong doi thi 0 mau moi,
+sai mat khau khong mo duoc, file rong / ten co dau / duong dan dai.
 """
 import os
 import random
@@ -35,7 +29,7 @@ def dataset(tmp_path_factory):
     return root
 
 
-# ---------------------------------------------------------------- 1
+# --- 1
 def test_1_backup_restore_khop_100(tmp_path, dataset):
     repo = new_repo(tmp_path / "kho")
     res = repo.backup([str(dataset)])
@@ -45,16 +39,16 @@ def test_1_backup_restore_khop_100(tmp_path, dataset):
     rst = repo.restore(res["snapshot_id"], out)
     before, after = file_hashes(dataset), file_hashes(out / "du_lieu")
     assert after == before and len(after) == st["files"]
-    assert dirs_of(out / "du_lieu") == dirs_of(dataset)                 # ca thu muc rong
+    assert dirs_of(out / "du_lieu") == dirs_of(dataset)  # ca thu muc rong
     assert rst["files"] == st["files"]
     assert reopen(tmp_path / "kho").check()["errors"] == []
 
 
-# ---------------------------------------------------------------- 2
+# --- 2
 @pytest.mark.parametrize("vi_tri", ["dau", "giua", "index", "cuoi"])
 def test_2_sua_1_byte_trong_pack_bi_phat_hien(tmp_path, dataset, vi_tri):
     src = tmp_path / "kho"
-    repo = new_repo(src, pack_target=2 * 1024 * 1024)                  # nhieu pack nho
+    repo = new_repo(src, pack_target=2 * 1024 * 1024)  # nhieu pack nho
     sid = repo.backup([str(dataset)])["snapshot_id"]
     pid = LocalRepo(src).list_packs()[1]
     p = src / "packs" / pid[:2] / pid
@@ -66,7 +60,7 @@ def test_2_sua_1_byte_trong_pack_bi_phat_hien(tmp_path, dataset, vi_tri):
 
     r = reopen(src)
     rep = r.check()
-    assert any(pid[:12] in e for e in rep["errors"]), rep            # check bao loi dung pack
+    assert any(pid[:12] in e for e in rep["errors"]), rep  # check bao loi dung pack
     out = tmp_path / "ra"
     with pytest.raises(IntegrityError):
         r.restore(sid, out)
@@ -77,7 +71,7 @@ def test_2_sua_1_byte_trong_pack_bi_phat_hien(tmp_path, dataset, vi_tri):
     assert not any(k.endswith(".bks-part") for k in got)
 
 
-# ---------------------------------------------------------------- 3
+# --- 3
 def test_3_backup_lai_khong_doi_gi_khong_sinh_mau_moi(tmp_path, dataset):
     repo = new_repo(tmp_path / "kho")
     repo.backup([str(dataset)])
@@ -85,11 +79,11 @@ def test_3_backup_lai_khong_doi_gi_khong_sinh_mau_moi(tmp_path, dataset):
     print(f"\n[3] lan 2: mau moi {s2['chunks_new']}, pack moi {s2['packs_new']}, "
           f"doc lai {s2['files_read']} file, bo qua {s2['files_cached']} file khong doi")
     assert (s2["chunks_new"], s2["packs_new"], s2["files_read"]) == (0, 0, 0)
-    s3 = repo.backup([str(dataset)], parent=None)["stats"]             # ep doc lai het: van khu trung
+    s3 = repo.backup([str(dataset)], parent=None)["stats"]  # ep doc lai het: van khu trung
     assert (s3["chunks_new"], s3["packs_new"]) == (0, 0) and s3["files_read"] == s3["files"]
 
 
-# ---------------------------------------------------------------- 4
+# --- 4
 @pytest.mark.parametrize("kieu", ["ghi_de", "chen"])
 def test_4_sua_giua_file_lon_chi_vai_mau_moi(tmp_path, kieu):
     src = tmp_path / "src"
@@ -114,7 +108,7 @@ def test_4_sua_giua_file_lon_chi_vai_mau_moi(tmp_path, kieu):
     assert (out / "src" / "csdl.mdf").read_bytes() == data
 
 
-# ---------------------------------------------------------------- 5
+# --- 5
 def test_5_sai_mat_khau_khong_mo_duoc_kho(tmp_path):
     new_repo(tmp_path / "kho")
     with pytest.raises(WrongPassword):
@@ -124,7 +118,7 @@ def test_5_sai_mat_khau_khong_mo_duoc_kho(tmp_path):
     assert reopen(tmp_path / "kho").keys is not None
 
 
-# ---------------------------------------------------------------- 6
+# --- 6
 def test_6_file_rong_ten_tieng_viet_duong_dan_dai(tmp_path):
     src = tmp_path / "Tài liệu"
     write(src / "rỗng.txt", b"")
@@ -145,5 +139,5 @@ def test_6_file_rong_ten_tieng_viet_duong_dan_dai(tmp_path):
     repo.restore(res["snapshot_id"], out)
     assert file_hashes(out / "Tài liệu") == file_hashes(src)
     assert "thư mục trống" in dirs_of(out / "Tài liệu")
-    assert os.stat(out / "Tài liệu" / "rỗng.txt").st_mtime_ns == mt       # tra lai mtime goc
+    assert os.stat(out / "Tài liệu" / "rỗng.txt").st_mtime_ns == mt  # tra lai mtime goc
     shutil.rmtree("\\\\?\\" + str(out) if os.name == "nt" else out)

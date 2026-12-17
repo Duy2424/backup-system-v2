@@ -1,5 +1,4 @@
 """Test ban v1 toi uu: ma hoa, loc file, backup/restore that qua HTTP, bao mat API."""
-import gzip
 import hashlib
 import io
 import json
@@ -27,7 +26,7 @@ def tree_hashes(root):
     return out
 
 
-# ===================================================================== ma hoa
+# --- ma hoa
 
 @pytest.mark.parametrize("size", [0, 1, eu.SEG_SIZE - 1, eu.SEG_SIZE, eu.SEG_SIZE + 1, 3 * eu.SEG_SIZE + 7])
 def test_bkp2_khu_hoi(tmp_path, size):
@@ -44,13 +43,13 @@ def test_bkp2_sua_1_byte_cat_cut_sai_khoa_deu_bi_tu_choi(tmp_path):
     src.write_bytes(os.urandom(3 * eu.SEG_SIZE + 100))
     eu.encrypt_file(src, enc, "k")
     data = enc.read_bytes()
-    for pos in (20, len(data) // 2, len(data) - 1):           # sua 1 byte o dau / giua / cuoi
+    for pos in (20, len(data) // 2, len(data) - 1):  # sua 1 byte o dau / giua / cuoi
         bad = bytearray(data)
         bad[pos] ^= 0x01
         (tmp_path / "bad").write_bytes(bad)
         with pytest.raises(eu.IntegrityError):
             eu.decrypt_file(tmp_path / "bad", tmp_path / "x", "k")
-    (tmp_path / "cut").write_bytes(data[: eu.HEADER_LEN + eu.SEG_SIZE + eu.TAG])   # bo doan cuoi
+    (tmp_path / "cut").write_bytes(data[: eu.HEADER_LEN + eu.SEG_SIZE + eu.TAG])  # bo doan cuoi
     with pytest.raises(eu.IntegrityError):
         eu.decrypt_file(tmp_path / "cut", tmp_path / "x", "k")
     with pytest.raises(eu.IntegrityError):
@@ -66,7 +65,7 @@ def test_doc_duoc_dinh_dang_cu_cbc(tmp_path):
     assert dec.read_bytes() == src.read_bytes()
 
 
-# ===================================================================== loc file
+# --- loc file
 
 def test_bo_loc_khong_con_khop_chuoi_con(tmp_path):
     for rel in ["contract.docx", "backup.txt", "answer.txt", "Thumbs.db", "~$baocao.docx", "x.tmp",
@@ -78,7 +77,7 @@ def test_bo_loc_khong_con_khop_chuoi_con(tmp_path):
     assert got == {"d/contract.docx", "d/backup.txt", "d/answer.txt", "d/ok/Báo cáo.docx"}
 
 
-# ===================================================================== backup / restore that
+# --- backup / restore that
 
 def make_data(root):
     files = {
@@ -120,7 +119,7 @@ def test_backup_restore_qua_http(env):
     stored = os.path.join(config.STORAGE_DIR, f"user_{env.admin['id']}", res["filename"])
     assert os.path.getsize(stored) == res["size"]
     assert hashlib.sha256(open(stored, "rb").read()).hexdigest() == res["sha256"]
-    assert not os.listdir(config.BACKUP_TEMP_DIR)        # khong de lai file tam
+    assert not os.listdir(config.BACKUP_TEMP_DIR)  # khong de lai file tam
 
     # Hong hoa: xoa 1 file, sua 1 file, them 1 file thua
     os.remove(data / "van_ban" / "ghi_chu.txt")
@@ -130,11 +129,11 @@ def test_backup_restore_qua_http(env):
     dry = restore_logic.perform_restore(env.admin, res["filename"], dry_run=True)
     s = dry["compare_result"]["summary"]
     assert (s["to_add"], s["to_overwrite"], s["to_delete"]) == (1, 1, 1)
-    assert not (data / "van_ban" / "ghi_chu.txt").exists()     # chay thu khong doi gi
+    assert not (data / "van_ban" / "ghi_chu.txt").exists()  # chay thu khong doi gi
 
     restore_logic.perform_restore(env.admin, res["filename"])
     after = long_hashes(str(data))
-    assert after.pop("thua.txt")                                   # mac dinh KHONG xoa file thua
+    assert after.pop("thua.txt")  # mac dinh khong xoa file thua
     assert after == before
 
     restore_logic.perform_restore(env.admin, res["filename"], delete_extra=True)
@@ -159,7 +158,7 @@ def test_file_backup_bi_sua_thi_khong_khoi_phuc(env):
     (data / "a.bin").write_bytes(b"hien tai")
     with pytest.raises(eu.IntegrityError):
         restore_logic.perform_restore(env.admin, res["filename"])
-    assert (data / "a.bin").read_bytes() == b"hien tai"            # khong ghi du lieu sai
+    assert (data / "a.bin").read_bytes() == b"hien tai"  # khong ghi du lieu sai
 
 
 def test_khoi_phuc_ban_backup_cu_cua_v1(env, tmp_path):
@@ -196,27 +195,27 @@ def test_huy_giua_chung_khong_de_lai_file_do_dang(env):
     seen = []
 
     def cb(p, m):
-        if m.startswith("Đã xử lý"):        # dang stream du lieu len server
+        if m.startswith("Đã xử lý"):  # dang stream du lieu len server
             seen.append(p)
             raise backup_logic.JobCancelled()
     with pytest.raises(backup_logic.JobCancelled):
         backup_logic.perform_backup(env.admin, paths=[str(data)], components=["files"], progress_cb=cb)
     assert seen, "phai huy trong luc dang gui du lieu"
     d = os.path.join(config.STORAGE_DIR, f"user_{env.admin['id']}")
-    deadline = time.time() + 5          # server can vai tram ms de nhan ra client da ngat
+    deadline = time.time() + 5  # server can vai tram ms de nhan ra client da ngat
     while os.path.isdir(d) and os.listdir(d) and time.time() < deadline:
         time.sleep(0.1)
-    assert not os.path.isdir(d) or os.listdir(d) == []      # khong co .part, khong co .bkup do dang
+    assert not os.path.isdir(d) or os.listdir(d) == []  # khong co .part, khong co .bkup do dang
 
 
-# ===================================================================== API / bao mat
+# --- API / bao mat
 
 def login(client, user="admin", pw="admin-pass-123"):
     r = client.post("/api/ui/login", json={"username": user, "password": pw})
     return r
 
 
-FILES_JOB = {"components": ["files"], "paths": ["C:/Data"], "dest": "E:/Backup"}   # file: bat buoc nguon + noi luu
+FILES_JOB = {"components": ["files"], "paths": ["C:/Data"], "dest": "E:/Backup"}  # file: bat buoc nguon + noi luu
 
 
 def test_dang_nhap_csrf_va_header_bao_mat(env):
@@ -226,7 +225,7 @@ def test_dang_nhap_csrf_va_header_bao_mat(env):
     assert r.status_code == 200
     csrf = r.get_json()["csrf"]
     assert "Content-Security-Policy" in r.headers
-    assert c.post("/api/ui/backups", json=FILES_JOB).status_code == 403     # thieu CSRF
+    assert c.post("/api/ui/backups", json=FILES_JOB).status_code == 403  # thieu CSRF
     r = c.post("/api/ui/backups", json=FILES_JOB, headers={"X-CSRF-Token": csrf})
     assert r.status_code == 201
     assert c.get("/api/ui/overview").get_json()["active_job"]["status"] == "pending"
@@ -254,11 +253,11 @@ def test_mat_khau_kieu_cu_van_dang_nhap_va_tu_nang_cap(env):
 
 def test_agent_chi_lay_duoc_job_cua_minh(env):
     c = env.app.test_client()
-    b_id = database.create_user("nguoi_b", "mat-khau-b-123")
+    b_id = database.create_user("user_khac", "mat-khau-khac-123")
     b = database.get_user_by_id(b_id)
     jid = database.create_job(env.admin["id"], "backup", {"components": ["files"]})
     hb = {"X-Auth-Token": b["token"], "X-Agent-Host": "MAY-B"}
-    assert c.get("/api/jobs/poll", headers=hb).get_json()["job"] is None          # khong thay job cua admin
+    assert c.get("/api/jobs/poll", headers=hb).get_json()["job"] is None  # khong thay job cua admin
     assert c.post(f"/api/jobs/{jid}/update", json={"status": "failed"}, headers=hb).status_code == 404
     ha = {"X-Auth-Token": env.admin["token"], "X-Agent-Host": "MAY-A"}
     job = c.get("/api/jobs/poll", headers=ha).get_json()["job"]
@@ -270,8 +269,8 @@ def test_kho_chi_cho_them(env):
     c = env.app.test_client()
     h = {"X-Auth-Token": env.admin["token"]}
     assert c.put("/api/storage/backups/a.bkup", data=b"abc", headers=h).status_code == 201
-    assert c.put("/api/storage/backups/a.bkup", data=b"xyz", headers=h).status_code == 409     # khong ghi de
-    assert c.delete("/api/storage/backups/a.bkup", headers=h).status_code == 405              # khong co lenh xoa
+    assert c.put("/api/storage/backups/a.bkup", data=b"xyz", headers=h).status_code == 409  # khong ghi de
+    assert c.delete("/api/storage/backups/a.bkup", headers=h).status_code == 405  # khong co lenh xoa
     assert c.post("/api/storage/delete", json={"filename": "a.bkup"}, headers=h).status_code in (404, 405)
     assert c.put("/api/storage/backups/..%5Cx.bkup", data=b"x", headers=h).status_code in (400, 404)
     assert c.get("/api/storage/backups/a.bkup", headers=h).data == b"abc"
@@ -279,7 +278,7 @@ def test_kho_chi_cho_them(env):
 
 def test_lich_tinh_moc_ke_tiep():
     from server.scheduler import compute_next_run
-    now = datetime(2026, 10, 14, 10, 0)          # thu Tu
+    now = datetime(2026, 10, 14, 10, 0)  # thu Tu
     assert compute_next_run("daily", 24, "02:00", 0, now) == datetime(2026, 10, 15, 2, 0)
     assert compute_next_run("daily", 24, "23:30", 0, now) == datetime(2026, 10, 14, 23, 30)
     assert compute_next_run("weekly", 24, "03:00", 0, now) == datetime(2026, 10, 19, 3, 0)

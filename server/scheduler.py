@@ -1,11 +1,4 @@
-"""
-Lap lich backup tu dong (chay tren may server).
-
-- CRUD bang `schedules`.
-- start_scheduler(): luong nen, moi 30 s tao job backup cho lich den han.
-- Kieu lich: hourly (moi N gio) / daily (gio co dinh) / weekly (thu + gio, Thu Hai = 0).
-- Lich den han ma job truoc cua chinh lich do van dang chay -> bo qua lan nay (khong chong job).
-"""
+"""Lich sao luu: moi 30 giay tao job cho lich den han (hourly / daily / weekly). Job truoc chua xong thi bo qua lan nay."""
 import json
 import logging
 import threading
@@ -16,7 +9,7 @@ from shared import database
 
 log = logging.getLogger("server.scheduler")
 TYPES = ("hourly", "daily", "weekly")
-JOB_TYPES = ("backup", "verify")        # verify = khoi phuc thu hang tuan (tuan 6): agent khoi phuc vai file, so SHA-256
+JOB_TYPES = ("backup", "verify")  # verify = khoi phuc thu: agent khoi phuc vai file, so SHA-256
 
 
 def _parse_hhmm(value):
@@ -81,7 +74,7 @@ def toggle_schedule(sched_id):
         return None
     new = 0 if s["enabled"] else 1
     with database.get_db() as conn:
-        if new:     # bat lai -> tinh moc ke tiep tu bay gio, khong chay bu
+        if new:  # bat lai -> tinh moc ke tiep tu bay gio, khong chay bu
             nxt = compute_next_run(s["schedule_type"], s["interval_hours"], s["time_of_day"],
                                    s["day_of_week"]).isoformat(timespec="seconds")
             conn.execute("UPDATE schedules SET enabled=1, next_run=? WHERE id=?", (nxt, sched_id))
@@ -105,7 +98,7 @@ def job_params(s):
         return {"sample": 20, "schedule_id": s["id"]}
     p = {"paths": _load(s.get("backup_paths")), "components": _load(s.get("components")),
          "schedule_id": s["id"]}
-    opts = _load(s.get("options")) or {}          # sao luu file kieu sao chep: noi luu + che do
+    opts = _load(s.get("options")) or {}  # sao luu file kieu sao chep: noi luu + che do
     if opts.get("dest"):
         p.update(dest=opts["dest"], copy_mode=opts.get("copy_mode") or "replace")
     return p
@@ -158,7 +151,7 @@ def start_scheduler(interval=30):
         while True:
             try:
                 check_due()
-            except Exception:       # noqa: BLE001
+            except Exception:  # noqa: BLE001
                 log.exception("Lỗi khi quét lịch")
             _time.sleep(interval)
 

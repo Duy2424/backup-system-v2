@@ -11,7 +11,7 @@
     - Ghi log vao <OutDir>\sql_backup.log. Ma thoat 1 neu co CSDL loi.
     -PrintOnly: chi in lenh se chay (khong can SQL Server) - dung cho test.
 
-    TOI PHAI TU CHAY tren PC co SQL Server - xem docs/tuan3-chay-that.md.
+    Chay tay tren PC co SQL Server.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\sql\sql_backup.ps1 -Mode Full -Database ShopDB

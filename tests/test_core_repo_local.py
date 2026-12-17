@@ -1,6 +1,5 @@
 """2e repo_local: kho thu muc - chi cho them, ghi nguyen tu, index dung lai duoc."""
 import hashlib
-import os
 
 import pytest
 
@@ -26,13 +25,13 @@ def test_pack_missing_locate_va_index_dung_lai(tmp_path):
     other = "f" * 64
     assert repo.missing_chunks(ids + [other, other]) == ids + [other]
     assert repo.put_pack(pid, data) == "created"
-    assert repo.put_pack(pid, data) == "exists"                     # idempotent, khong ghi de
+    assert repo.put_pack(pid, data) == "exists"  # idempotent, khong ghi de
     assert repo.missing_chunks(ids + [other]) == [other]
     assert repo.locate_chunks(ids + [other]) == {ids[0]: pid, ids[1]: pid}
     assert repo.get_pack(pid) == data and repo.get_pack(pid, 0, 8) == packer.HEADER
     # mo lai (tien trinh moi): index dung lai tu footer + bang ID
     assert LocalRepo(tmp_path).missing_chunks(ids) == []
-    assert not list((tmp_path / "tmp").iterdir())                    # khong de lai file tam
+    assert not list((tmp_path / "tmp").iterdir())  # khong de lai file tam
 
 
 def test_tu_choi_du_lieu_sai(tmp_path):
@@ -40,10 +39,10 @@ def test_tu_choi_du_lieu_sai(tmp_path):
     repo = LocalRepo(tmp_path)
     pid, data, _ = make_pack(k, [b"x" * 50])
     with pytest.raises(IntegrityError):
-        repo.put_pack("0" * 64, data)                                # sai SHA
+        repo.put_pack("0" * 64, data)  # sai SHA
     with pytest.raises(IntegrityError):
         bad = b"rac" * 30
-        repo.put_pack(hashlib.sha256(bad).hexdigest(), bad)          # SHA dung nhung sai cau truc
+        repo.put_pack(hashlib.sha256(bad).hexdigest(), bad)  # SHA dung nhung sai cau truc
     with pytest.raises(RepoError):
         repo.put_pack("../../x", data)
     with pytest.raises(NotFound):

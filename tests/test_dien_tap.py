@@ -18,7 +18,7 @@ def test_k8_sua_1_bit_o_3_cho_deu_bi_bat(tmp_path):
         assert "check_nhanh=BAT" in r["ghi_chu"] and "check_day_du=BAT" in r["ghi_chu"]
         assert "khoi_phuc=TU CHOI" in r["ghi_chu"]
         assert "sau_khi_tra_byte=sach" in r["ghi_chu"]
-    assert "khoi_phuc_1_file=TU CHOI" in rows[0]["ghi_chu"]       # GCM cua tung mau bat duoc khi doc Range
+    assert "khoi_phuc_1_file=TU CHOI" in rows[0]["ghi_chu"]  # GCM cua tung mau bat duoc khi doc Range
     assert (tmp_path / "dt.csv").exists() and not any((tmp_path / "w").iterdir())
 
 
@@ -36,7 +36,7 @@ def test_k7_toc_do_gui_khong_vuot_gioi_han(tmp_path):
     rows = _run(tmp_path, "k7", "--size", "4MB", "--pack-mb", "1", "--limit", "1MB/s")
     assert [r["lan_chay"] for r in rows] == [1, 2]
     lech = float(re.search(r"lech=([+-][0-9.]+)%", rows[1]["ghi_chu"]).group(1))
-    assert lech <= 5.0                        # trung binh ca lan chay khong vuot muc dat
+    assert lech <= 5.0  # trung binh ca lan chay khong vuot muc dat
     assert "khong_gioi_han" in rows[0]["ghi_chu"]
 
 
@@ -59,7 +59,7 @@ def test_k8_khong_cho_chay_tren_kho_that(tmp_path):
         _run(tmp_path, "k8", "--repo", "https://100.64.0.1:8443")
 
 
-# ---------------------------------------------------------------- tuan 8: K1, K2 (chay vao API kho that kho/app.py)
+# --- K1, K2 (chay vao API kho that kho/app.py)
 def test_k1_ransomware_bi_chan_truoc_khi_gui_va_khoi_phuc_duoc(tmp_path):
     rows = _run(tmp_path, "k1", "--size", "6MB", "--pack-mb", "1")
     assert [r["mo_ta"] for r in rows] == ["sao lưu bình thường", "ransomware rồi sao lưu: cổng chặn", "khôi phục từ bản tốt cuối"]
@@ -72,8 +72,8 @@ def test_k1_ransomware_bi_chan_truoc_khi_gui_va_khoi_phuc_duoc(tmp_path):
 def test_k2_dung_lai_chi_csdl_va_chia_se_bo_qua_web(tmp_path):
     rows = _run(tmp_path, "k2", "--size", "4MB", "--pack-mb", "1")
     assert [r["mo_ta"] for r in rows][1:3] == ["máy mới: chỉ khôi phục SQLBackup", "máy mới: chỉ khôi phục ChiaSe"]
-    assert rows[1]["so_file"] == 5 and rows[1]["byte_doc"] > 0                   # 1 FULL + 1 DIFF + 3 LOG gia
+    assert rows[1]["so_file"] == 5 and rows[1]["byte_doc"] > 0  # 1 FULL + 1 DIFF + 3 LOG gia
     final = rows[3]["ghi_chu"]
     assert "web_bo_qua=co" in final and "chia_se=khop" in final and "sql_file=khop" in final
-    assert rows[1]["byte_doc"] + rows[2]["byte_doc"] < rows[0]["byte_gui"]        # chi tai phan can, khong tai ca kho
+    assert rows[1]["byte_doc"] + rows[2]["byte_doc"] < rows[0]["byte_gui"]  # chi tai phan can, khong tai ca kho
     assert "restore_pitr.ps1 -Database ShopDB" in final or "chua chay" in final

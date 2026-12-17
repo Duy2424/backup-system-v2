@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-    Day ban sao kho v2 len cloud co Object Lock bang rclone (Nguoi B, tuan 5). Chi THEM, khong bao gio xoa.
+    Day ban sao kho v2 len cloud co Object Lock bang rclone. Chi them, khong bao gio xoa.
 
 .DESCRIPTION
     rclone copy <kho> <remote> --immutable --checksum
-      - copy (KHONG sync): chi chep file moi; khong xoa gi tren cloud.
+      - copy (khong sync): chi chep file moi; khong xoa gi tren cloud.
       - --immutable: file da co tren cloud ma khac noi dung -> bao loi. Pack/snapshot dat ten theo SHA-256 nen
         khong bao gio doi noi dung; neu khac la co chuyen.
       - bo qua tmp\ logs\ locks\ (noi bo kho).
     Sau khi chep: rclone check --one-way (so hash) de chac moi file local da nam tren cloud.
     Bucket bat Object Lock che do Compliance, giu 30 ngay mac dinh: moi file day len tu khoa 30 ngay, het han thi
-    lifecycle cua bucket tu xoa -> khong can viet logic gia han khoa / don dep (ke hoach tuan 5).
+    lifecycle cua bucket tu xoa -> khong can viet logic gia han khoa / don dep.
 
     -Register   : tao Scheduled Task \BackupSystem\DayLenCloud chay hang ngay luc -At (mac dinh 02:30), tai khoan SYSTEM.
     -NotifyUrl  : POST ket qua JSON toi web server (http://127.0.0.1:5000/api/notify?token=<AGENT_TOKEN>) -> Thong bao + Telegram.
@@ -49,7 +49,7 @@ function Invoke-Rclone([string[]]$argv) {
     return $LASTEXITCODE
 }
 
-# ------------------------------------------------------------------ dang ky lich hang ngay
+# --- dang ky lich hang ngay
 if ($Register) {
     $self = $MyInvocation.MyCommand.Path
     $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$self`" -KhoDir `"$KhoDir`" -Remote `"$Remote`" -RcloneExe `"$RcloneExe`""
@@ -69,7 +69,7 @@ if ($Register) {
     exit 0
 }
 
-# ------------------------------------------------------------------ chep + kiem tra
+# --- chep + kiem tra
 if (-not $PrintOnly) {
     if (-not (Test-Path (Join-Path $KhoDir 'config'))) { Write-Host "Khong thay kho tai $KhoDir (chua init?)"; exit 1 }
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null

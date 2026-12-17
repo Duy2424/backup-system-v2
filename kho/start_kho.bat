@@ -1,13 +1,10 @@
 @echo off
 title BACKUP KHO v2
-echo ============================================================
-echo  BACKUP SYSTEM - KHO v2 (API chi them, khong xoa)
-echo ============================================================
-echo  Thu muc kho: %KHO_DIR% (doi bang: set KHO_DIR=D:\kho-v2)
-echo  Nghe 127.0.0.1:8080 - Caddy mTLS dung truoc (deploy\kho\Caddyfile)
-echo  Lan dau: python -m core init --repo http://127.0.0.1:8080
-echo  Dung kho: dong cua so nay hoac Ctrl+C
-echo ============================================================
+echo BACKUP SYSTEM - KHO v2 (API chi them, khong xoa)
+echo Thu muc kho: %KHO_DIR% (doi bang: set KHO_DIR=D:\kho-v2)
+echo Nghe 127.0.0.1:8080 - Caddy mTLS dung truoc (deploy\kho\Caddyfile)
+echo Lan dau: python -m core init --repo http://127.0.0.1:8080
+echo Dung kho: dong cua so nay hoac Ctrl+C
 echo.
 
 cd /d "%~dp0.."

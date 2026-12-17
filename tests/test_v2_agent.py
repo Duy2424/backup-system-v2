@@ -1,7 +1,6 @@
 """Agent chay job web bang loi v2: sao luu -> ban ghi v2 tren server -> khoi phuc tai cho."""
 import os
 
-import pytest
 
 from shared import config, database
 from tests.core_helpers import PASSWORD, file_hashes, new_repo, write
@@ -20,7 +19,7 @@ def test_khoi_phuc_tai_cho_core(tmp_path):
     dry = repo.restore(sid, in_place=True, delete_extra=True, dry_run=True)
     assert (dry["to_write"], dry["deleted"]) == (2, 1) and (src / "thua.txt").exists()
     st = repo.restore(sid, in_place=True)
-    assert st["unchanged"] == 0 and st["files"] == 2 and (src / "thua.txt").exists()   # mac dinh khong xoa
+    assert st["unchanged"] == 0 and st["files"] == 2 and (src / "thua.txt").exists()  # mac dinh khong xoa
     st2 = repo.restore(sid, in_place=True, delete_extra=True)
     assert st2["files"] == 0 and st2["unchanged"] == 2 and st2["deleted"] == 1
     assert file_hashes(src) == goc
@@ -36,7 +35,7 @@ def test_job_web_chay_bang_v2(env, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "V2_PASSWORD_FILE", str(tmp_path / "pw.txt"))
     monkeypatch.setattr(A, "_v2", None)
     applied = []
-    monkeypatch.setattr(system_state, "restore_system_state", lambda st: applied.append(st))   # KHONG doi mang that
+    monkeypatch.setattr(system_state, "restore_system_state", lambda st: applied.append(st))  # khong doi mang that
 
     data = tmp_path / "Data"
     write(data / "Hợp đồng.docx", os.urandom(300_000))
@@ -60,4 +59,4 @@ def test_job_web_chay_bang_v2(env, tmp_path, monkeypatch):
     rj = database.get_job(rid)
     assert rj["status"] == "completed", rj["message"]
     assert file_hashes(data) == goc
-    assert applied and applied[0]["components"] == ["ipv4"]          # cau hinh mang lay tu chinh snapshot
+    assert applied and applied[0]["components"] == ["ipv4"]  # cau hinh mang lay tu chinh snapshot

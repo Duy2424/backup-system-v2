@@ -1,12 +1,7 @@
 """
-Agent - chay tren may can backup (trong do an: PC o nha, cung may voi server).
+Agent: hoi server lay viec (sao luu, khoi phuc, mang, router), lam roi bao tien do.
 
-  - Poll server moi AGENT_POLL_INTERVAL giay lay job CUA chinh user so huu token.
-  - Moi lan poll gui kem ten may/phien ban -> web hien agent online/offline.
-  - Bao tien do toi da ~2 lan/giay; server tra ve co 'cancel' khi nguoi dung bam Huy.
-  - Lan poll dau tien (startup=1): server danh dau cac job 'running' cu la that bai.
-
-Chay:  python -m agent.agent      (hoac agent\\start_agent.bat)
+Chay: python -m agent
 """
 import logging
 import os
@@ -23,7 +18,7 @@ import requests  # noqa: E402
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from shared.text import vn_int, vn_mb, vn_num  # noqa: E402
-from agent import backup_logic, file_copy, folder_browser, restore_logic  # noqa: E402
+from agent import backup_logic, copy_guard, file_copy, folder_browser, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
 log = logging.getLogger("agent")
@@ -100,7 +95,7 @@ def v2_engine():
 
 
 def _legacy_backup(api, job, rep):
-    """Cach truoc gop y: file dong goi chung vao .bkup (v1) hoac kho v2."""
+    """Job khong co noi luu (lich cu, CLI): file dong goi vao .bkup hoac kho v2."""
     user, params = job["_user"], job.get("params") or {}
     if config.ENGINE == "v2":
         from core.anomaly import AnomalyDetected
@@ -131,23 +126,34 @@ def _scaled(rep, start, end):
 
 def handle_backup(api, job):
     """
-    Gop y cua thay: thanh phan "files" khong con dong goi .bkup - agent CHEP nguyen file/thu muc ra noi nguoi dung
+    Thanh phan "files": agent CHEP nguyen file/thu muc ra noi nguoi dung
     chon (thay the ban cu hoac luu ban moi). Cac thanh phan cau hinh mang/he thong van vao .bkup (hoac kho v2).
     """
     user, params = job["_user"], job.get("params") or {}
     rep = Reporter(api, job["id"])
     comps = list(params.get("components") or config.BACKUP_COMPONENTS)
     if "files" in comps and not params.get("dest"):
-        # Job khong co noi luu (lich tao truoc ban nay, CLI/dien tap v2): giu cach cu, file vao .bkup / kho v2
+        # Job khong co noi luu (lich cu, CLI): file vao .bkup / kho v2
         return _legacy_backup(api, job, rep)
     sys_comps = [c for c in comps if c != "files"]
     full = set(comps) >= set(config.BACKUP_COMPONENTS)
     msgs = []
     if "files" in comps:
+        # Cong chan bat thuong truoc khi chep: file bi ma hoa khong duoc de len ban sao tot
+        from core.anomaly import AnomalyDetected
+        rep(1, "Kiểm tra dấu hiệu bất thường (file mồi, file bị mã hoá)…")
+        try:
+            _, guard_entries = copy_guard.check(params.get("paths") or [])
+        except AnomalyDetected as e:
+            raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không chép gì ra nơi lưu: {'; '.join(e.report['reasons'])}") from None
         t0 = time.perf_counter()
         r = file_copy.copy_to_destination(params.get("paths") or [], params["dest"], params.get("copy_mode") or "replace",
                                           progress_cb=_scaled(rep, 0, 60 if sys_comps else 99))
         secs = time.perf_counter() - t0
+        try:
+            copy_guard.save_baseline(params.get("paths") or [], guard_entries)
+        except OSError as e:
+            log.warning("Không lưu được mốc cổng chặn: %s", e)
         api.backup_done(job["id"], {"engine": "copy", "copy": r, "components": ["files"],
                                     "stats": {"seconds": round(secs, 2), "files": r["files"], "bytes_source": r["bytes"],
                                               "skipped": len(r["skipped"])}})
@@ -198,7 +204,7 @@ def handle_restore(api, job):
     def progress(p, m):
         rep(p, m)
         if p >= 100 and not params.get("dry_run"):
-            # Bao xong TRUOC khi doi IP/firewall (co the cat ket noi toi server)
+            # Bao xong truoc khi doi IP/firewall (co the cat ket noi toi server)
             api.update(job["id"], status="completed", progress=100, message=m, completed=True)
 
     res = restore_logic.perform_restore(
@@ -233,7 +239,7 @@ def _restore_copy(params, rep):
     return msg
 
 
-# ===================================================================== mang: profile + router (gop y cua thay)
+# --- mang: profile + router
 
 def handle_net_capture(api, job):
     """Chup cau hinh mang hien tai cua may nay thanh 1 profile (luu tren server)."""
@@ -274,7 +280,7 @@ def handle_net_apply(api, job):
     head = f"Đã áp profile '{name}': {len(steps)} bước" + (f", {len(warnings)} cảnh báo" if warnings else "")
     early = any(st.kind == "adapter" for st in steps)
     if early:
-        # doi IP co the cat ket noi toi server -> bao xong TRUOC (giong khoi phuc)
+        # doi IP co the cat ket noi toi server -> bao xong truoc (giong khoi phuc)
         api.update(job["id"], status="completed", progress=100, message=head, completed=True, result=plan_text)
     else:
         rep(50, f"Đang áp {len(steps)} bước…", force=True)
@@ -353,7 +359,7 @@ def _need_v2():
 
 
 def handle_verify(api, job):
-    """Tuan 6: khoi phuc thu vai file ngau nhien tu snapshot moi nhat, so SHA-256. Loi -> job that bai -> Telegram."""
+    """Khoi phuc thu vai file ngau nhien tu snapshot moi nhat, so SHA-256. Sai -> job that bai."""
     params = job.get("params") or {}
     rep = Reporter(api, job["id"])
     eng = _need_v2()
@@ -397,7 +403,7 @@ def run_job(api, job):
     except JobCancelled:
         api.update(jid, status="cancelled", message="Đã huỷ theo yêu cầu", completed=True)
         log.info("Job #%s đã huỷ", jid)
-    except Exception as e:      # noqa: BLE001 - moi loi deu bao ve server
+    except Exception as e:  # noqa: BLE001 - moi loi deu bao ve server
         log.error("Job #%s lỗi: %s\n%s", jid, e, traceback.format_exc())
         api.update(jid, status="failed", message=f"Lỗi: {e}", completed=True)
 

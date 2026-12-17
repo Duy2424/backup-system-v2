@@ -1,18 +1,7 @@
 """
-Ghi nhan / khoi phuc cau hinh he thong Windows:
-  card mang (IPv4/IPv6), firewall (3 profile + rule), Defender,
-  persistent route, hosts, SMB share, portproxy.
+Ghi nhan / khoi phuc cau hinh Windows: card mang, tuong lua, Defender, route, hosts, SMB share, portproxy.
 
-Toi uu so voi v1 goc:
-  - Ghi nhan bang MOT tien trinh PowerShell duy nhat (v1 goi ~8 tien trinh, moi cai
-    ton 0,3-1 s khoi dong) va CHI lay thanh phan duoc chon.
-  - Xuat JSON UTF-8 -> ten card/share tieng Viet khong bi loi ma.
-  - Dung cmdlet (khong phu thuoc ngon ngu Windows) thay vi doc chu cua netsh/route;
-    netsh chi con la phuong an du phong.
-  - Port filter cua firewall rule lay 1 lan roi noi theo InstanceID (cmdlet tra ket
-    qua khong theo thu tu dau vao).
-Khoi phuc giu nguyen cac lenh netsh cua v1 (da kiem chung tren Server 2012), them
-kiem tra dau vao de chong chen lenh.
+Ghi nhan bang mot tien trinh PowerShell, xuat JSON UTF-8. Khoi phuc bang netsh, dau vao duoc kiem tra chong chen lenh.
 """
 import json
 import logging
@@ -28,7 +17,7 @@ NETWORK_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "p
                       "router", "wifi", "proxy"]
 
 
-# ===================================================================== ghi nhan
+# --- ghi nhan
 
 _PS_CAPTURE = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -209,7 +198,7 @@ def _read_hosts():
 def capture_system_state(components=None):
     """
     Ghi nhan cau hinh cho cac thanh phan duoc chon (None = tat ca).
-    Ket qua co cung cau truc voi ban v1 goc da loc theo thanh phan
+    Ket qua co cung cau truc voi ban cu, da loc theo thanh phan
     (khoa nao khong co nghia la thanh phan do khong duoc backup).
     """
     comps = [c for c in (components or NETWORK_COMPONENTS)]
@@ -254,12 +243,12 @@ def capture_system_state(components=None):
         na["port_proxy"] = network_advanced.parse_portproxy(data.get("portproxy_text") or "")
     if na:
         state["network_advanced"] = na
-    # router / wifi / proxy (gop y cua thay): 1 tien trinh PowerShell rieng, chi khi duoc chon
+    # router / wifi / proxy: 1 tien trinh PowerShell rieng, chi khi duoc chon
     state.update(router_win.capture(comps))
     return state
 
 
-# ===================================================================== khoi phuc (lenh giu tu v1)
+# --- khoi phuc (lenh giu tu v1)
 
 def restore_network_adapter(a):
     if not IS_WINDOWS:
@@ -269,7 +258,7 @@ def restore_network_adapter(a):
     if not name:
         return False
     ipv4 = a.get("ipv4")
-    if ipv4 is None and a.get("ip") is not None:          # dinh dang cu
+    if ipv4 is None and a.get("ip") is not None:  # dinh dang cu
         ipv4 = {k: a.get(k) for k in ("ip", "prefix", "gateway", "dns", "dhcp", "subnet_mask")}
     if ipv4 and (ipv4.get("ip") or ipv4.get("dhcp")):
         _restore_ipv4(name, ipv4)
@@ -361,7 +350,7 @@ def restore_system_state(state):
     for label, fn, arg in steps:
         try:
             fn(arg)
-        except Exception as e:          # noqa: BLE001 - mot muc loi khong chan cac muc khac
+        except Exception as e:  # noqa: BLE001 - mot muc loi khong chan cac muc khac
             log.error("Khoi phuc %s loi: %s", label, e)
     if state.get("network_advanced"):
         network_advanced.restore_network_advanced(state["network_advanced"])

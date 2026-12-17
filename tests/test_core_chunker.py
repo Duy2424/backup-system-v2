@@ -1,6 +1,5 @@
 """2b chunker: FastCDC stream phai cho ket qua giong het cat ca bo dem."""
 import io
-import os
 import random
 
 import pytest
@@ -26,9 +25,9 @@ def test_stream_giong_cat_ca_file(size, read_size):
 def test_tham_so_mac_dinh_tren_du_lieu_lon():
     data = rand(24 * 1024 * 1024, 7)
     p = ChunkerParams()
-    got = list(iter_chunks(io.BytesIO(data), p))           # read_size mac dinh 32 MiB > du lieu
+    got = list(iter_chunks(io.BytesIO(data), p))  # read_size mac dinh 32 MiB > du lieu
     assert got == chunk_bytes(data, p)
-    got2 = list(iter_chunks(io.BytesIO(data), p, read_size=9 * 1024 * 1024))   # buoc phai doc nhieu lan
+    got2 = list(iter_chunks(io.BytesIO(data), p, read_size=9 * 1024 * 1024))  # buoc phai doc nhieu lan
     assert got2 == got
     assert all(p.min_size <= len(c) <= p.max_size for c in got[:-1])
 
@@ -51,7 +50,7 @@ def test_chen_giua_file_chi_doi_vai_mau():
     mid = len(data) // 2
     b = chunk_bytes(data[:mid] + b"CHEN-THEM" * 11 + data[mid:], SMALL)
     moi = set(b) - set(a)
-    assert len(moi) <= 3 < len(b)          # FastCDC tu dong bo lai ngay sau cho chen
+    assert len(moi) <= 3 < len(b)  # FastCDC tu dong bo lai ngay sau cho chen
 
 
 def test_tham_so_sai():

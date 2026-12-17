@@ -1,15 +1,7 @@
 """
-Restore (ban v1 toi uu).
+Khoi phuc ban .bkup: tai stream -> giai ma -> giai nen ra thu muc tam, kiem tra xong moi ghi vao du lieu that.
 
-  HTTP GET (stream) ──► giai ma (BKP2 GCM / BKUP cu) ──► zstd | gzip ──► tar (stream) ──► thu muc tam
-                                                                  (khong luu file .bkup xuong dia)
-
-Sau khi giai nen + XAC THUC xong toan bo moi dong vao du lieu that:
-  - so sanh snapshot ban backup voi hien tai (chi bam file nghi ngo: khac mtime)
-  - them file thieu, ghi de file khac (tra lai mtime goc)
-  - (tuy chon) xoa file thua khong co trong ban backup - MAC DINH TAT
-  - (tuy chon) khoi phuc ra thu muc khac thay vi vi tri cu
-  - (tuy chon) ap lai cau hinh mang/he thong
+Chi ghi file thieu/khac. Xoa file thua, khoi phuc ra thu muc khac, ap lai cau hinh he thong la tuy chon.
 """
 import json
 import logging
@@ -45,7 +37,7 @@ class _CountingReader:
 
 
 def _open_tar_stream(plain):
-    """plain: BufferedReader da giai ma. Tu nhan dien zstd (moi) / gzip (v1 goc)."""
+    """plain: BufferedReader da giai ma. Tu nhan dien zstd / gzip (ban cu)."""
     if plain.peek(4)[:4] == ZSTD_MAGIC:
         return tarfile.open(fileobj=zstandard.ZstdDecompressor().stream_reader(plain), mode="r|")
     return tarfile.open(fileobj=plain, mode="r|*")
@@ -89,7 +81,7 @@ def extract_stream(tar, dest_root, dest_for=None):
 def _place(src, dst, mtime=None):
     os.makedirs(long_path(os.path.dirname(dst)), exist_ok=True)
     try:
-        os.replace(long_path(src), long_path(dst))          # cung o dia: doi ten, khong chep
+        os.replace(long_path(src), long_path(dst))  # cung o dia: doi ten, khong chep
     except OSError:
         shutil.copyfile(long_path(src), long_path(dst))
     if mtime:
@@ -226,7 +218,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
         if dry_run:
             progress(100, "Chạy thử xong (không thay đổi gì)")
         else:
-            # Bao 100% TRUOC khi doi mang: doi IP/firewall co the cat ket noi toi server.
+            # Bao 100% truoc khi doi mang: doi IP/firewall co the cat ket noi toi server.
             progress(100, f"Khôi phục xong trong {vn_num(secs)} giây" +
                      (", đang áp dụng cấu hình hệ thống..." if backup_state and restore_system and not target_dir else ""))
             if backup_state and restore_system and not target_dir:

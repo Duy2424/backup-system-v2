@@ -1,12 +1,11 @@
 """
-Tuan 4 (B): trang tong quan v2 - RPO xanh/vang/do, ti le khu trung lap, may & snapshot, tinh trang kho;
+Trang tong quan - RPO xanh/vang/do, ti le khu trung lap, may & snapshot, tinh trang kho;
 job 'verify' (khoi phuc thu) va 'check' (kiem tra kho) tao tu web, agent chay bang loi v2; lich 'verify'.
 """
 import json
 import os
 from datetime import datetime, timedelta
 
-import pytest
 import requests
 
 from server import monitor, scheduler
@@ -35,10 +34,10 @@ def v2_backup(uid, host, hours_ago, files=100, nbytes=50_000_000, uploaded=40_00
     return bid
 
 
-# ---------------------------------------------------------------- RPO
+# --- rpo
 def test_rpo_xanh_vang_do():
     now = datetime(2026, 11, 14, 10, 0).astimezone()
-    at = lambda h: (now - timedelta(hours=h)).isoformat()      # noqa: E731
+    at = lambda h: (now - timedelta(hours=h)).isoformat()  # noqa: E731
     assert monitor.rpo_status(None, now, 24)["status"] == "do"
     assert monitor.rpo_status(at(2), now, 24)["status"] == "xanh"
     assert monitor.rpo_status(at(23.9), now, 24)["status"] == "xanh"
@@ -51,11 +50,11 @@ def test_rpo_xanh_vang_do():
 
 
 def test_ti_le_khu_trung_lap():
-    st = lambda b, u: json.dumps({"engine": "v2", "bytes": b, "bytes_uploaded": u})   # noqa: E731
+    st = lambda b, u: json.dumps({"engine": "v2", "bytes": b, "bytes_uploaded": u})  # noqa: E731
     backups = [{"status": "completed", "stats": st(500, 500), "size": 500},
                {"status": "completed", "stats": st(500, 40), "size": 40},
                {"status": "completed", "stats": st(500, 40), "size": 40},
-               {"status": "completed", "stats": json.dumps({"files": 3}), "size": 999},        # v1: bo qua
+               {"status": "completed", "stats": json.dumps({"files": 3}), "size": 999},  # v1: bo qua
                {"status": "failed", "stats": st(500, 1), "size": 1}]
     d = monitor.dedup(backups)
     assert d["snapshots"] == 3 and d["logical"] == 1500 and d["uploaded"] == 580
@@ -63,7 +62,7 @@ def test_ti_le_khu_trung_lap():
     assert monitor.dedup([])["ratio"] is None
 
 
-# ---------------------------------------------------------------- kho
+# --- kho
 def test_kho_stats_doc_thu_muc(tmp_path, monkeypatch):
     repo = new_repo(tmp_path / "kho")
     write(tmp_path / "d" / "a.bin", os.urandom(20_000))
@@ -96,7 +95,7 @@ def test_kho_stats_qua_api_kho_that(tmp_path, monkeypatch):
         srv.shutdown()
 
 
-# ---------------------------------------------------------------- API tong quan + su kien
+# --- API tong quan + su kien
 def test_tong_quan_co_rpo_may_snapshot_dedup_su_kien(env, monkeypatch):
     monkeypatch.setattr(config, "KHO_DIR", "")
     monkeypatch.setattr(config, "KHO_URL", "")
@@ -141,7 +140,7 @@ def test_tong_quan_chua_co_gi_thi_rpo_do(env, monkeypatch):
     assert k["kho"] is None and k["dedup"]["ratio"] is None and k["rpo_hours"] == config.RPO_HOURS
 
 
-# ---------------------------------------------------------------- job verify / check qua web, agent chay v2
+# --- job verify / check qua web, agent chay v2
 def test_khoi_phuc_thu_va_kiem_tra_kho_tu_web(env, tmp_path, monkeypatch):
     import agent.agent as A
     from server import notify
@@ -162,7 +161,7 @@ def test_khoi_phuc_thu_va_kiem_tra_kho_tu_web(env, tmp_path, monkeypatch):
 
     r = s.post(f"{env.url}/api/ui/kho/verify", json={"sample": 5})
     assert r.status_code == 201 and r.json()["job"]["type"] == "verify"
-    assert s.post(f"{env.url}/api/ui/kho/verify", json={"sample": 5}).status_code == 409      # trung
+    assert s.post(f"{env.url}/api/ui/kho/verify", json={"sample": 5}).status_code == 409  # trung
     A.run_job(api, api.poll())
     j = database.get_job(r.json()["job"]["id"])
     assert j["status"] == "completed" and "2/2 file khớp SHA-256" in j["message"], j["message"]
@@ -196,7 +195,7 @@ def test_lich_khoi_phuc_thu_hang_tuan(env):
                                                    "time_of_day": "03:00", "day_of_week": 6, "job_type": "verify"})
     assert r.status_code == 201, r.text
     sc = r.json()["schedule"]
-    assert sc["job_type"] == "verify" and sc["components"] == list(config.BACKUP_COMPONENTS)   # components mac dinh, khong dung
+    assert sc["job_type"] == "verify" and sc["components"] == list(config.BACKUP_COMPONENTS)  # components mac dinh, khong dung
     n = scheduler.check_due(now=datetime.now() + timedelta(days=8))
     assert n == 1
     job = database.list_jobs(env.admin["id"], 1)[0]

@@ -1,11 +1,4 @@
-"""
-CSDL SQLite: users, backups, jobs, schedules, agents.
-
-- WAL + busy_timeout: UI poll lien tuc trong luc agent ghi tien do khong bi "database is locked".
-- Mat khau bam scrypt; hash cu (salt$sha256) van dang nhap duoc va tu nang cap.
-- Moi thoi diem luu dang ISO 8601 co mui gio.
-- Migration theo PRAGMA user_version (CSDL cu cua v1 tu nang cap khi khoi dong).
-"""
+"""SQLite: users, backups, jobs, schedules, agents, events. Bat WAL de web doc trong luc agent ghi; mat khau bam scrypt."""
 import base64
 import hashlib
 import hmac
@@ -25,7 +18,7 @@ def now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-# ===================================================================== mat khau / token
+# --- mat khau / token
 
 def hash_password(password):
     salt = secrets.token_bytes(16)
@@ -42,7 +35,7 @@ def verify_password(password, stored):
                                   n=int(n), r=int(r), p=int(p), dklen=len(dk) // 2)
             ok = hmac.compare_digest(calc.hex(), dk)
             return ok, ok and (int(n), int(r), int(p)) != (_SCRYPT["n"], _SCRYPT["r"], _SCRYPT["p"])
-        salt, digest = stored.split("$")            # dinh dang v1: salt$sha256(salt+pw)
+        salt, digest = stored.split("$")  # dinh dang v1: salt$sha256(salt+pw)
         calc = hashlib.sha256((salt + password).encode()).hexdigest()
         ok = hmac.compare_digest(calc, digest)
         return ok, ok
@@ -59,7 +52,7 @@ def generate_encryption_key():
     return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
 
 
-# ===================================================================== ket noi
+# --- ket noi
 
 @contextmanager
 def get_db():
@@ -176,7 +169,7 @@ def init_db(admin_password=None):
             key TEXT PRIMARY KEY,
             value TEXT
         );
-        -- gop y cua thay: nhieu profile mang (them / xoa / ap), thiet bi router MikroTik + ban sao luu cua no
+        -- nhieu profile mang (them / xoa / ap), thiet bi router MikroTik + ban sao luu cua no
         CREATE TABLE IF NOT EXISTS network_profiles (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
@@ -233,7 +226,7 @@ def init_db(admin_password=None):
             conn.execute("ALTER TABLE backups ADD COLUMN stats TEXT")
         if "components" not in _columns(conn, "schedules"):
             conn.execute("ALTER TABLE schedules ADD COLUMN components TEXT")
-        # --- v3 (tuan 4-6): may tao ban sao luu; lich co the la 'verify' (khoi phuc thu hang tuan) ---
+        # --- v3: may tao ban sao luu; lich co the la 'verify' (khoi phuc thu hang tuan) ---
         if "host" not in _columns(conn, "backups"):
             conn.execute("ALTER TABLE backups ADD COLUMN host TEXT")
         if "job_type" not in _columns(conn, "schedules"):
@@ -255,7 +248,7 @@ def init_db(admin_password=None):
         return created_pw
 
 
-# ===================================================================== users
+# --- users
 
 _USER_PUBLIC = "id, username, role, token, created_at"
 
@@ -286,7 +279,7 @@ def authenticate(username, password):
     """Tra ve user neu dung mat khau (tu nang cap hash cu)."""
     user = get_user_by_username(username)
     if not user:
-        hash_password(password)                 # can bang thoi gian tra loi
+        hash_password(password)  # can bang thoi gian tra loi
         return None
     ok, rehash = verify_password(password, user["password"])
     if not ok:
@@ -343,7 +336,7 @@ def count_admins():
         return conn.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
 
 
-# ===================================================================== backups
+# --- backups
 
 _BACKUP_COLS = {"size", "snapshot_summary", "status", "stats", "filename", "paths", "backup_type", "host"}
 
@@ -388,7 +381,7 @@ def backup_stats(user_id):
     return {"total_backups": row["n"], "total_size": row["total"], "last_backup": last}
 
 
-# ===================================================================== jobs
+# --- jobs
 
 _JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested", "result"}
 ACTIVE = ("pending", "running")
@@ -465,7 +458,7 @@ def cancel_job(job_id):
         return _one(conn, "SELECT * FROM jobs WHERE id=?", (job_id,))
 
 
-# ===================================================================== agents
+# --- agents
 
 def touch_agent(user_id, hostname, ip, version=None, platform=None, browser_port=None, current_job=None):
     with get_db() as conn:
@@ -486,7 +479,7 @@ def list_agents(user_id):
             "SELECT * FROM agents WHERE user_id=? ORDER BY last_seen DESC", (user_id,))]
 
 
-# ===================================================================== su kien / thong bao (tuan 4-6)
+# --- su kien / thong bao
 
 EVENT_LEVELS = ("info", "ok", "warn", "err")
 ACK_VALUES = ("binh_thuong", "su_co")

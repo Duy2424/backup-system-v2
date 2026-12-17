@@ -1,8 +1,4 @@
-"""
-Tuan 3 (B): script trien khai kho - Caddyfile mTLS, cap/thu hoi chung chi (openssl), cai dich vu + icacls cam xoa,
-tuong lua. Script PowerShell chay -PrintOnly (khong can quyen admin); phan chung chi chay THAT neu may co openssl
-(Git for Windows) va kiem tra mTLS that voi API kho.
-"""
+"""Script trien khai kho: Caddyfile mTLS, cap/thu hoi chung chi, dich vu + icacls cam xoa (chay -PrintOnly)."""
 import os
 import shutil
 import ssl
@@ -75,14 +71,14 @@ def test_chung_chi_that_mtls_kho_tu_choi_khong_co_chung_chi(tmp_path):
         assert (certs / f).is_file(), f
     allow = (cdir / "clients.caddy").read_text(encoding="utf-8")
     assert "trusted_leaf_cert_file certs/clients/laptop-test.crt" in allow
-    cdir2 = tmp_path / "caddy-khac"                                  # CA khac (ke tan cong tu cap chung chi)
+    cdir2 = tmp_path / "caddy-khac"  # CA khac (ke tan cong tu cap chung chi)
     cdir2.mkdir()
     ps("make_certs.ps1", "-InitCA", "-CaddyDir", str(cdir2))
     ps("make_certs.ps1", "-Client", "ke-la", "-CaddyDir", str(cdir2))
 
-    # Mo phong Caddy: TLS server BAT BUOC chung chi client do CA noi bo ky, phia sau la API kho that
+    # Mo phong Caddy: TLS server bat buoc chung chi client do CA noi bo ky, phia sau la API kho that
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.maximum_version = ssl.TLSVersion.TLSv1_2        # TLS 1.3 tu choi client sau handshake -> client chi thay "mat ket noi"
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2  # TLS 1.3 tu choi client sau handshake -> client chi thay "mat ket noi"
     ctx.load_cert_chain(str(certs / "server.crt"), str(certs / "server.key"))
     ctx.load_verify_locations(str(certs / "ca.crt"))
     ctx.verify_mode = ssl.CERT_REQUIRED
@@ -96,9 +92,9 @@ def test_chung_chi_that_mtls_kho_tu_choi_khong_co_chung_chi(tmp_path):
         assert good.list_keys()
         assert requests.get(f"{url}/health", cert=(str(certs / "clients/laptop-test.crt"), str(certs / "clients/laptop-test.key")),
                             verify=str(certs / "ca.crt")).json()["initialized"]
-        with pytest.raises(RepoError, match="TLS|mất kết nối"):         # khong co chung chi client -> bi tu choi
+        with pytest.raises(RepoError, match="TLS|mất kết nối"):  # khong co chung chi client -> bi tu choi
             HttpRepo(url, ca=str(certs / "ca.crt"), retries=0).list_keys()
-        with pytest.raises(RepoError, match="TLS|mất kết nối"):         # chung chi do CA KHAC ky -> bi tu choi
+        with pytest.raises(RepoError, match="TLS|mất kết nối"):  # chung chi do CA KHAC ky -> bi tu choi
             HttpRepo(url, cert=str(cdir2 / "certs/clients/ke-la.crt"), key=str(cdir2 / "certs/clients/ke-la.key"),
                      ca=str(certs / "ca.crt"), retries=0).list_keys()
     finally:
@@ -116,7 +112,7 @@ def test_cai_dat_kho_print_only_cam_xoa_dung_thu_muc():
     for d in ("packs", "snapshots", "keys"):
         assert rf"CMD icacls.exe D:\kho-test\{d} /deny *S-1-5-19:(OI)(CI)(DE,DC)" in out, d
     assert r"CMD icacls.exe D:\kho-test\tmp /grant *S-1-5-19:(OI)(CI)(M)" in out
-    assert r"CMD icacls.exe D:\kho-test /deny *S-1-5-19:(OI)(NP)(IO)(DE)" in out      # config khong xoa duoc
+    assert r"CMD icacls.exe D:\kho-test /deny *S-1-5-19:(OI)(NP)(IO)(DE)" in out  # config khong xoa duoc
     assert r"CMD icacls.exe D:\kho-test /deny *S-1-5-19:(DC)" in out
     assert "TASK \\BackupSystem\\BackupKho [AtStartup] NT AUTHORITY\\LOCAL SERVICE:" in out
     assert '-B -m kho --kho "D:\\kho-test" --host 127.0.0.1 --port 8081' in out

@@ -7,7 +7,7 @@ from core.repo_local import LocalRepo
 from core.repository import Repository, init_repo
 from shared.snapshot import long_path
 
-FAST_SCRYPT = {"n": 2 ** 12}       # test chay nhanh; mac dinh that la 2^15
+FAST_SCRYPT = {"n": 2 ** 12}  # test chay nhanh; mac dinh that la 2^15
 PASSWORD = "mật-khẩu-thử 123"
 SMALL = ChunkerParams(2 * 1024, 8 * 1024, 64 * 1024)
 

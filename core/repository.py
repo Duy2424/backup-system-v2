@@ -1,17 +1,9 @@
 """
-Thao tac muc cao tren kho v2: init, open, backup, restore, snapshots, check.
+Thao tac tren kho v2: init, backup, restore, snapshots, check.
 
-Backup (docs/repo-format.md muc 11):
-  1. quet -> moi file: neu (path, size, mtime) giong snapshot truoc thi lay lai danh sach mau
-     (KHONG doc file); nguoc lai doc + cat FastCDC + tinh chunk ID
-  2. hoi kho "thieu mau nao" theo lo (<= 1000 ID / <= 32 MiB du lieu cho)
-  3. chi mau thieu: nen + ma hoa + gom pack ~16 MiB -> put_pack
-  4. SAU CUNG: snapshot (JSON nen + ma hoa) -> put_snapshot
-  => snapshot ton tai thi moi mau cua no da nam trong pack da ghi xong.
-  Dut giua chung: lan sau hoi lai, mau thuoc pack da ghi xong khong gui lai.
-
-Restore: kiem tra SHA-256 ca pack truoc khi dung, giai ma + HMAC tung mau, ghi file tam roi doi
-ten (khong bao gio de lai file ghi do dang mang ten that), tra lai mtime + thuoc tinh.
+Backup: file khong doi (path, size, mtime) dung lai danh sach mau cu; chi gui mau kho chua co; snapshot ghi
+sau cung, nen dut giua chung thi lan sau chi gui phan con thieu.
+Restore: kiem tra SHA-256 pack, giai ma + HMAC tung mau, ghi file tam roi doi ten.
 """
 import getpass
 import hashlib
@@ -40,7 +32,7 @@ QUERY_BATCH = 1000
 LOCATE_BATCH = 10000
 PENDING_BYTES = 32 * 1024 * 1024
 PACK_CACHE = 8
-_ATTR_MASK = 0x1 | 0x2 | 0x4 | 0x20 | 0x2000      # READONLY HIDDEN SYSTEM ARCHIVE NOT_CONTENT_INDEXED
+_ATTR_MASK = 0x1 | 0x2 | 0x4 | 0x20 | 0x2000  # READONLY HIDDEN SYSTEM ARCHIVE NOT_CONTENT_INDEXED
 
 
 def now_iso():
@@ -65,7 +57,7 @@ class _Progress:
             self.cb(self.done, self.total, msg)
 
 
-# ===================================================================== init / open
+# --- init / open
 
 def init_repo(backend, password, params=ChunkerParams(), pack_target=packer.DEFAULT_TARGET, scrypt=None,
               zstd_level=3):
@@ -122,7 +114,7 @@ class Repository:
         self.backend.put_key(key_id(kf), kf)
         return key_id(kf)
 
-    # ================================================================= snapshot
+    # --- snapshot
     def save_snapshot(self, snap):
         raw = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         data = SNAP_HEADER + self.keys.seal(self._zc.compress(raw), SNAP_HEADER)
@@ -180,7 +172,7 @@ class Repository:
                 break
         return best
 
-    # ================================================================= backup
+    # --- backup
     def backup(self, paths, host=None, user=None, tags=(), parent="auto", excludes=(),
                progress=None, cancel=None, when=None, gate=True, thresholds=None, canaries=None, force=False):
         """when: thoi diem ghi vao snapshot (mac dinh bay gio; test/nhap du lieu cu dung)."""
@@ -203,7 +195,7 @@ class Repository:
             parent_snap = self.load_snapshot(parent_id)
         cache = FileCache.from_snapshot(parent_snap)
 
-        # Cong chan bat thuong: TRUOC khi doc/gui du lieu (can snapshot cha de so sanh)
+        # Cong chan bat thuong: truoc khi doc/gui du lieu (can snapshot cha de so sanh)
         anomaly_report = None
         if gate and parent_snap is not None:
             anomaly_report = anomaly.assess(entries, parent_snap, cache, thresholds, canaries)
@@ -294,7 +286,7 @@ class Repository:
                 errors.append({"path": e.abs, "error": str(err)})
                 continue
             item = e.to_tree(ids)
-            item["sha256"] = fh.hexdigest()             # de khoi phuc so lai tung file
+            item["sha256"] = fh.hexdigest()  # de khoi phuc so lai tung file
             if size != e.size:
                 item["size"] = size
                 item["changed_during_backup"] = True
@@ -318,7 +310,7 @@ class Repository:
         }
         if anomaly_report is not None:
             snap["anomaly"] = {k: v for k, v in anomaly_report.items() if k != "examples"}
-        sid, snap_size = self.save_snapshot(snap)          # luon la buoc CUOI
+        sid, snap_size = self.save_snapshot(snap)  # luon la buoc CUOI
         st["bytes_uploaded"] += snap_size
         log.info("Ghi snapshot %s (%d file, mẩu mới %d/%d, %d pack mới)", sid[:12], st["files"],
                  st["chunks_new"], st["chunks"], st["packs_new"])
@@ -326,7 +318,7 @@ class Repository:
         prog.final("xong")
         return {"snapshot_id": sid, "parent": parent_id, "stats": st, "errors": errors, "anomaly": anomaly_report}
 
-    # ================================================================= duyet / restore
+    # --- duyet / restore
     def ls(self, snapshot_id, prefix=None):
         """Cac muc trong snapshot (loc theo tien to duong dan) - de chon file can khoi phuc."""
         tree = self.load_snapshot(snapshot_id)["tree"]
@@ -442,7 +434,7 @@ class Repository:
                         _make_writable(cur.abs)
                         os.remove(long_path(cur.abs))
         if not dry_run:
-            for e in reversed(tree):             # mtime thu muc dat sau cung (ghi file lam doi mtime)
+            for e in reversed(tree):  # mtime thu muc dat sau cung (ghi file lam doi mtime)
                 if e["type"] == "dir":
                     try:
                         os.utime(long_path(dest_of(e["path"])), ns=(e["mtime_ns"], e["mtime_ns"]))
@@ -453,7 +445,7 @@ class Repository:
         prog.final("xong")
         return st
 
-    # ================================================================= khoi phuc thu (tuan 6)
+    # --- khoi phuc thu
     def verify_restore(self, snapshot="latest", sample=30, workdir=None, seed=None):
         """Khoi phuc thu file lon nhat + ngau nhien `sample` file ra thu muc tam, so SHA-256, roi xoa."""
         import random
@@ -487,7 +479,7 @@ class Repository:
                 "host": snap["host"], "checked": len(picked), "ok": ok, "failed": failed, "bytes": nbytes,
                 "seconds": round(time.perf_counter() - t0, 2), "at": now_iso()}
 
-    # ================================================================= check
+    # --- check
     def check(self, read_data=True, progress=None):
         """Kiem tra toan bo kho. Tra ve {"packs","chunks","snapshots","errors":[...]}."""
         errors, index = [], {}

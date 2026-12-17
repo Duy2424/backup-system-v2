@@ -1,4 +1,4 @@
-"""Tuan 8: dong goi - moi module bien dich duoc, cac lenh `python -m ...` khoi dong duoc, script cai dat in ke hoach dung."""
+"""Dong goi: moi module bien dich duoc, cac lenh `python -m ...` khoi dong duoc, script cai dat in ke hoach dung."""
 import compileall
 import os
 import subprocess

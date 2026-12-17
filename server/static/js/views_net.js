@@ -1,4 +1,4 @@
-// Trang MANG (gop y cua thay): nhieu profile mang (them / xoa / chup / ap) + router MikroTik (sao luu, so sanh, khoi phuc).
+// Trang mang: nhieu profile mang (them / xoa / chup / ap) + router MikroTik (sao luu, so sanh, khoi phuc).
 import {
   COMPONENTS, api, busy, compLabel, confirmDialog, dialog, emptyState, field, fmtBytes, fmtDate, fmtRelative, h, icon,
   skeletonRows, statusPill, toast,
@@ -9,7 +9,7 @@ const PROFILE_COMPS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "
 const SOURCE = { capture: "Chụp từ máy", manual: "Nhập tay", import: "Nhập file" };
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
-// ------------------------------------------------------------------ tien ich
+// --- tien ich
 async function waitJob(id, onTick, signal) {
   for (;;) {
     if (signal && signal.aborted) return null;
@@ -54,7 +54,7 @@ function adapterText(a) {
   return `${a.name}: ${a.ip || "–"}${a.prefix != null ? `/${a.prefix}` : ""}${a.gateway ? ` → ${a.gateway}` : ""}`;
 }
 
-// ======================================================================== trang
+// --- trang
 export function networkView(ctx, param) {
   let tab = param === "router" ? "router" : "profile";
   const tabs = h("div", { class: "segmented", role: "tablist", "aria-label": "Mục" },
@@ -75,7 +75,7 @@ export function networkView(ctx, param) {
   return { el, destroy() { if (current && current.destroy) current.destroy(); } };
 }
 
-// ======================================================================== PROFILE
+// --- profile
 function profilePane(ctx) {
   const body = h("div", {}, skeletonRows(3));
   const capBtn = h("button", { class: "btn btn-primary", type: "button" }, icon("network"), "Chụp cấu hình hiện tại");
@@ -86,7 +86,7 @@ function profilePane(ctx) {
     h("div", { class: "panel-head" }, h("h2", { text: "Profile mạng" }), h("div", { class: "btn-row", style: { marginTop: 0 } }, capBtn, manBtn, impBtn, fileIn)),
     h("div", { class: "panel-body" }, h("p", { class: "subtle", text:
       "Mỗi profile là một bộ cấu hình đặt tên (vd “Văn phòng”, “Phòng lab”): IP, gateway, DNS, route, tường lửa, NAT… " +
-      "Áp một profile chỉ chạy những bước khác với máy hiện tại – nên chạy thử trước. Wi-Fi (có mật khẩu) không lưu trong profile, chỉ có trong bản sao lưu mã hoá." })),
+      "Áp một profile chỉ chạy những bước khác với máy hiện tại - nên chạy thử trước. Wi-Fi (có mật khẩu) không lưu trong profile, chỉ có trong bản sao lưu mã hoá." })),
     body);
   let list = [];
 
@@ -174,7 +174,7 @@ function captureDialog(ctx, list, reload) {
     body: h("div", { class: "dlg-body" }, field("Tên profile", name), field("Mô tả", desc),
       h("div", { class: "label", style: { margin: "16px 0 8px" } }, "Thành phần"), compChecks(selected),
       !agentOnline(ctx.state.overview) ? h("div", { class: "info-note", style: { marginTop: "12px" } }, icon("info"),
-        h("div", { text: "Agent chưa kết nối – việc chụp sẽ chờ tới khi agent online." })) : null, err, jb.el) });
+        h("div", { text: "Agent chưa kết nối - việc chụp sẽ chờ tới khi agent online." })) : null, err, jb.el) });
   const ctrl = new AbortController();
   dlg.addEventListener("close", () => ctrl.abort());
   cancel.addEventListener("click", () => dlg.close());
@@ -315,7 +315,7 @@ function applyDialog(ctx, p) {
   go.addEventListener("click", () => run(false));
 }
 
-// ======================================================================== ROUTER MIKROTIK
+// --- router mikrotik
 function routerPane(ctx) {
   const addBtn = h("button", { class: "btn btn-primary", type: "button" }, icon("plus"), "Thêm thiết bị");
   const body = h("div", {}, skeletonRows(3));
@@ -323,7 +323,7 @@ function routerPane(ctx) {
     h("section", { class: "panel" },
       h("div", { class: "panel-head" }, h("h2", { text: "Router MikroTik" }), addBtn),
       h("div", { class: "panel-body" }, h("p", { class: "subtle", text:
-        "Agent kết nối router qua SSH, lấy bản xuất cấu hình (.rsc – đọc được, so sánh được) và bản nhị phân (.backup – khôi phục y nguyên) rồi lưu vào kho. " +
+        "Agent kết nối router qua SSH, lấy bản xuất cấu hình (.rsc - đọc được, so sánh được) và bản nhị phân (.backup - khôi phục y nguyên) rồi lưu vào kho. " +
         "Mật khẩu router được mã hoá trên server và không bao giờ hiện lại trên web. Lần đầu kết nối, hệ thống ghi nhớ khoá SSH của router để chống giả mạo." }))),
     body);
   const open = new Set();
@@ -437,7 +437,7 @@ function routerDialog(r, reload) {
     if (pass.value) body.password = pass.value;
     try {
       await api(r ? `/api/ui/net/routers/${r.id}` : "/api/ui/net/routers", { method: r ? "PATCH" : "POST", body });
-      toast(r ? "Đã lưu thiết bị" : "Đã thêm thiết bị – bấm “Kiểm tra kết nối” để thử");
+      toast(r ? "Đã lưu thiết bị" : "Đã thêm thiết bị - bấm “Kiểm tra kết nối” để thử");
       reload();
       dlg.close();
     } catch (e) { err.replaceChildren(icon("alert", "ico-sm"), e.message); err.hidden = false; }
@@ -472,7 +472,7 @@ async function diffDialog(b) {
 
 function restoreDialog(ctx, r, b) {
   const modes = [["binary", "Nạp bản .backup (y nguyên)", "Router nạp lại toàn bộ cấu hình, tài khoản, chứng chỉ như lúc sao lưu rồi khởi động lại (mất kết nối 1–2 phút). Dùng cho cùng router/cùng model."],
-    ["import", "Nhập script .rsc (gộp)", "Chạy lại các lệnh trong bản xuất trên cấu hình hiện tại – không xoá cấu hình đang có, mục trùng có thể báo lỗi. Hợp để chuyển cấu hình sang router khác."]];
+    ["import", "Nhập script .rsc (gộp)", "Chạy lại các lệnh trong bản xuất trên cấu hình hiện tại - không xoá cấu hình đang có, mục trùng có thể báo lỗi. Hợp để chuyển cấu hình sang router khác."]];
   let mode = b.has_binary ? "binary" : "import";
   const opts = h("div", {}, modes.map(([v, t, d]) => h("label", { class: "check-row option" },
     h("input", { type: "radio", name: "rmode", value: v, checked: v === mode, disabled: v === "binary" && !b.has_binary, onchange: () => { mode = v; } }),

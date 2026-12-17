@@ -1,14 +1,9 @@
 """
-Router MikroTik GIA LAP - may chu SSH + SFTP that (paramiko) tra loi cac lenh RouterOS ma agent dung.
-Dung de chay test va DEMO khi khong co router/CHR that.
+Router MikroTik gia lap (SSH + SFTP bang paramiko) de test va demo khi khong co router that.
 
   python deploy\\demo\\mikrotik_gia_lap.py --port 2222 --user admin --password admin123
-  -> tren web: Mang > Router MikroTik > Them thiet bi: 127.0.0.1, cong 2222, admin / admin123
 
-Ho tro: /system resource print, /system identity print, /export [show-sensitive] terse,
-/system backup save|load, /import file-name=..., /file remove, SFTP doc/ghi file.
---ros6 : gia lap RouterOS 6 (khong co show-sensitive -> agent phai tu lui ve /export terse).
-Cau hinh giu trong RAM (tat la mat).
+--ros6 gia lap RouterOS 6. Cau hinh chi giu trong RAM.
 """
 import argparse
 import os
@@ -47,7 +42,7 @@ class FakeRouter:
         self.identity, self.version, self.ros6 = identity, ("6.49.10 (long-term)" if ros6 else version), ros6
         self.config = config
         self.files = {}
-        self.log = []                      # cac lenh da nhan (de test kiem tra)
+        self.log = []  # cac lenh da nhan (de test kiem tra)
         self.reboots = 0
         self.lock = threading.Lock()
 
@@ -110,7 +105,7 @@ class FakeRouter:
             return f"bad command name {c.split()[0] if c else ''} (line 1 column 1)\n"
 
 
-# ------------------------------------------------------------------ SFTP trong RAM
+# --- SFTP trong RAM
 
 class _Handle(paramiko.SFTPHandle):
     def __init__(self, router, name, flags, data):
@@ -179,7 +174,7 @@ class _Sftp(paramiko.SFTPServerInterface):
         return "/" + self._name(path)
 
 
-# ------------------------------------------------------------------ SSH
+# --- ssh
 
 class _Server(paramiko.ServerInterface):
     def __init__(self, router, user, password):
@@ -205,7 +200,7 @@ class _Server(paramiko.ServerInterface):
                     return channel.recv(64).decode(errors="replace")
                 except socket.timeout:
                     return ""
-            time.sleep(0.05)                # de paramiko gui xong "exec OK" truoc khi tra du lieu / dong kenh
+            time.sleep(0.05)  # de paramiko gui xong "exec OK" truoc khi tra du lieu / dong kenh
             try:
                 out = self.router.handle(cmd, read_stdin)
                 channel.sendall(out.replace("\n", "\r\n").encode())
@@ -240,7 +235,7 @@ class FakeMikroTikServer:
             t.start_server(server=_Server(self.router, self.user, self.password))
         except (paramiko.SSHException, EOFError, OSError):
             return
-        chans = []          # giu tham chieu: Channel bi thu gom rac se tu dong dong
+        chans = []  # giu tham chieu: Channel bi thu gom rac se tu dong dong
         while t.is_active() and not self._stop:
             ch = t.accept(1)
             if ch is not None:

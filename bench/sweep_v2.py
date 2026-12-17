@@ -1,15 +1,7 @@
 """
-Thi nghiem tuan 7 (E1-E4, phan v2): quet KICH THUOC MAU x MUC NEN tren cung bo du lieu.
+Thu cac kich thuoc mau va muc nen zstd cho kho v2, ghi bench/results/v2_sweep.csv.
 
-Moi to hop: kho moi, full -> mutate 5% -> backup -> mutate 5% -> backup (giong bench_v1/v2).
-Ban sao du lieu duoc doc lam nong mot luot truoc khi bam gio (file vua copy lan dau doc cham gap
-nhieu lan tren Windows do trinh diet virus quet) -> cung dieu kien cache nong nhu bench_v2.
-Cot ghi_chu co nguon=sac / nguon=pinNN%: chi so sanh thoi gian giua cac dong cung nguon.
-min = avg/2, max = avg*8 (ti le nhu mac dinh 512K/1M/8M). Muc nen 0 = khong nen.
-Ghi bench/results/v2_sweep.csv (cot nhu bench/common.py, phien_ban = "v2 avg=1024K zstd=3")
-va in bang tom tat: thoi gian, byte gui lan 2+3, dung luong kho cuoi, ti le khu trung lap.
-
-  python bench/sweep_v2.py                                   # 200MB, avg 256K..4M, zstd 0/1/3/9
+  python bench/sweep_v2.py
   python bench/sweep_v2.py --size 50MB --avg 512,1024 --levels 3
 """
 import argparse

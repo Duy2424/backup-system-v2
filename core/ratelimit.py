@@ -1,19 +1,14 @@
 """
-Gioi han toc do gui (token bucket) theo lich 2 muc.
+Gioi han toc do gui (token bucket) theo khung gio.
 
 File cau hinh JSON (vd config\\gioi_han_toc_do.json):
   {
-    "mac_dinh": null,                                   // ngoai cac khung gio: khong gioi han
+    "mac_dinh": null,
     "khung_gio": [
       {"thu": [2, 3, 4, 5, 6], "tu": "08:00", "den": "17:30", "toc_do": "2MB/s"}
     ]
   }
-  thu: 2 = Thu Hai ... 7 = Thu Bay, 8 = Chu Nhat (cach goi Viet Nam). toc_do: "2MB/s", "512KB/s",
-  so byte/giay, hoac null = khong gioi han.
-
-Muc gioi han doi NGAY khi qua moc gio: consume() chia luong lon thanh phan nho va hoi lai
-toc do hien hanh truoc moi phan. Dong ho (now/monotonic/sleep) tiem vao duoc -> test khong
-can ngu that.
+thu: 2 = Thu Hai ... 8 = Chu Nhat. toc_do: "2MB/s", "512KB/s", so byte/giay, hoac null = khong gioi han.
 """
 import json
 import re
@@ -62,7 +57,7 @@ class Schedule:
 
     def rate_at(self, when):
         """Toc do (byte/giay) tai thoi diem `when`; None = khong gioi han."""
-        thu = when.isoweekday() + 1            # Mon=1 -> "Thu 2"; Sun=7 -> 8
+        thu = when.isoweekday() + 1  # Mon=1 -> "Thu 2"; Sun=7 -> 8
         minute = when.hour * 60 + when.minute
         for days, start, end, rate in self.rules:
             if thu in days and start <= minute < end:
@@ -89,16 +84,16 @@ class RateLimiter:
         while n > 0:
             rate = self.current_rate()
             t = self.monotonic()
-            if rate != self.rate:                  # vua qua moc gio: ap muc moi ngay
+            if rate != self.rate:  # vua qua moc gio: ap muc moi ngay
                 self.rate, self.tokens = rate, 0.0
                 self.last = t
             if rate is None:
                 return
             self.tokens = min(rate, self.tokens + (t - self.last) * rate)
             self.last = t
-            piece = min(n, max(1.0, rate / 4))     # phan nho -> doi muc kip thoi
+            piece = min(n, max(1.0, rate / 4))  # phan nho -> doi muc kip thoi
             if self.tokens >= piece:
                 self.tokens -= piece
                 n -= piece
                 continue
-            self.sleep((piece - self.tokens) / rate)        # <= 0,25 s -> qua moc gio la doi muc ngay
+            self.sleep((piece - self.tokens) / rate)  # <= 0,25 s -> qua moc gio la doi muc ngay

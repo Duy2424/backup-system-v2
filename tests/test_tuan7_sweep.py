@@ -1,4 +1,4 @@
-"""Tuan 7: muc nen zstd theo config cua kho + script quet cau hinh chay duoc."""
+"""Muc nen zstd theo config cua kho + script quet cau hinh chay duoc."""
 import csv
 import json
 
@@ -30,8 +30,8 @@ def test_muc_nen_ghi_vao_config_va_ap_khi_mo_lai(tmp_path):
         out = tmp_path / f"out{lvl}"
         again.restore(again.resolve("latest"), out)
         assert file_hashes(out / "src") == file_hashes(src)
-    assert sizes[0] > len(TEXT)          # khong nen: pack >= du lieu goc
-    assert sizes[9] < len(TEXT) // 10    # nen: nho hon han
+    assert sizes[0] > len(TEXT)  # khong nen: pack >= du lieu goc
+    assert sizes[9] < len(TEXT) // 10  # nen: nho hon han
 
 
 def test_sweep_chay_va_ghi_csv(tmp_path, capsys):

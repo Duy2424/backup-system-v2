@@ -1,6 +1,6 @@
 // Thu vien nho dung chung: tao DOM an toan (khong innerHTML voi du lieu), goi API, dinh dang, thong bao, hop thoai.
 
-// ------------------------------------------------------------------ DOM
+// --- dom
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -47,7 +47,7 @@ export function field(labelText, input, hint) {
     hint ? h("span", { class: "hint", text: hint }) : null);
 }
 
-// ------------------------------------------------------------------ API
+// --- api
 let csrfToken = "";
 export function setCsrf(t) { csrfToken = t || ""; }
 
@@ -79,7 +79,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   return data;
 }
 
-// ------------------------------------------------------------------ dinh dang
+// --- dinh dang
 const nf1 = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 });
 const nf0 = new Intl.NumberFormat("vi-VN");
 export const fmtInt = (n) => (n == null ? "–" : nf0.format(n));
@@ -131,7 +131,7 @@ export function secondsBetween(a, b) {
   return ((b ? new Date(b) : new Date()) - new Date(a)) / 1000;
 }
 
-// ------------------------------------------------------------------ nhan tieng Viet
+// --- nhan tieng Viet
 export const COMPONENTS = {
   files: { label: "Thư mục dữ liệu", desc: "File trong các thư mục bạn chọn", group: "data" },
   ipv4: { label: "IPv4", desc: "Địa chỉ, subnet mask, gateway, DNS", group: "net" },
@@ -182,7 +182,7 @@ export function jobTitle(j) {
   return j.params && j.params.schedule_id ? "Sao lưu theo lịch" : "Sao lưu";
 }
 
-// ------------------------------------------------------------------ thong bao
+// --- thong bao
 export function toast(message, kind = "ok", timeout) {
   const box = document.getElementById("toasts");
   const ico = { ok: "ok", err: "alert", info: "info" }[kind] || "info";
@@ -195,7 +195,7 @@ export function toast(message, kind = "ok", timeout) {
   setTimeout(remove, timeout || (kind === "err" ? 7000 : 4000));
 }
 
-// ------------------------------------------------------------------ hop thoai
+// --- hop thoai
 export function dialog({ title, body, actions, wide = false, onClose }) {
   const dlg = h("dialog", { class: `dlg${wide ? " wide" : ""}`, "aria-labelledby": "dlg-title" },
     h("div", { class: "dlg-head" }, h("h2", { id: "dlg-title", text: title })),
@@ -225,7 +225,7 @@ export function confirmDialog({ title, message, items, confirmLabel = "Đồng �
   });
 }
 
-// ------------------------------------------------------------------ tien ich
+// --- tien ich
 export async function copyText(text) {
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -271,7 +271,7 @@ export function skeletonRows(n = 3) {
     h("span", { class: "skel", style: { width: `${90 - i * 12}%` } })));
 }
 
-// ------------------------------------------------------------------ v2: RPO, su kien (tuan 4-6)
+// --- RPO, su kien
 // RPO = tuoi cua ban sao luu thanh cong gan nhat so voi muc tieu (mac dinh 24 gio). Luon kem chu, khong chi mau.
 export const RPO = {
   xanh: { label: "Đạt mục tiêu" },
@@ -282,7 +282,6 @@ export function rpoPill(status, { large = false } = {}) {
   const key = RPO[status] ? status : "do";
   return h("span", { class: `rpo ${key}${large ? " lg" : ""}`, role: "status" }, RPO[key].label);
 }
-export const EVENT_LEVEL = { ok: "Thành công", info: "Thông tin", warn: "Cảnh báo", err: "Lỗi" };
 export const EVENT_KIND = {
   backup: "Sao lưu", restore: "Khôi phục", anomaly: "Bất thường", verify: "Khôi phục thử", rpo: "RPO", kho: "Kho",
   test: "Tin thử", telegram: "Telegram", prune: "Dọn kho", verify_sql: "CSDL", router: "Router", network: "Mạng",

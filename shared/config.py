@@ -1,17 +1,11 @@
 """
-Cau hinh chung cho server va agent.
+Cau hinh chung cho server va agent. Uu tien: bien moi truong > agent/agent_config.txt > mac dinh.
 
-Thu tu uu tien: bien moi truong > agent/agent_config.txt (chi cho agent) > mac dinh.
-Module KHONG tao thu muc khi import; entry point goi ensure_dirs().
-
-Bien moi truong thuong dung (dat tren PC chay server):
-  BACKUP_HOST / BACKUP_PORT     dia chi nghe cua web + API (mac dinh 0.0.0.0:5000)
-  BACKUP_SECRET_KEY             khoa phien Flask (khong dat -> tu sinh, luu instance/secret_key)
-  BACKUP_ADMIN_PASSWORD         mat khau admin lan khoi tao dau tien (khong dat -> tu sinh, in ra console)
-  BACKUP_COOKIE_SECURE=1        bat khi truy cap qua HTTPS (vd sau Caddy)
-  BACKUP_WORK_DIR / BACKUP_STORAGE_DIR / BACKUP_DB   doi vi tri du lieu
-Agent:
-  BACKUP_SERVER_URL / BACKUP_AGENT_TOKEN   (hoac sua agent/agent_config.txt)
+  BACKUP_HOST / BACKUP_PORT              dia chi web + API (mac dinh 0.0.0.0:5000)
+  BACKUP_SECRET_KEY                      khoa phien (khong dat thi tu sinh)
+  BACKUP_ADMIN_PASSWORD                  mat khau admin luc khoi tao
+  BACKUP_WORK_DIR / BACKUP_STORAGE_DIR / BACKUP_DB
+  BACKUP_SERVER_URL / BACKUP_AGENT_TOKEN (agent)
 """
 import os
 import platform
@@ -55,11 +49,11 @@ DB_PATH = _env("BACKUP_DB", os.path.join(BASE_DIR, "backup_system.db"))
 # ===== SERVER =====
 SERVER_HOST = _env("BACKUP_HOST", "0.0.0.0")
 SERVER_PORT = int(_env("BACKUP_PORT", "5000"))
-SECRET_KEY = _env("BACKUP_SECRET_KEY")              # None -> server tu sinh va luu
-ADMIN_PASSWORD = _env("BACKUP_ADMIN_PASSWORD")       # chi dung khi CSDL chua co user nao
+SECRET_KEY = _env("BACKUP_SECRET_KEY")  # None -> server tu sinh va luu
+ADMIN_PASSWORD = _env("BACKUP_ADMIN_PASSWORD")  # chi dung khi CSDL chua co user nao
 COOKIE_SECURE = _env("BACKUP_COOKIE_SECURE", "0") == "1"
 MAX_UPLOAD_BYTES = int(_env("BACKUP_MAX_UPLOAD_GB", "64")) * 1024 ** 3
-AGENT_ONLINE_SECONDS = 20                            # agent im lang lau hon -> coi la offline
+AGENT_ONLINE_SECONDS = 20  # agent im lang lau hon -> coi la offline
 
 # ===== AGENT =====
 AGENT_CONFIG_FILE = os.path.join(BASE_DIR, "agent", "agent_config.txt")
@@ -83,7 +77,7 @@ V2_KEY = _agent_cfg.get("V2_KEY", "")
 V2_CA = _agent_cfg.get("V2_CA", "")
 V2_LIMIT_SCHEDULE = _agent_cfg.get("V2_LIMIT_SCHEDULE", "")
 
-# ===== KHO v2 - server doc trang thai kho de hien trang tong quan (tuan 4, B) =====
+# ===== KHO v2 - server doc trang thai kho de hien trang Tong quan =====
 # KHO_URL: API kho (mac dinh kho chay cung PC voi server: http://127.0.0.1:8080). Qua Caddy mTLS thi them cert/key/ca.
 # KHO_DIR: neu dat, server doc thang thu muc kho (khong goi HTTP).
 KHO_URL = _env("BACKUP_KHO_URL", "http://127.0.0.1:8080")
@@ -92,32 +86,32 @@ KHO_CERT = _env("BACKUP_KHO_CERT", "")
 KHO_KEY = _env("BACKUP_KHO_KEY", "")
 KHO_CA = _env("BACKUP_KHO_CA", "")
 
-# ===== RPO (tuan 4): bao lau chua co ban sao luu thanh cong thi den vang / do (gio) =====
+# ===== RPO: bao lau chua co ban sao luu thanh cong thi den vang / do (gio) =====
 RPO_HOURS = float(_env("BACKUP_RPO_HOURS", "24"))
 
-# ===== THONG BAO TELEGRAM (tuan 6, B) - co the nhap trong web (Cai dat), uu tien hon bien moi truong =====
+# ===== thong bao TELEGRAM - co the nhap trong web (Cai dat), uu tien hon bien moi truong =====
 TELEGRAM_TOKEN = _env("BACKUP_TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = _env("BACKUP_TELEGRAM_CHAT_ID", "")
 
-# ===== SAO LUU FILE KIEU SAO CHEP (gop y cua thay) =====
+# ===== SAO LUU FILE KIEU SAO CHEP =====
 # Thanh phan "files" khong con dong goi vao .bkup: agent chep nguyen file/thu muc ra noi nguoi dung chon.
-COPY_MODES = ("replace", "new")      # replace = thay the ban cu; new = luu ban moi them ngay gio vao ten
+COPY_MODES = ("replace", "new")  # replace = thay the ban cu; new = luu ban moi them ngay gio vao ten
 
 # ===== THANH PHAN BACKUP =====
 # Tick muc nao thi chi backup/restore muc do; tick het = backup toan bo.
 BACKUP_COMPONENTS = [
-    "ipv4",       # IPv4: dia chi, subnet mask, gateway, DNS
-    "ipv6",       # IPv6: dia chi, prefix, gateway, DNS
-    "firewall",   # Windows Firewall 3 profile + rules
-    "hosts",      # File hosts
-    "shares",     # SMB share
-    "route",      # Persistent route
+    "ipv4",  # IPv4: dia chi, subnet mask, gateway, DNS
+    "ipv6",  # IPv6: dia chi, prefix, gateway, DNS
+    "firewall",  # Windows Firewall 3 profile + rules
+    "hosts",  # File hosts
+    "shares",  # SMB share
+    "route",  # Persistent route
     "portproxy",  # netsh portproxy
-    "defender",   # Windows Defender
-    "router",     # May Windows lam router: IP forwarding, NAT, ARP tinh, persistent route IPv4+IPv6, RRAS
-    "wifi",       # Profile Wi-Fi (netsh wlan export)
-    "proxy",      # Proxy WinHTTP + proxy nguoi dung
-    "files",      # Thu muc nguoi dung tu chon
+    "defender",  # Windows Defender
+    "router",  # May Windows lam router: IP forwarding, NAT, ARP tinh, persistent route IPv4+IPv6, RRAS
+    "wifi",  # Profile Wi-Fi (netsh wlan export)
+    "proxy",  # Proxy WinHTTP + proxy nguoi dung
+    "files",  # Thu muc nguoi dung tu chon
 ]
 
 _sample_candidates = [os.path.join(BASE_DIR, "agent", "sample_data"), os.path.join(BASE_DIR, "sample_data")]
@@ -132,8 +126,8 @@ SQL_SERVER_INSTANCE = _env("SQL_INSTANCE", "localhost")
 SQL_DATABASES = []  # rong = tu dong tim
 
 # ===== LOAI TRU =====
-# Mau glob, so khop KHONG phan biet hoa thuong voi TEN (khong phai ca duong dan).
-# Ban v1 goc so khop CHUOI CON nen "AC" loai nham moi file co chu "ac" (contract.docx...).
+# Mau glob, so khop khong phan biet hoa thuong voi TEN (khong phai ca duong dan).
+# Ban cu so khop CHUOI CON nen "AC" loai nham moi file co chu "ac" (contract.docx...).
 EXCLUDE_DIRS = [
     "__pycache__", ".git", "node_modules", ".venv", "venv",
     "$Recycle.Bin", "System Volume Information", "Windows.old", "MSOCache",

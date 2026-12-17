@@ -1,18 +1,10 @@
 """
-Sao luu / khoi phuc cau hinh router MikroTik RouterOS qua SSH (gop y cua thay: backup router that).
+Sao luu / khoi phuc cau hinh router MikroTik qua SSH.
 
-Moi lan sao luu lay 2 thu:
-  - Ban XUAT CHU (.rsc): `/export show-sensitive terse` (RouterOS 7; ban 6 tu lui ve `/export terse`)
-      doc duoc, so sanh duoc giua 2 lan, nhap lai bang `/import`.
-  - Ban NHI PHAN (.backup): `/system backup save` roi tai ve qua SFTP, xoa file tam tren router.
-      khoi phuc dung y nguyen (kem user, chung chi...) bang `/system backup load` (router khoi dong lai).
-Them thong tin: identity, phien ban RouterOS, board, kien truc, uptime.
+Moi lan lay ban .rsc (/export, doc va so sanh duoc) va ban .backup (/system backup save, tai ve qua SFTP).
+Lan dau luu van tay khoa SSH cua router; lan sau khoa doi thi tu choi ket noi.
 
-Khoa SSH cua router: lan dau ghi nhan van tay SHA-256 (server luu lai). Cac lan sau neu khoa doi
--> tu choi ket noi (chong gia mao router / tan cong xen giua).
-
-Agent goi qua job:  router_test | router_backup | router_restore   (xem agent/agent.py)
-Chay tay:  python -m agent.mikrotik 192.168.88.1 admin --password ... --out cau_hinh.rsc
+Chay tay: python -m agent.mikrotik 192.168.88.1 admin --password ... --out cau_hinh.rsc
 """
 import base64
 import hashlib
@@ -63,7 +55,7 @@ class MikroTik:
         self.client = None
         self.host_key = None
 
-    # ------------------------------------------------------------------ ket noi
+    # --- ket noi
     def connect(self):
         try:
             import paramiko
@@ -72,7 +64,7 @@ class MikroTik:
 
         class _Remember(paramiko.MissingHostKeyPolicy):
             def missing_host_key(self, client, hostname, key):
-                pass                                    # tu kiem tra van tay ben duoi
+                pass  # tu kiem tra van tay ben duoi
 
         c = paramiko.SSHClient()
         c.set_missing_host_key_policy(_Remember())
@@ -105,7 +97,7 @@ class MikroTik:
     def __exit__(self, *exc):
         self.close()
 
-    # ------------------------------------------------------------------ lenh
+    # --- lenh
     def run(self, cmd, stdin_data=None, timeout=120):
         log.info("router %s> %s", self.host, cmd)
         stdin, stdout, stderr = self.client.exec_command(cmd, timeout=timeout)
@@ -125,7 +117,7 @@ class MikroTik:
 
     def export(self):
         out, err = self.run("/export show-sensitive terse")
-        if any(s in (out + err).lower() for s in _BAD_SYNTAX):          # RouterOS 6 khong co show-sensitive
+        if any(s in (out + err).lower() for s in _BAD_SYNTAX):  # RouterOS 6 khong co show-sensitive
             out, err = self.run("/export terse")
         if not out.strip() or any(s in out.lower() for s in _BAD_SYNTAX):
             raise RouterError(f"Router không trả về cấu hình: {(err or out).strip()[:200]}")
@@ -141,7 +133,7 @@ class MikroTik:
             raise RouterError(f"Router không tạo được bản .backup: {(out + err).strip()[:200]}")
         data, sftp = None, self._sftp()
         try:
-            for _ in range(10):                     # router ghi file bat dong bo, cho toi da ~5 giay
+            for _ in range(10):  # router ghi file bat dong bo, cho toi da ~5 giay
                 try:
                     buf = io.BytesIO()
                     sftp.getfo(f"{name}.backup", buf)
@@ -184,7 +176,7 @@ class MikroTik:
             return f"Router đang khởi động lại ({e.__class__.__name__})"
 
 
-# ===================================================================== tien ich cho agent
+# --- tien ich cho agent
 
 def backup(conn_params, want_binary=True, progress=None):
     """Ket noi, lay info + .rsc (+ .backup). Tra ve dict cho server (nhi phan dang base64)."""

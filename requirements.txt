@@ -6,7 +6,7 @@
 # waitress     - WSGI server cho Windows khi chay that (thay server thu nghiem cua Flask)
 # Requests     - agent goi REST API len server
 # cryptography - AES-256-GCM (ban moi), AES-CBC (doc ban backup cu), scrypt/HKDF
-# zstandard    - nen zstd da luong (thay gzip cua v1 goc)
+# zstandard    - nen zstd da luong (thay gzip)
 
 flask==3.0.0
 werkzeug==3.0.1
@@ -17,7 +17,7 @@ zstandard==0.23.0
 # paramiko     - SSH/SFTP toi router MikroTik (sao luu / khoi phuc cau hinh router)
 paramiko==3.5.0
 
-# ----- v2 (DACN) / kiem thu -----
+# ----- kho v2 / kiem thu -----
 # fastcdc - cat mau theo noi dung (FastCDC, ban Cython). PIN DUNG: ranh gioi mau phu thuoc cai dat.
 fastcdc==1.7.0
 pytest==8.3.3

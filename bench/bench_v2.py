@@ -1,17 +1,9 @@
 """
-Do v2 (core: FastCDC + khu trung lap + AES-GCM) tren CUNG bo du lieu voi bench_v1.py, kho local.
+Do kho v2 tren cung bo du lieu voi bench_v1.py (kho local).
 
-  lan 1  full tren bo du lieu vua sinh (--seed, --size)
-  lan 2  sau mutate --mutate% (vong 1)
-  lan 3  sau mutate --mutate% (vong 2)
-  sau do khoi phuc snapshot cuoi ra thu muc moi va so digest voi du lieu nguon (kiem chung).
+Chay 3 lan nhu bench_v1, roi khoi phuc ban cuoi va so digest. Ket qua ghi vao bench/results/v2.csv.
 
-Cot CSV nhu bench_v1 (bench/common.py). Voi kho local:
-  byte_gui       = tong byte pack moi + snapshot (dung bang luong se gui qua mang o tuan 3)
-  dung_luong_kho = dung luong thu muc kho sau lan chay
-Ghi bench/results/v2.csv roi in bang so sanh voi cac dong cung seed/size trong bench/results/v1.csv.
-
-  python bench/bench_v2.py                   # 500MB, seed 2026, 3 lan, mutate 5%
+  python bench/bench_v2.py
   python bench/bench_v2.py --size 50MB --runs 2
 """
 import argparse
@@ -43,7 +35,7 @@ def compare_table(v2_rows, seed, size, v1_csv):
         with open(v1_csv, encoding="utf-8-sig") as f:
             for r in csv.DictReader(f):
                 if tag in r.get("ghi_chu", "") and r["mo_ta"] in ("full",) or (tag in r.get("ghi_chu", "") and r["mo_ta"].startswith("mutate")):
-                    by_ver.setdefault(r["phien_ban"], {})[int(r["lan_chay"])] = r     # dong sau ghi de dong truoc
+                    by_ver.setdefault(r["phien_ban"], {})[int(r["lan_chay"])] = r  # dong sau ghi de dong truoc
     except FileNotFoundError:
         pass
     by_ver["v2"] = {int(r["lan_chay"]): r for r in v2_rows if not r["mo_ta"].startswith("khôi phục")}

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Tuong lua Windows cho PC giu kho (Nguoi B, tuan 3): mac dinh CHAN moi ket noi vao,
+    Tuong lua Windows cho PC giu kho: mac dinh chan moi ket noi vao,
     chi mo cong kho (Caddy mTLS, 8443) va web dieu khien (5000) tren card Tailscale.
 
 .DESCRIPTION

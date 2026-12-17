@@ -1,4 +1,4 @@
-"""Tuan 4 (A): ap cau hinh mang len may khac - ghep card, xem truoc, KHONG chay lenh that trong test."""
+"""Ap cau hinh mang len may khac - ghep card, xem truoc, KHONG chay lenh that trong test."""
 import subprocess
 
 import pytest
@@ -29,7 +29,7 @@ MAY_CU = {
                          "network_shares": [{"name": "KeToan", "path": "D:\\KeToan", "description": ""}]},
 }
 MAY_MOI = {
-    "adapters": [card("Ethernet 2", "00-0C-29-AA-BB-02", "10.0.0.99", gw="10.0.0.1", dhcp=True),   # cung MAC voi "LAN Kho"
+    "adapters": [card("Ethernet 2", "00-0C-29-AA-BB-02", "10.0.0.99", gw="10.0.0.1", dhcp=True),  # cung MAC voi "LAN Kho"
                  card("Ethernet 3", "00-50-56-11-22-33", "192.168.200.7")],
     "firewall": {"Domain": {"enabled": False, "inbound": "Block", "outbound": "Allow"},
                  "Private": {"enabled": True, "inbound": "Block", "outbound": "Allow"},
@@ -54,7 +54,7 @@ def test_ke_hoach_dung_ten_card_moi_va_khong_cham_vao_may():
     assert any("192.168.200.7 -> 192.168.10.1" in c for c in eth3.changes)
     if winexec.IS_WINDOWS:
         assert any('name="Ethernet 3" static 192.168.10.1 255.255.255.0' in c for c in eth3.commands)
-        assert not any("Ethernet0" in c for c in eth3.commands)               # dung ten card MOI
+        assert not any("Ethernet0" in c for c in eth3.commands)  # dung ten card moi
         lan = steps[1]
         assert any("DHCP: True -> False" in c for c in lan.changes)
         assert any("route add 172.16.0.0 mask 255.255.0.0 10.0.0.254" in c for s in steps for c in s.commands)
@@ -72,7 +72,7 @@ def test_card_khong_ghep_duoc_bao_canh_bao_va_loc_thanh_phan():
 def test_gia_tri_doc_hai_bi_chan():
     xau = {"adapters": [card('X" & del C:\\*', "00-0C-29-AA-BB-02", "10.0.0.5")]}
     steps, _ = netplan.build_plan(xau, {"adapters": [card("Ethernet 2", "00-0C-29-AA-BB-02", "10.0.0.6")]})
-    # ten card dung ten MOI (an toan); gia tri doc hai o IP thi bi safe_arg chan khi xem truoc
+    # ten card dung ten moi (an toan); gia tri doc hai o IP thi bi safe_arg chan khi xem truoc
     bad = {"adapters": [card("LAN", "00-0C-29-AA-BB-02", "10.0.0.5 & shutdown /s")]}
     steps2, warns2 = netplan.build_plan(bad, {"adapters": [card("Ethernet 2", "00-0C-29-AA-BB-02", "10.0.0.6")]})
     if netplan.winexec.IS_WINDOWS:

@@ -1,12 +1,4 @@
-"""
-Quet thu muc + snapshot (manifest) + so sanh.
-
-- scan_files(): duyet thu muc 1 lan (os.scandir), loc exclude, ho tro duong dan dai Windows.
-- create_snapshot(): manifest {rel: {abs_path, size, mtime, hash}} - dung khi restore so sanh.
-- compare_snapshots(): thieu / du / khac / giong.
-Hash duoc tinh LUOI: file cung size + cung mtime voi ban backup thi coi la khong doi
-(giong rsync "quick check"), chi bam khi can.
-"""
+"""Quet thu muc, tao manifest va so sanh (thieu / du / khac / giong). Chi bam file khi size hoac mtime doi."""
 import fnmatch
 import hashlib
 import os

@@ -1,4 +1,4 @@
--- Cap quyen TOI THIEU cho tai khoan NT AUTHORITY\SYSTEM (Scheduled Task chay duoi tai khoan nay).
+-- Cap quyen toi thieu cho tai khoan NT AUTHORITY\SYSTEM (Scheduled Task chay duoi tai khoan nay).
 -- Khong cho sysadmin: chi sao luu CSDL $(DB), doc lich su sao luu trong msdb, va RESTORE VERIFYONLY
 -- (can quyen CREATE DATABASE theo tai lieu SQL Server). Bien sqlcmd: DB
 SET NOCOUNT ON;

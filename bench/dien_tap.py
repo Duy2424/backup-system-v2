@@ -1,35 +1,17 @@
 """
-Dien tap su co cho loi v2 - ghi so do vao bench/results/dien_tap.csv (cot nhu bench/common.py).
+Dien tap su co, ghi ket qua vao bench/results/dien_tap.csv.
 
-  k1  RANSOMWARE (tuan 8): sao luu tot -> gia lap ma hoa 70% file van ban + sua file moi -> lan sao luu ke tiep phai bi
-      CONG CHAN dung (khong gui gi len kho, khong co snapshot moi) -> khoi phuc tu ban tot cuoi, digest khop du lieu goc.
-  k2  DUNG LAI MAY KHAC (tuan 8): may cu co SQLBackup (.bak/.trn) + ChiaSe + Web; chi khoi phuc 2 nhanh SQLBackup va
-      ChiaSe ra "may moi" (tai dung phan can bang Range), in lenh RESTORE ... STOPAT va New-SmbShare (chay that khi
-      --sql-dir + --sql-instance / --share). IIS de sau, dung ke hoach.
-  k5  XOA / GHI DE backup phai bi tu choi: dung CHINH chung chi client (nhu ransomware tren may agent)
-      gui DELETE / PUT ghi de / POST / PATCH / MOVE toi API kho; sau do tai lai, so SHA-256 -> nguyen ven.
-      Kho that: chi tan cong pack + snapshot cua mot bo du lieu tham do vua sao luu (tag dien-tap-k5),
-      khong dung toi config / key file / backup that.
-  k6  DUT MANG giua chung: lan 1 bi dut -> noi lai -> lan 2 chi gui phan con thieu, khong mau nao gui 2 lan,
-      khong co snapshot do dang; cuoi cung khoi phuc va so digest.
-  k7  CHIEM BANG THONG: gioi han toc do gui (--limit), do toc do gui thuc te so voi muc dat
-      (them 1 lan khong gioi han de doi chung).
-  k8  SUA 1 BYTE trong kho: lat 1 bit o 3 cho (vung du lieu pack / bang index pack / snapshot) tren kho TAM,
-      chay check nhanh, check day du, khoi phuc -> moi lan deu phai bat duoc va chi dung cho hong.
+  k1  ransomware: ma hoa 70% file + sua file moi -> lan sao luu sau phai bi chan; khoi phuc ban tot, so digest
+  k2  dung lai may khac: chi khoi phuc SQLBackup va ChiaSe, in lenh RESTORE ... STOPAT va New-SmbShare
+  k5  xoa / ghi de backup qua API kho bang chung chi client -> phai bi tu choi, du lieu nguyen ven
+  k6  dut mang giua chung -> lan sau chi gui phan con thieu
+  k7  gioi han toc do gui (--limit), do toc do thuc te
+  k8  lat bit trong kho tam -> check va restore phai bat duoc
 
-Che do cho k6/k7:
-  mac dinh     kho STUB tren 127.0.0.1 (tests/stub_repo_server.py - KHONG phai API that cua Nguoi B).
-               "Dut mang" = stub tra 503 cho moi PUT pack sau N pack. Do duoc ngay tren 1 may.
-  --repo URL   API kho that qua Tailscale.  *** TOI PHAI TU CHAY ***
-               k6: khi script bao, rut day mang / `tailscale down`; doi bao loi; cam lai roi nhan Enter.
-               k7: chay iperf3 song song de chiem bang thong (xem docs/tuan7-thi-nghiem.md).
-               Du lieu la bo mau sinh moi (seed theo gio) de chac chan co du lieu moi phai gui; snapshot gan
-               tag dien-tap-k6 / dien-tap-k7. Kho phai init truoc; mat khau qua --password-file.
-k8 chi chay tren kho local tam trong bench/work (khong bao gio sua kho that).
+k6/k7 mac dinh dung kho gia lap tren 127.0.0.1; them --repo URL de chay voi kho that.
 
   python bench/dien_tap.py k8
   python bench/dien_tap.py k5
-  python bench/dien_tap.py k6 --size 100MB
   python bench/dien_tap.py k7 --limit 4MB/s
 """
 import argparse
@@ -102,7 +84,7 @@ class LocalStub:
 
 
 class LocalKho(LocalStub):
-    """API kho THAT (kho/app.py, tuan 2-3 cua Nguoi B) chay tam tren 127.0.0.1 - dung cho K1/K2 (va K5 khi khong --repo)."""
+    """API kho that (kho/app.py) chay tam tren 127.0.0.1, dung cho K1/K2 (va K5 khi khong co --repo)."""
 
     def __init__(self, root):
         from werkzeug.serving import make_server
@@ -147,7 +129,7 @@ def _dataset(args, work, name="du_lieu", offset=0):
     return root, ds, seed
 
 
-# ===================================================================== K5
+# --- K5
 def _attacks(pid, sid, kid, real):
     junk = os.urandom(64 * 1024)
     out = [("DELETE", f"/packs/{pid}", None, "xoá pack"),
@@ -235,7 +217,7 @@ def k5(args, work):
     return rows
 
 
-# ===================================================================== K6
+# --- K6
 def k6(args, work):
     data, ds, seed = _dataset(args, work)
     base = f"seed={seed} size={args.size} digest0={ds['digest'][:12]} {power_note()}".strip()
@@ -331,13 +313,13 @@ def _printer():
     return cb
 
 
-# ===================================================================== K7
+# --- K7
 def k7(args, work):
     limit = parse_rate(args.limit)
     rows, stubs = [], []
     try:
         for lan, lim in ((1, None), (2, args.limit)):
-            data, ds, seed = _dataset(args, work, f"du_lieu_{lan}", offset=lan)   # moi lan du lieu khac -> gui het
+            data, ds, seed = _dataset(args, work, f"du_lieu_{lan}", offset=lan)  # moi lan du lieu khac -> gui het
             note = f"seed={seed} size={args.size} {power_note()}".strip()
             if args.repo:
                 backend = _http(args, args.repo, limiter=RateLimiter(rate=lim) if lim else None)
@@ -354,8 +336,8 @@ def k7(args, work):
             t0 = time.perf_counter()
             st = repo.backup([str(data)], tags=["dien-tap-k7"])["stats"]
             secs = time.perf_counter() - t0
-            avg = cnt.bytes / secs                                          # chiem duong truyen trung binh
-            burst = cnt.bytes / cnt.put_secs if cnt.put_secs else 0.0       # chi tinh luc dang PUT
+            avg = cnt.bytes / secs  # chiem duong truyen trung binh
+            burst = cnt.bytes / cnt.put_secs if cnt.put_secs else 0.0  # chi tinh luc dang PUT
             # Token bucket cho don toi da 1 giay khi client ban chia mau -> luc PUT nhanh hon muc dat,
             # nhung trung binh ca lan chay khong vuot muc dat.
             if lim:
@@ -375,7 +357,7 @@ def k7(args, work):
     return rows
 
 
-# ===================================================================== K8
+# --- K8
 def _flip(path, offset):
     with open(path, "r+b") as f:
         f.seek(offset)
@@ -433,10 +415,10 @@ def k8(args, work):
             out = work / f"khoi_phuc_{lan}"
             s_rst, _, err = _try(lambda: r.restore(sid, out))
             one_note = ""
-            if one:     # chi doc dung mau qua Range -> khong qua buoc SHA-256 ca pack, phai nho GCM cua mau
+            if one:  # chi doc dung mau qua Range -> khong qua buoc SHA-256 ca pack, phai nho GCM cua mau
                 s_one, _, err_one = _try(lambda: r.restore(sid, work / f"mot_file_{lan}", include=one))
                 one_note = f"khoi_phuc_1_file={'TU CHOI' if err_one else 'CHAY XONG'}({s_one:.2f}s) "
-            _flip(path, off)                                           # tra lai byte goc
+            _flip(path, off)  # tra lai byte goc
             s_ok, rep_ok, _ = _try(lambda: Repository.open(LocalRepo(kho), PASSWORD).check(read_data=True))
             bat = lambda rep: "BAT" if rep and rep["errors"] else "LOT"  # noqa: E731
             note = (f"{base} file={path.parent.name}/{path.name[:12]} offset={off} "
@@ -452,7 +434,7 @@ def k8(args, work):
     return rows
 
 
-# ===================================================================== K1 (tuan 8): ransomware -> cong chan -> khoi phuc
+# --- K1: ransomware -> cong chan -> khoi phuc
 RANSOM_TARGETS = (".txt", ".md", ".csv", ".json", ".ini", ".xml", ".docx", ".xlsx")
 
 
@@ -529,7 +511,7 @@ def k1(args, work):
     return rows
 
 
-# ===================================================================== K2 (tuan 8): dung lai CHI CSDL + chia se tren may khac
+# --- K2: dung lai chi CSDL + chia se tren may khac
 def _fake_sql_backups(d, rng):
     """File .bak/.trn gia, ten theo quy uoc scripts/sql (FULL 5 ngay truoc, DIFF 1 ngay, LOG moi 15 phut gan day)."""
     d.mkdir(parents=True, exist_ok=True)
@@ -621,7 +603,7 @@ def k2(args, work):
 
 def main(argv=None):
     setup_console()
-    ap = argparse.ArgumentParser(description="Dien tap su co K1/K2 (tuan 8), K5/K6/K7/K8 (tuan 7) cho loi v2.")
+    ap = argparse.ArgumentParser(description="Dien tap su co K1/K2/K5/K6/K7/K8 cho kho v2.")
     ap.add_argument("kich_ban", choices=["k1", "k2", "k5", "k6", "k7", "k8"])
     ap.add_argument("--size", default=None, help="k1: 20MB, k2: 20MB, k5: 5MB, k6: 100MB, k7: 40MB, k8: 30MB")
     ap.add_argument("--sql-dir", help="k2: thu muc .bak/.trn THAT (vd D:\\SQLBackup\\ShopDB) thay cho file gia")

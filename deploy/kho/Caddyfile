@@ -1,4 +1,4 @@
-# Caddy dung TRUOC API kho (Nguoi B, tuan 3): ket thuc TLS + BAT BUOC chung chi client (mTLS).
+# Caddy dung truoc API kho: ket thuc TLS + bat buoc chung chi client (mTLS).
 #
 #   caddy run --config Caddyfile            (chay tu thu muc deploy\kho - duong dan certs\ la tuong doi)
 #   caddy validate --config Caddyfile       (kiem tra cu phap)
@@ -19,13 +19,13 @@
 		client_auth {
 			mode require_and_verify
 			trusted_ca_cert_file certs/ca.crt
-			# Danh sach may DUOC PHEP (allow-list): moi dong "trusted_leaf_cert_file certs/clients/<ten>.crt".
+			# Danh sach may duoc phep (allow-list): moi dong "trusted_leaf_cert_file certs/clients/<ten>.crt".
 			# make_certs.ps1 sinh lai file nay; xoa dong = thu hoi.
 			import clients.caddy
 		}
 	}
 
-	# pack toi da 64 MiB, snapshot toi da 256 MiB (docs/repo-format.md muc 10)
+	# pack toi da 64 MiB, snapshot toi da 256 MiB
 	request_body {
 		max_size 256MB
 	}

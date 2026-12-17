@@ -1,17 +1,7 @@
 """
-Backup (ban v1 toi uu).
+Sao luu kieu .bkup: doc moi file mot lan -> tar -> zstd -> AES-256-GCM -> gui len server dang stream.
 
-Luong du lieu - moi file nguon chi DOC 1 LAN, khong ghi file tam:
-
-  file ──► bam SHA-256 ──► tar ──► zstd (da luong) ──► AES-256-GCM theo doan ──► queue ──► HTTP PUT (chunked)
-                                                                                 (thread upload)
-
-So voi v1 goc (bam 1 luot + tar.gz 1 luot + doc lai tar + doc lai .bkup + nap ca file vao RAM
-khi upload multipart): it doc dia hon ~3 lan, nen nhanh hon, RAM co dinh (~16 MiB).
-
-Cau truc tar (giu tuong thich restore cu):
-  _meta/metadata.json, _meta/system_state.json, _sql/*.bak, _registry/*.reg,
-  _data/<rel>..., _meta/snapshot.json (cuoi cung vi can hash cua tung file)
+Trong tar: _meta/ (metadata, cau hinh he thong, snapshot), _sql/, _registry/, _data/.
 """
 import hashlib
 import io
@@ -40,7 +30,7 @@ log = logging.getLogger("agent.backup")
 FORMAT_VERSION = "1.5"
 ZSTD_LEVEL = 3
 COPY_BUF = 1024 * 1024
-_QUEUE_DEPTH = 16          # ~16 MiB dem giua nen va upload
+_QUEUE_DEPTH = 16  # ~16 MiB dem giua nen va upload
 
 
 class JobCancelled(Exception):
@@ -209,7 +199,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
         def uploader():
             try:
                 upload_result.update(client.upload_stream(filename, chunks()))
-            except BaseException as e:      # noqa: BLE001 - chuyen loi ve thread chinh
+            except BaseException as e:  # noqa: BLE001 - chuyen loi ve thread chinh
                 upload_error.append(e)
                 abort.set()
 

@@ -1,12 +1,8 @@
 """
-Tuan 4 (B) - so lieu cho trang tong quan: RPO xanh/vang/do, ti le khu trung lap, tinh trang kho, may va snapshot.
-Tuan 6 (B) - RpoMonitor: thread nen, 5 phut mot lan; RPO doi mau -> ghi su kien + gui Telegram.
+So lieu trang Tong quan (RPO, khu trung lap, kho, may) va luong nen bao khi RPO doi mau.
 
-RPO (Recovery Point Objective) o day = neu mat du lieu BAY GIO thi mat toi da bao lau du lieu
-= tuoi cua ban sao luu THANH CONG gan nhat. Muc tieu: config.RPO_HOURS (mac dinh 24 gio).
-  xanh : tuoi <= muc tieu
-  vang : muc tieu < tuoi <= 2 x muc tieu, hoac lan sao luu gan nhat THAT BAI (du ban truoc van trong muc tieu)
-  do   : tuoi > 2 x muc tieu, hoac chua co ban nao
+RPO = tuoi cua ban sao luu thanh cong gan nhat. xanh: <= muc tieu; vang: qua muc tieu (toi 2 lan)
+hoac lan gan nhat that bai; do: qua 2 lan muc tieu hoac chua co ban nao.
 """
 import json
 import logging
@@ -68,7 +64,7 @@ def rpo_status(last_ok, now=None, target_hours=None, last_failed=False):
             "last_ok": t.isoformat(timespec="seconds"), "message": msg}
 
 
-# ---------------------------------------------------------------- khu trung lap
+# --- khu trung lap
 def _json(v, default=None):
     try:
         return json.loads(v) if v else (default if default is not None else {})
@@ -89,7 +85,7 @@ def dedup(backups):
             "ratio": round(logical / uploaded, 2) if uploaded else None}
 
 
-# ---------------------------------------------------------------- kho
+# --- kho
 def _dir_stats(root):
     from core.repo_local import LocalRepo
     repo = LocalRepo(root)
@@ -112,7 +108,7 @@ def _dir_stats(root):
 
 
 def kho_stats(force=False):
-    """Tinh trang kho v2: doc thu muc (KHO_DIR) hoac goi GET /stats (KHO_URL). Cache 60 giay. None = khong cau hinh."""
+    """Tinh trang kho v2: doc thu muc (KHO_DIR) hoac goi GET /stats (KHO_URL). Cache KHO_TTL giay. None = khong cau hinh."""
     key = (config.KHO_DIR, config.KHO_URL)
     if not force and _kho_cache["key"] == key and time.monotonic() - _kho_cache["at"] < KHO_TTL:
         return _kho_cache["value"]
@@ -140,7 +136,7 @@ def kho_stats(force=False):
     return v
 
 
-# ---------------------------------------------------------------- tong quan v2
+# --- tong quan v2
 def _online(agent):
     t = _parse(agent.get("last_seen"))
     return bool(t) and (datetime.now(t.tzinfo) - t).total_seconds() < config.AGENT_ONLINE_SECONDS
@@ -148,9 +144,12 @@ def _online(agent):
 
 def snapshot_out(b):
     st, ss = _stats(b), _json(b.get("snapshot_summary"))
+    copy = st.get("engine") == "copy"  # chep nguyen file ra noi luu: khong gui gi len kho
     return {"backup_id": b["id"], "snapshot": b["filename"][3:] if b["filename"].startswith("v2-") else None,
+            "kind": "copy" if copy else "v2",
             "created_at": b.get("created_at"), "host": b.get("host"), "files": st.get("files", ss.get("total_files")),
-            "bytes": st.get("bytes", ss.get("total_size")), "uploaded": st.get("bytes_uploaded", b.get("size")),
+            "bytes": st.get("bytes", ss.get("total_size")),
+            "uploaded": None if copy else st.get("bytes_uploaded", b.get("size")),
             "chunks": st.get("chunks"), "chunks_new": st.get("chunks_new"), "seconds": st.get("seconds"),
             "components": ss.get("components") or [], "anomaly": bool(st.get("anomaly_alarm")), "status": b.get("status")}
 
@@ -158,13 +157,13 @@ def snapshot_out(b):
 def overview_v2(user_id):
     backups = database.list_backups(user_id, 300)
     completed = sorted((b for b in backups if b.get("status") == "completed"),
-                       key=lambda b: str(b.get("created_at") or ""), reverse=True)        # moi nhat truoc
+                       key=lambda b: str(b.get("created_at") or ""), reverse=True)  # moi nhat truoc
     last_job = (database.list_jobs(user_id, 1) or [None])[0]
     last_failed = bool(last_job and last_job["job_type"] == "backup" and last_job["status"] == "failed")
     rpo = rpo_status(completed[0]["created_at"] if completed else None, last_failed=last_failed)
 
     by_host = {}
-    for b in completed:                                   # list_backups: moi nhat truoc
+    for b in completed:  # list_backups: moi nhat truoc
         by_host.setdefault(b.get("host") or "?", b)
     machines, seen = [], set()
     for a in database.list_agents(user_id):
@@ -177,29 +176,29 @@ def overview_v2(user_id):
         if host not in seen:
             machines.append({"hostname": host, "online": False, "last_seen": None, "ip": None,
                              "last_backup": b["created_at"], "rpo": rpo_status(b["created_at"])})
-    snapshots = [snapshot_out(b) for b in completed if _stats(b).get("engine") == "v2"][:8]
+    snapshots = [snapshot_out(b) for b in completed if _stats(b).get("engine") in ("v2", "copy")][:8]
     return {"rpo": rpo, "machines": machines, "snapshots": snapshots, "dedup": dedup(backups), "kho": kho_stats()}
 
 
-# ---------------------------------------------------------------- theo doi RPO (tuan 6)
+# --- theo doi RPO
 class RpoMonitor(threading.Thread):
     """Moi `interval` giay: RPO cua tung user doi mau -> ghi su kien (+ Telegram qua `notifier`)."""
 
     def __init__(self, notifier, interval=300):
         super().__init__(name="rpo-monitor", daemon=True)
         self.notifier, self.interval = notifier, interval
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             try:
                 self.tick()
-            except Exception:       # noqa: BLE001 - thread nen khong duoc chet
+            except Exception:  # noqa: BLE001 - thread nen khong duoc chet
                 log.exception("RpoMonitor lỗi")
-            self._stop.wait(self.interval)
+            self._halt.wait(self.interval)
 
     def tick(self):
         for u in database.list_users():
@@ -230,7 +229,7 @@ def check_user_id(user_id, notifier):
         u = database.get_user_by_id(user_id)
         if u:
             check_user(u, notifier)
-    except Exception:       # noqa: BLE001
+    except Exception:  # noqa: BLE001
         log.exception("check_user_id lỗi")
 
 

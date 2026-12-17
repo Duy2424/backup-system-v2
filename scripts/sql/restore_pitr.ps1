@@ -1,18 +1,18 @@
 <#
 .SYNOPSIS
-    Khoi phuc CSDL SQL Server ve DUNG mot thoi diem (point-in-time) tu cac file cua sql_backup.ps1.
+    Khoi phuc CSDL SQL Server ve dung mot thoi diem (point-in-time) tu cac file cua sql_backup.ps1.
 
 .DESCRIPTION
-    Chon file theo TEN (khong can msdb -> dung duoc tren may moi, kich ban K2):
+    Chon file theo ten (khong can msdb -> dung duoc tren may moi, kich ban K2):
       1. ban FULL moi nhat co thoi gian <= StopAt
       2. ban DIFF moi nhat sau FULL do va <= StopAt (neu co)
       3. moi ban LOG sau moc (DIFF hoac FULL), den ban LOG dau tien co thoi gian >= StopAt
     Sinh lenh: RESTORE DATABASE ... NORECOVERY -> DIFF NORECOVERY -> LOG ... STOPAT NORECOVERY -> WITH RECOVERY.
-    Mac dinh khoi phuc ra CSDL MOI (<DB>_khoiphuc) de doi chieu, khong de len CSDL dang chay;
+    Mac dinh khoi phuc ra CSDL moi (<DB>_khoiphuc) de doi chieu, khong de len CSDL dang chay;
     -TargetDatabase <DB> -Replace de ghi de CSDL goc.
     -PrintOnly: chi in ke hoach + lenh (khong can SQL Server) - dung cho test.
 
-    TOI PHAI TU CHAY tren PC co SQL Server (dien tap K3: xoa nham du lieu roi quay ve truoc luc xoa).
+    Chay tay tren PC co SQL Server (dien tap K3: xoa nham du lieu roi quay ve truoc luc xoa).
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\sql\restore_pitr.ps1 -Database ShopDB -StopAt "2026-10-14 10:15:00"
 #>
@@ -35,7 +35,7 @@ if (-not $TargetDatabase) { $TargetDatabase = "${Database}_khoiphuc" }
 $stop = [datetime]$StopAt
 $stopIso = $stop.ToString('yyyy-MM-ddTHH:mm:ss')
 
-# ---------- 1. Liet ke file sao luu ----------
+# --- 1. Liet ke file sao luu
 $dir = Join-Path $BackupDir $Database
 $rx = '^' + [regex]::Escape($Database) + '_(FULL|DIFF|LOG)_(\d{8}_\d{6})\.(bak|trn)$'
 $sets = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | ForEach-Object {
@@ -61,7 +61,7 @@ Write-Host "  FULL $($full.Time.ToString('s'))  $($full.Path)"
 if ($diff) { Write-Host "  DIFF $($diff.Time.ToString('s'))  $($diff.Path)" }
 foreach ($l in $logs) { Write-Host "  LOG  $($l.Time.ToString('s'))  $($l.Path)" }
 
-# ---------- 2. Sinh T-SQL ----------
+# --- 2. Sinh T-SQL
 $move = ''
 if ($TargetDatabase -ne $Database) {
     if ($PrintOnly) {
