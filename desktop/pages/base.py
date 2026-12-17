@@ -50,6 +50,18 @@ class Page(QWidget):
     def open_with(self, **kw):
         """Mo trang kem tham so (vd chon san may) tu trang khac."""
 
+    def select_wanted(self, table, attr="_want"):
+        """Sau khi tai: chon dong trang khac yeu cau (open_with(select=id)) neu da co trong bang - con chua co thi
+        giu yeu cau cho lan tai sau; khong co yeu cau ma bang chua chon gi thi chon dong dau."""
+        want = getattr(self, attr, None)
+        if want is not None and want in table._ids:
+            row = table._ids.index(want)
+            table.selectRow(row)
+            table.scrollToItem(table.item(row, 0))
+            setattr(self, attr, None)
+        elif table.selected_id() is None and table.rowCount():
+            table.selectRow(0)
+
     def on_overview(self, data):
         """Du lieu tong quan moi (cua so chinh lay dinh ky)."""
 

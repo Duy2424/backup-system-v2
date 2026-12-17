@@ -203,8 +203,14 @@ class BackupsPage(Page):
         self.lay.addWidget(split, 1)
         self._detail()
 
-    def open_with(self, agent_id=None, **_):
+    def open_with(self, agent_id=None, select=None, **_):
         self._want_agent = agent_id
+        self._want = select
+        if select is not None and agent_id is None:  # mo 1 ban cu the: bo loc dang dat co the dang giau no
+            self.f_text.clear()
+            self.f_agent.blockSignals(True)
+            self.f_agent.setCurrentIndex(0)
+            self.f_agent.blockSignals(False)
 
     def refresh(self, *_):
         want = getattr(self, "_want_agent", None)
@@ -271,8 +277,7 @@ class BackupsPage(Page):
         self.more.setVisible(more and len(self.items) < 5000)
         self.table.setVisible(bool(self.items))
         self.empty.setVisible(not self.items)
-        if self.table.selected_id() is None and rows:
-            self.table.selectRow(0)
+        self.select_wanted(self.table)
         self._detail()
 
     def _current(self):

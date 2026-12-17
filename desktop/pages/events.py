@@ -48,6 +48,11 @@ class EventsPage(Page):
         self.lay.addWidget(split, 1)
         self._detail()
 
+    def open_with(self, select=None, **_):
+        self._want = select
+        if select is not None:
+            self.only_open.setChecked(False)  # su kien da xac nhan cung phai hien de chon duoc
+
     def refresh(self):
         params = {"limit": 200}
         if self.only_open.isChecked():
@@ -68,8 +73,7 @@ class EventsPage(Page):
         self.count.setText(f"{d.get('alerts_open') or 0} cảnh báo chưa xác nhận")
         self.table.setVisible(bool(rows))
         self.empty.setVisible(not rows)
-        if self.table.selected_id() is None and rows:
-            self.table.selectRow(0)
+        self.select_wanted(self.table)
         self._detail()
 
     def _current(self):

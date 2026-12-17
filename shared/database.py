@@ -68,10 +68,12 @@ _WRITES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "
 class _Conn(sqlite3.Connection):
     """Lenh ghi dau tien cua giao dich lay khoa ghi cua tien trinh; get_db nha khoa sau commit / rollback."""
     _writing = False
+    _gave_up = False  # het WRITE_WAIT: phan con lai cua giao dich de SQLite tu cho (khong cho them 30 giay / lenh)
 
     def _want_write(self, sql):
-        if not self._writing and sql.lstrip()[:7].upper().startswith(_WRITES):
+        if not self._writing and not self._gave_up and sql.lstrip()[:7].upper().startswith(_WRITES):
             self._writing = _WRITE.acquire(timeout=WRITE_WAIT)
+            self._gave_up = not self._writing
 
     def execute(self, sql, *args):
         self._want_write(sql)
@@ -86,6 +88,7 @@ class _Conn(sqlite3.Connection):
         return super().executescript(sql)
 
     def done_writing(self):
+        self._gave_up = False
         if self._writing:
             self._writing = False
             _WRITE.release()
@@ -362,6 +365,7 @@ def init_db(admin_password=None):
                      "WHERE status='completed'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_done_host ON backups(user_id, host, id) "
                      "WHERE status='completed' AND agent_id IS NULL")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_user_file ON backups(user_id, filename)")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -536,6 +540,17 @@ def count_backups(user_id, status=None, agent=None):
         return conn.execute("SELECT COUNT(*) FROM backups" + where, args).fetchone()[0]
 
 
+def find_backup(user_id, filename=None, copy_of_job=None):
+    """Ban sao luu da ghi: theo ten (snapshot v2 / file .bkup), hoac ban sao chep cua job `copy_of_job`
+    (ten copy_<thoi gian>_<job>). Dung khi agent gui lai bao cao: khong tao ban thu 2."""
+    with get_db() as conn:
+        if copy_of_job is not None:
+            return _one(conn, "SELECT * FROM backups WHERE user_id=? AND filename LIKE ? ESCAPE '\\' "
+                              "ORDER BY id LIMIT 1", (user_id, f"copy\\_%\\_{int(copy_of_job)}"))
+        return _one(conn, "SELECT * FROM backups WHERE user_id=? AND filename=? ORDER BY id LIMIT 1",
+                    (user_id, filename))
+
+
 def get_backup(backup_id):
     with get_db() as conn:
         return _one(conn, "SELECT * FROM backups WHERE id=?", (backup_id,))
@@ -697,11 +712,13 @@ def cancel_job(job_id):
         job = _one(conn, "SELECT * FROM jobs WHERE id=?", (job_id,))
         if not job or job["status"] not in ACTIVE:
             return job
-        if job["status"] == "pending":
-            conn.execute("UPDATE jobs SET status='cancelled', message='Đã huỷ', completed_at=?, updated_at=? "
-                         "WHERE id=?", (now_iso(), now_iso(), job_id))
-        else:
-            conn.execute("UPDATE jobs SET cancel_requested=1, updated_at=? WHERE id=?", (now_iso(), job_id))
+        # chi huy han job CON dang cho: may co the vua nhan no giua lan doc tren va lenh nay -> khi do danh dau
+        # de agent tu dung (truoc day: job dang chay bi ghi 'cancelled', bao cao cua agent bi bo qua)
+        cur = conn.execute("UPDATE jobs SET status='cancelled', message='Đã huỷ', completed_at=?, updated_at=? "
+                           "WHERE id=? AND status='pending'", (now_iso(), now_iso(), job_id))
+        if not cur.rowcount:
+            conn.execute("UPDATE jobs SET cancel_requested=1, updated_at=? WHERE id=? AND status='running'",
+                         (now_iso(), job_id))
         return _one(conn, "SELECT * FROM jobs WHERE id=?", (job_id,))
 
 

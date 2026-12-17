@@ -31,9 +31,16 @@ class _Job(QRunnable):
         except Exception as e:  # noqa: BLE001 - moi loi deu tra ve giao dien
             if not hasattr(e, "status"):
                 log.error("Lỗi trong tác vụ nền: %s\n%s", e, traceback.format_exc())
-            self.sig.failed.emit(e)
+            self._emit("failed", e)
         else:
-            self.sig.done.emit(res)
+            self._emit("done", res)
+
+    def _emit(self, which, value):
+        try:
+            if isValid(self.sig):
+                getattr(self.sig, which).emit(value)
+        except RuntimeError:  # app dang thoat: noi nhan ket qua da bi huy giua chung
+            pass
 
 
 def run(fn, on_ok=None, on_err=None, owner=None):

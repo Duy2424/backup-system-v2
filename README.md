@@ -75,12 +75,14 @@ máy chủ, "Khôi phục từ cloud" tải kho về, kiểm SHA-256 từng pack
 Cần Windows 10/11 hoặc Windows Server và Python 3.11.
 
 ```bat
-install.bat
+install.bat            rem máy chủ / máy trạm (server + agent)
+install.bat console    rem máy quản trị: thêm app desktop
+install.bat dev        rem máy phát triển: thêm moto (S3 giả lập) và PyInstaller
 ```
 
-`install.bat` tạo `.venv` và cài thư viện trong `requirements.txt` (server + agent). Máy của quản trị viên cài thêm
-app: `.venv\Scripts\python -m pip install -r requirements-console.txt`. Máy phát triển (test cloud giả lập, đóng gói
-`.exe`): `requirements-dev.txt`. Máy không có Internet thì chạy `download_wheels.bat` ở máy có mạng rồi chép `wheels\` sang.
+`install.bat` tạo `.venv` và cài thư viện theo vai trò (`requirements.txt`, `requirements-console.txt`,
+`requirements-dev.txt`). Máy không có Internet: chạy `download_wheels.bat <vai trò>` ở máy có mạng rồi chép `wheels\`
+sang. Đặt `NO_PAUSE=1` để hai file không dừng chờ phím khi gọi từ script khác.
 
 ## Triển khai trong doanh nghiệp (nhiều máy, không dùng localhost)
 
@@ -113,7 +115,7 @@ app: `.venv\Scripts\python -m pip install -r requirements-console.txt`. Máy ph�
    chạy MinIO trên một máy trong tailnet (`minio server D:\minio-data`), endpoint `http://<IP Tailscale>:9000`, tick
    Path-style.
 
-Đóng gói `.exe` để chép sang máy không cài Python (cần `requirements-dev.txt`): `deploy\build_desktop.ps1`, thêm
+Đóng gói `.exe` để chép sang máy không cài Python (cần `install.bat dev`): `deploy\build_desktop.ps1`, thêm
 `-Agent` để đóng gói cả agent. Kết quả là `dist\BackupConsole\` (khoảng 120 MB) và `dist\BackupAgent\` (khoảng 30 MB); chép
 nguyên thư mục. Kiểm tra bản đóng gói: `BackupConsole.exe --selftest kiem_tra.png --server http://<server>:5000`
 (mã thoát 0 là đạt, chi tiết trong `%APPDATA%\BackupSystem\Backup Console\logs\console.log`). Trên máy trạm, agent
@@ -122,6 +124,10 @@ nguyên thư mục. Kiểm tra bản đóng gói: `BackupConsole.exe --selftest 
 
 Chạy thủ công để thử: `server\start_server.bat`, `kho\start_kho.bat`, `agent\start_agent.bat` (Administrator),
 `desktop\start_console.bat`.
+
+Phím tắt trong app: `Ctrl+1`…`Ctrl+9` chuyển màn hình theo thứ tự thanh bên, `Ctrl+N` mở Sao lưu ngay, `Ctrl+F` tới ô
+tìm của màn hình đang mở, `F5` làm mới. Bấm vào một tác vụ sao lưu đã xong → "Xem bản sao lưu" mở đúng bản đó; bấm một
+sự kiện ở Tổng quan mở đúng sự kiện đó (bỏ lọc nếu đang giấu nó).
 
 ## Sức chứa và kiểm thử áp lực
 
@@ -280,15 +286,25 @@ Nếu tường lửa chưa bật lại: `netsh advfirewall set allprofiles state
 
 ## Kiểm thử
 
-```bat
-.venv\Scripts\python -m pytest -q
-.venv\Scripts\python bench\dien_tap.py k8      rem lật bit trong kho tạm, check và restore phải bắt được
+```powershell
+.\tasks.ps1 test                     # toàn bộ test (app desktop chạy offscreen)
+.\tasks.ps1 test -K "chiu_tai"       # chỉ test có tên khớp
+.\tasks.ps1 stress -Agents 200       # đo áp lực server
+.\tasks.ps1 app-bench                # đo độ mượt app với 300 máy / 5.000 bản sao lưu
+.\tasks.ps1 build -Agent             # đóng gói BackupConsole.exe + BackupAgent.exe
+.venv\Scripts\python bench\dien_tap.py k8   # lật bit trong kho tạm, check và restore phải bắt được
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) chạy toàn bộ test trên Windows mỗi lần push / pull request; gắn tag `v*`
+(hoặc bấm chạy tay ở tab Actions) thì đóng gói thêm hai file `.exe` và đính kèm vào lần chạy.
 
 `tests\test_nhieu_may.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
 kênh điều khiển, khoá / gỡ máy, nâng cấp từ agent cũ, kho qua server. `tests\test_chiu_tai.py` kiểm tra các cơ chế chịu
 tải: vượt ngưỡng long-poll, đánh thức đúng máy, báo sao lưu xong gửi trùng, phân trang, agent gửi lại, Telegram gộp
-tin. `tests\test_desktop_bang.py` kiểm tra bảng của app làm mới từng phần luôn khớp với vẽ lại từ đầu. `tests\test_cloud_s3.py` chạy trên S3 giả lập
+tin. `tests\test_ra_soat_dong_thoi.py` giữ các lỗi tìm ra khi rà soát (huỷ job đúng lúc máy nhận, báo lỗi sau khi đã báo xong,
+RPO báo trùng, job vừa sao lưu file vừa cấu hình). `tests\test_desktop_bang.py` kiểm tra bảng của app làm mới từng phần
+luôn khớp với vẽ lại từ đầu; `tests\test_desktop_dieu_huong.py` chạy app thật với server: từ tác vụ mở đúng bản sao lưu
+của nó, từ Tổng quan mở đúng sự kiện. `tests\test_cloud_s3.py` chạy trên S3 giả lập
 (moto, cần `requirements-dev.txt`): Object Lock, chỉ đẩy phần mới, thử xoá bị từ chối, khôi phục thảm hoạ từ cloud.
 
 ## Cấu trúc thư mục

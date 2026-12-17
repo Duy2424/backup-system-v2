@@ -101,12 +101,7 @@ class JobsPage(Page):
         has = bool(self.jobs)
         self.table.setVisible(has)
         self.empty.setVisible(not has)
-        want = getattr(self, "_want", None)
-        if want is not None and want in self.table._ids:
-            self.table.selectRow(self.table._ids.index(want))
-            self._want = None
-        elif self.table.selected_id() is None and rows:
-            self.table.selectRow(0)
+        self.select_wanted(self.table)
         self._detail()
         active = any(j["status"] in ("pending", "running") for j in self.jobs)
         self._timer.setInterval(2500 if active else 8000)
@@ -175,7 +170,8 @@ class JobsPage(Page):
         if j["status"] in ("pending", "running") and not j.get("cancel_requested"):
             self.dl.addWidget(button("Huỷ tác vụ", "stop", "danger", on_click=lambda: self.cancel(j)))
         if j.get("backup_id") and j["type"] == "backup" and j["status"] == "completed":
-            self.dl.addWidget(button("Xem bản sao lưu", "archive", on_click=lambda: self.ctx.navigate("backups")))
+            self.dl.addWidget(button("Xem bản sao lưu", "archive",
+                                     on_click=lambda: self.ctx.navigate("backups", select=j["backup_id"])))
         self.dl.addStretch(1)
 
     def cancel(self, j):

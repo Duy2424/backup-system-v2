@@ -267,14 +267,19 @@ class RpoMonitor(threading.Thread):
             check_user(u, self.notifier)
 
 
+_check_user_lock = threading.Lock()  # chu ky 5 phut va lan tinh ngay sau khi sao luu xong co the trung nhau
+
+
 def check_user(u, notifier):
-    """RPO cua mot user doi mau so voi lan truoc -> su kien (+ Telegram). Tro lai xanh: tu dong dong canh bao RPO cu."""
-    rpo = overview_v2(u["id"])["rpo"]
-    key = f"rpo_state_{u['id']}"
-    prev = database.get_setting(key)
-    if prev == rpo["status"]:
-        return rpo["status"]
-    database.set_setting(key, rpo["status"])
+    """RPO cua mot user doi mau so voi lan truoc -> su kien (+ Telegram). Tro lai xanh: tu dong dong canh bao RPO cu.
+    Doc - so - ghi trang thai trong 1 khoa: 2 luong cung thay doi mau thi chi 1 luong bao (khong gui trung)."""
+    with _check_user_lock:
+        rpo = overview_v2(u["id"])["rpo"]
+        key = f"rpo_state_{u['id']}"
+        prev = database.get_setting(key)
+        if prev == rpo["status"]:
+            return rpo["status"]
+        database.set_setting(key, rpo["status"])
     if rpo["status"] == "do":
         notifier("rpo", f"RPO ĐỎ: {u['username']} quá hạn sao lưu", rpo["message"], "err", u["id"], data=rpo)
     elif rpo["status"] == "vang":
