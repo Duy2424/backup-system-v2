@@ -1,0 +1,730 @@
+"""
+Ban sao BAT BIEN cua kho v2 len cloud chuan S3 co Object Lock
+(AWS S3, Backblaze B2, Wasabi, Cloudflare R2, MinIO tu dung).
+
+  - Chi THEM: file nao cloud chua co thi day len, khong bao gio xoa hay ghi de. Pack / snapshot / key dat ten theo
+    SHA-256 noi dung nen cung ten = cung noi dung; khac kich thuoc la dau hieu bat thuong -> bao loi.
+  - Moi file day len kem Object Lock (COMPLIANCE/GOVERNANCE, giu N ngay): ke ca lo khoa truy cap cloud cung khong
+    xoa duoc truoc han -> ransomware xoa ban sao luu that bai.
+  - Thu tu: config, keys, packs, snapshots SAU CUNG (snapshot chi xuat hien khi moi pack no can da nam tren cloud).
+  - Sau khi day: HEAD tung file moi, so kich thuoc + MD5 (ETag).
+  - Dung lai tu cloud (DR): tai ca prefix ve mot thu muc, kiem SHA-256 tung file -> chay `python -m kho` tren do.
+
+Cau hinh luu trong bang settings (cloud_*); secret key ma hoa AES-GCM bang khoa cua server.
+"""
+import base64
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from shared import config, database
+from shared.text import vn_int, vn_mb, vn_num
+
+log = logging.getLogger("server.cloud")
+
+LOCK_MODES = ("COMPLIANCE", "GOVERNANCE", "NONE")
+DEFAULTS = {"endpoint": "", "region": "us-east-1", "bucket": "", "prefix": "kho", "access_key": "",
+            "lock_mode": "COMPLIANCE", "retention_days": 30, "enabled": False, "time": "02:30", "verify_tls": True,
+            "path_style": True, "workers": 4}
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]$")
+HISTORY_MAX = 20
+
+
+class CloudError(Exception):
+    def __init__(self, message, status=400, code="cloud_error"):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+# --- ma hoa secret key
+def _key(secret):
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=b"bks-cloud-secret", info=b"v1").derive(secret.encode())
+
+
+def _seal(plaintext, secret):
+    nonce = secrets.token_bytes(12)
+    return "v1:" + base64.b64encode(nonce + AESGCM(_key(secret)).encrypt(nonce, plaintext.encode(), b"cloud")).decode()
+
+
+def _unseal(token, secret):
+    if not token:
+        return ""
+    try:
+        raw = base64.b64decode(token.split(":", 1)[1])
+        return AESGCM(_key(secret)).decrypt(raw[:12], raw[12:], b"cloud").decode()
+    except Exception:  # noqa: BLE001
+        raise CloudError("Không giải mã được secret key cloud (khoá server đã đổi?) - hãy nhập lại", 409,
+                         "secret_lost") from None
+
+
+# --- cau hinh
+def load_settings():
+    raw = database.all_settings("cloud_")
+    s = dict(DEFAULTS)
+    for k, v in DEFAULTS.items():
+        val = raw.get(f"cloud_{k}")
+        if val is None:
+            continue
+        if isinstance(v, bool):
+            s[k] = val == "1"
+        elif isinstance(v, int):
+            try:
+                s[k] = int(val)
+            except ValueError:
+                pass
+        else:
+            s[k] = val
+    s["secret_sealed"] = raw.get("cloud_secret")
+    return s
+
+
+def configured(s=None):
+    s = s or load_settings()
+    return bool(s["bucket"] and s["access_key"] and s.get("secret_sealed"))
+
+
+def _clean(data, current):
+    """Kiem tra + chuan hoa du lieu form. Tra ve dict cac truong hop le."""
+    out = {}
+    if "endpoint" in data:
+        ep = str(data.get("endpoint") or "").strip().rstrip("/")
+        if ep and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?(/[A-Za-z0-9._\-/]*)?", ep):
+            raise CloudError("Endpoint dạng https://s3.us-west-004.backblazeb2.com hoặc http://100.x.y.z:9000 (MinIO)")
+        out["endpoint"] = ep
+    if "region" in data:
+        rg = str(data.get("region") or "").strip() or "us-east-1"
+        if not re.fullmatch(r"[a-z0-9\-]{2,40}", rg):
+            raise CloudError("Region không hợp lệ (vd us-east-1)")
+        out["region"] = rg
+    if "bucket" in data:
+        b = str(data.get("bucket") or "").strip()
+        if b and not BUCKET_RE.fullmatch(b):
+            raise CloudError("Tên bucket: 3-63 ký tự thường, số, dấu chấm, gạch ngang")
+        out["bucket"] = b
+    if "prefix" in data:
+        p = str(data.get("prefix") or "").strip().strip("/")
+        if not re.fullmatch(r"[A-Za-z0-9._\-/]{0,200}", p) or ".." in p:
+            raise CloudError("Thư mục trên bucket chỉ gồm chữ, số, . _ - /")
+        out["prefix"] = p
+    if "access_key" in data:
+        ak = str(data.get("access_key") or "").strip()
+        if len(ak) > 256:
+            raise CloudError("Access key quá dài")
+        out["access_key"] = ak
+    if "lock_mode" in data:
+        m = str(data.get("lock_mode") or "COMPLIANCE").upper()
+        if m not in LOCK_MODES:
+            raise CloudError("Chế độ khoá: COMPLIANCE, GOVERNANCE hoặc NONE")
+        out["lock_mode"] = m
+    if "retention_days" in data:
+        try:
+            d = int(data.get("retention_days"))
+        except (TypeError, ValueError):
+            raise CloudError("Số ngày giữ phải là số") from None
+        if not 1 <= d <= 3650:
+            raise CloudError("Số ngày giữ từ 1 đến 3650")
+        out["retention_days"] = d
+    if "time" in data:
+        t = str(data.get("time") or "02:30")
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+            raise CloudError("Giờ chạy dạng HH:MM")
+        out["time"] = t
+    if "workers" in data:
+        try:
+            out["workers"] = max(1, min(int(data.get("workers")), 16))
+        except (TypeError, ValueError):
+            raise CloudError("Số luồng phải là số") from None
+    for k in ("enabled", "verify_tls", "path_style"):
+        if k in data:
+            out[k] = bool(data.get(k))
+    return out
+
+
+def save_settings(data, secret):
+    cur = load_settings()
+    vals = _clean(data, cur)
+    for k, v in vals.items():
+        database.set_setting(f"cloud_{k}", ("1" if v else "0") if isinstance(v, bool) else v)
+    sk = data.get("secret_key")
+    if sk is not None and str(sk) != "":
+        if len(str(sk)) > 512:
+            raise CloudError("Secret key quá dài")
+        database.set_setting("cloud_secret", _seal(str(sk), secret))
+    if data.get("clear_secret"):
+        database.set_setting("cloud_secret", None)
+    s = load_settings()
+    if s["enabled"] and not configured(s):
+        database.set_setting("cloud_enabled", "0")
+        raise CloudError("Cần bucket, access key và secret key trước khi bật lịch tự động")
+    return state()
+
+
+def _client(s, secret, timeout=120):
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError:
+        raise CloudError("Server chưa cài boto3 (pip install -r requirements.txt)", 500, "no_boto3") from None
+    if not configured(s):
+        raise CloudError("Chưa cấu hình cloud: cần bucket, access key, secret key", 409, "not_configured")
+    cfg = Config(region_name=s["region"] or "us-east-1", signature_version="s3v4",
+                 retries={"max_attempts": 6, "mode": "standard"}, connect_timeout=10, read_timeout=timeout,
+                 s3={"addressing_style": "path" if s.get("path_style") else "auto"},
+                 max_pool_connections=max(10, int(s.get("workers") or 4) * 2))
+    return boto3.client("s3", endpoint_url=s["endpoint"] or None, aws_access_key_id=s["access_key"],
+                        aws_secret_access_key=_unseal(s["secret_sealed"], secret), config=cfg,
+                        verify=bool(s.get("verify_tls", True)))
+
+
+def _err_text(e):
+    try:
+        from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
+    except ImportError:
+        return str(e)
+    if isinstance(e, ClientError):
+        c = e.response.get("Error", {})
+        return f"{c.get('Code')}: {c.get('Message') or ''}".strip()
+    if isinstance(e, EndpointConnectionError):
+        return f"Không kết nối được endpoint: {e}"
+    if isinstance(e, NoCredentialsError):
+        return "Thiếu access key / secret key"
+    return f"{e.__class__.__name__}: {e}"
+
+
+def _code(e):
+    try:
+        return e.response.get("Error", {}).get("Code")
+    except AttributeError:
+        return None
+
+
+def _k(s, rel):
+    return f"{s['prefix']}/{rel}" if s["prefix"] else rel
+
+
+# --- trang thai chay (1 viec mot luc)
+_lock = threading.Lock()
+_run = {"op": None, "running": False, "done": 0, "total": 0, "bytes": 0, "total_bytes": 0, "started": None,
+        "message": "", "by": None}
+
+
+def _set(**kw):
+    with _lock:
+        _run.update(kw)
+
+
+def _status():
+    with _lock:
+        return dict(_run)
+
+
+def _history():
+    try:
+        return json.loads(database.get_setting("cloud_history") or "[]")
+    except ValueError:
+        return []
+
+
+def _record(result):
+    hist = [result] + _history()
+    database.set_setting("cloud_history", json.dumps(hist[:HISTORY_MAX], ensure_ascii=False))
+    if result.get("op") == "sync":
+        database.set_setting("cloud_last", json.dumps(result, ensure_ascii=False))
+
+
+def state():
+    s = load_settings()
+    pub = {k: s[k] for k in DEFAULTS}
+    pub["has_secret"] = bool(s.get("secret_sealed"))
+    try:
+        last = json.loads(database.get_setting("cloud_last") or "null")
+    except ValueError:
+        last = None
+    return {"settings": pub, "configured": configured(s), "status": _status(), "last_sync": last,
+            "history": _history(), "next_auto": _next_auto(s), "source": _source_desc()}
+
+
+def summary():
+    s = load_settings()
+    try:
+        last = json.loads(database.get_setting("cloud_last") or "null")
+    except ValueError:
+        last = None
+    st = _status()
+    return {"configured": configured(s), "enabled": s["enabled"], "bucket": s["bucket"], "lock_mode": s["lock_mode"],
+            "retention_days": s["retention_days"], "running": st["running"], "op": st["op"],
+            "last": {k: last.get(k) for k in ("status", "finished_at", "uploaded", "bytes", "errors_count", "message")}
+            if last else None}
+
+
+def _next_auto(s):
+    if not s["enabled"]:
+        return None
+    hh, mm = (int(x) for x in s["time"].split(":"))
+    now = datetime.now()
+    t = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if t <= now:
+        # da qua gio hom nay: da chay -> mai; chua chay -> chay bu ngay (trong vong 30 giay)
+        t = t + timedelta(days=1) if database.get_setting("cloud_auto_day") == now.strftime("%Y-%m-%d") else now
+    return t.astimezone().isoformat(timespec="seconds")
+
+
+# --- nguon: kho v2
+def _source():
+    if config.KHO_DIR:
+        from core.repo_local import LocalRepo
+        if not os.path.isdir(config.KHO_DIR):
+            raise CloudError(f"Không thấy thư mục kho {config.KHO_DIR}", 409, "no_kho")
+        return LocalRepo(config.KHO_DIR)
+    if config.KHO_URL:
+        from core.repo_http import HttpRepo
+        return HttpRepo(config.KHO_URL, cert=config.KHO_CERT or None, key=config.KHO_KEY or None,
+                        ca=config.KHO_CA or None, retries=2)
+    raise CloudError("Server chưa cấu hình kho v2 (BACKUP_KHO_URL hoặc BACKUP_KHO_DIR)", 409, "no_kho")
+
+
+def _source_desc():
+    return config.KHO_DIR or config.KHO_URL or None
+
+
+def _inventory(src):
+    """-> [(rel_path, fetch_fn)] theo thu tu day: config, keys, packs, snapshots (sau cung)."""
+    items = []
+    try:
+        src.get_config()
+        items.append(("config", src.get_config))
+    except Exception:  # noqa: BLE001 - kho chua init
+        raise CloudError("Kho v2 chưa khởi tạo (chưa có config) - chưa có gì để đẩy lên cloud", 409, "kho_empty") from None
+    for kid in src.list_keys():
+        items.append((f"keys/{kid}", lambda k=kid: src.get_key(k)))
+    for pid in src.list_packs():
+        items.append((f"packs/{pid[:2]}/{pid}", lambda p=pid: src.get_pack(p)))
+    for sn in src.list_snapshots():
+        sid = sn["id"] if isinstance(sn, dict) else sn
+        items.append((f"snapshots/{sid}", lambda x=sid: src.get_snapshot(x)))
+    return items
+
+
+def _remote_index(cli, s):
+    out = {}
+    kw = {"Bucket": s["bucket"], "Prefix": (s["prefix"] + "/") if s["prefix"] else ""}
+    while True:
+        r = cli.list_objects_v2(**kw)
+        for o in r.get("Contents") or []:
+            rel = o["Key"][len(kw["Prefix"]):]
+            out[rel] = {"size": o["Size"], "etag": (o.get("ETag") or "").strip('"')}
+        if not r.get("IsTruncated"):
+            return out
+        kw["ContinuationToken"] = r["NextContinuationToken"]
+
+
+def _put(cli, s, rel, data):
+    md5 = hashlib.md5(data)  # noqa: S324 - Content-MD5 bat buoc cho PUT co Object Lock, khong dung cho bao mat
+    kw = {"Bucket": s["bucket"], "Key": _k(s, rel), "Body": data, "ContentMD5": base64.b64encode(md5.digest()).decode(),
+          "ContentType": "application/octet-stream"}
+    if s["lock_mode"] != "NONE":
+        kw["ObjectLockMode"] = s["lock_mode"]
+        kw["ObjectLockRetainUntilDate"] = datetime.now(timezone.utc) + timedelta(days=int(s["retention_days"]))
+    cli.put_object(**kw)
+    h = cli.head_object(Bucket=s["bucket"], Key=_k(s, rel))
+    if h["ContentLength"] != len(data):
+        raise CloudError(f"{rel}: cloud nhận {h['ContentLength']} byte, gửi {len(data)} byte")
+    etag = (h.get("ETag") or "").strip('"')
+    if etag and "-" not in etag and etag != md5.hexdigest():
+        raise CloudError(f"{rel}: ETag trên cloud khác MD5 dữ liệu gửi")
+    return len(data)
+
+
+def _retention(cli, s, rel):
+    """Che do khoa + han giu cua 1 file tren cloud. HEAD truoc (re, moi dich vu S3 deu tra header khoa),
+    khong co thi hoi GetObjectRetention."""
+    key = _k(s, rel)
+    try:
+        h = cli.head_object(Bucket=s["bucket"], Key=key)
+        if h.get("ObjectLockMode"):
+            return {"key": rel, "mode": h["ObjectLockMode"], "until": str(h.get("ObjectLockRetainUntilDate") or "")}
+        ret = cli.get_object_retention(Bucket=s["bucket"], Key=key).get("Retention") or {}
+        return {"key": rel, "mode": ret.get("Mode"), "until": str(ret.get("RetainUntilDate") or "")}
+    except Exception as e:  # noqa: BLE001
+        return {"key": rel, "mode": None, "error": _err_text(e)}
+
+
+def _finish(op, t0, by, status, message, extra=None, level=None, notify_title=None):
+    res = {"op": op, "status": status, "message": message, "seconds": round(time.monotonic() - t0, 1),
+           "finished_at": database.now_iso(), "by": by, **(extra or {})}
+    _record(res)
+    _set(running=False, message=message)
+    try:
+        from server import notify
+        notify.notify("cloud", notify_title or message, message, level or ("ok" if status == "ok" else "err"), None,
+                      data=res, buttons=status != "ok")
+    except Exception:  # noqa: BLE001
+        log.exception("Không ghi được sự kiện cloud")
+    log.info("Cloud %s: %s", op, message)
+    return res
+
+
+def _begin(op, by):
+    with _lock:
+        if _run["running"]:
+            raise CloudError(f"Đang chạy việc cloud khác ({_run['op']}) - đợi xong rồi thử lại", 409, "busy")
+        _run.update(op=op, running=True, done=0, total=0, bytes=0, total_bytes=0, started=database.now_iso(),
+                    message="Đang chuẩn bị…", by=by)
+
+
+# --- day len
+def sync(secret, by="lịch"):
+    """Day cac file kho moi len cloud (chay dong bo). Tra ve ket qua."""
+    t0 = time.monotonic()
+    s = load_settings()
+    errors, uploaded, nbytes, skipped = [], 0, 0, 0
+    try:
+        cli = _client(s, secret)
+        src = _source()
+        _set(message="Đang liệt kê kho và bucket…")
+        items = _inventory(src)
+        remote = _remote_index(cli, s)
+        todo = []
+        for rel, fetch in items:
+            r = remote.get(rel)
+            if r is None:
+                todo.append((rel, fetch))
+            else:
+                skipped += 1
+        head = [t for t in todo if not t[0].startswith("snapshots/")]
+        tail = [t for t in todo if t[0].startswith("snapshots/")]
+        _set(total=len(todo), message=f"Cần đẩy {vn_int(len(todo))} file mới, {vn_int(skipped)} file đã có trên cloud")
+
+        def one(rel, fetch):
+            return _put(cli, s, rel, fetch())
+
+        for group in (head, tail):  # snapshot chi day khi moi pack da len xong
+            if errors and group is tail:
+                break
+            with ThreadPoolExecutor(max_workers=int(s.get("workers") or 4)) as ex:
+                futs = {ex.submit(one, rel, fetch): rel for rel, fetch in group}
+                for f in as_completed(futs):
+                    rel = futs[f]
+                    try:
+                        n = f.result()
+                        uploaded += 1
+                        nbytes += n
+                    except Exception as e:  # noqa: BLE001
+                        errors.append(f"{rel}: {e if isinstance(e, CloudError) else _err_text(e)}")
+                    with _lock:
+                        _run["done"] = uploaded + len(errors)
+                        _run["bytes"] = nbytes
+                        _run["message"] = f"Đã đẩy {vn_int(uploaded)}/{vn_int(len(todo))} file, {vn_mb(nbytes)}"
+    except CloudError as e:
+        return _finish("sync", t0, by, "error", f"Đẩy kho lên cloud LỖI: {e}", {"errors_count": 1})
+    except Exception as e:  # noqa: BLE001
+        log.exception("sync cloud")
+        return _finish("sync", t0, by, "error", f"Đẩy kho lên cloud LỖI: {_err_text(e)}", {"errors_count": 1})
+    extra = {"uploaded": uploaded, "bytes": nbytes, "skipped": skipped, "errors_count": len(errors),
+             "errors": errors[:20], "bucket": s["bucket"], "prefix": s["prefix"], "lock_mode": s["lock_mode"],
+             "retention_days": s["retention_days"]}
+    lock = f"khoá {s['lock_mode']} {s['retention_days']} ngày" if s["lock_mode"] != "NONE" else "KHÔNG khoá"
+    if errors:
+        msg = (f"Đẩy kho lên cloud: {len(errors)} lỗi, đã đẩy {vn_int(uploaded)} file ({vn_mb(nbytes)}); "
+               f"snapshot mới chưa đẩy. Lỗi đầu: {errors[0][:200]}")
+        return _finish("sync", t0, by, "error", msg, extra, notify_title="Đẩy kho lên cloud: CÓ LỖI")
+    msg = (f"Đẩy kho lên cloud: {vn_int(uploaded)} file mới ({vn_mb(nbytes)}), {vn_int(skipped)} đã có; "
+           f"{s['bucket']}/{s['prefix']}, {lock}, {vn_num(time.monotonic() - t0, 1)} giây")
+    return _finish("sync", t0, by, "ok", msg, extra, notify_title="Đẩy kho lên cloud: OK")
+
+
+def start_sync(secret, by="?"):
+    _begin("sync", by)
+    threading.Thread(target=sync, args=(secret, by), daemon=True, name="cloud-sync").start()
+    return {"started": True, "status": _status()}
+
+
+# --- kiem tra: moi file kho da co tren cloud, dung kich thuoc
+def verify(secret, by="?"):
+    t0 = time.monotonic()
+    s = load_settings()
+    try:
+        cli = _client(s, secret)
+        src = _source()
+        items = _inventory(src)
+        remote = _remote_index(cli, s)
+        _set(total=len(items), message="Đang so sánh kho với cloud…")
+        missing, bad = [], []
+        for i, (rel, _fetch) in enumerate(items, 1):
+            if rel not in remote:
+                missing.append(rel)
+            _set(done=i)
+        # kho la thu muc: so them kich thuoc tung pack (re, khong tai ve)
+        if hasattr(src, "_pack_path"):
+            for rel, r in remote.items():
+                if rel.startswith("packs/"):
+                    p = src._pack_path(rel.rsplit("/", 1)[1])
+                    if p.is_file() and p.stat().st_size != r["size"]:
+                        bad.append(rel)
+        locked = None
+        if s["lock_mode"] != "NONE" and remote:
+            any_key = next((k for k in remote if k.startswith("packs/")), next(iter(remote)))
+            locked = _retention(cli, s, any_key)
+    except CloudError as e:
+        return _finish("verify", t0, by, "error", f"Kiểm tra cloud LỖI: {e}")
+    except Exception as e:  # noqa: BLE001
+        log.exception("verify cloud")
+        return _finish("verify", t0, by, "error", f"Kiểm tra cloud LỖI: {_err_text(e)}")
+    extra = {"local": len(items), "remote": len(remote), "missing": missing[:50], "missing_count": len(missing),
+             "bad": bad[:50], "bad_count": len(bad), "retention_sample": locked}
+    if missing or bad:
+        return _finish("verify", t0, by, "error",
+                       f"Kiểm tra cloud: thiếu {vn_int(len(missing))} file, {vn_int(len(bad))} file khác kích thước "
+                       f"(kho {vn_int(len(items))}, cloud {vn_int(len(remote))})", extra,
+                       notify_title="Kiểm tra cloud: THIẾU DỮ LIỆU")
+    return _finish("verify", t0, by, "ok",
+                   f"Kiểm tra cloud: đủ {vn_int(len(items))}/{vn_int(len(items))} file của kho đã nằm trên cloud", extra,
+                   notify_title="Kiểm tra cloud: OK")
+
+
+def start_verify(secret, by="?"):
+    _begin("verify", by)
+    threading.Thread(target=verify, args=(secret, by), daemon=True, name="cloud-verify").start()
+    return {"started": True, "status": _status()}
+
+
+# --- ket noi / bucket
+def test_connection(override, secret):
+    """Thu ket noi bang cau hinh da luu (hoac `override` chua luu tu form)."""
+    s = load_settings()
+    if override:
+        s.update(_clean(override, s))
+        if override.get("secret_key"):
+            s["secret_sealed"] = _seal(str(override["secret_key"]), secret)
+    cli = _client(s, secret, timeout=20)
+    out = {"ok": False, "endpoint": s["endpoint"] or "AWS S3", "bucket": s["bucket"], "warnings": []}
+    t0 = time.perf_counter()
+    try:
+        cli.head_bucket(Bucket=s["bucket"])
+        out["bucket_exists"] = True
+    except Exception as e:  # noqa: BLE001
+        if _code(e) in ("404", "NoSuchBucket", "NotFound"):
+            out.update(bucket_exists=False, message="Kết nối được nhưng bucket chưa tồn tại - bấm Tạo bucket")
+            out["latency_ms"] = round((time.perf_counter() - t0) * 1000)
+            return out
+        raise CloudError(f"Không truy cập được bucket: {_err_text(e)}", 502, "cloud_unreachable") from None
+    out["latency_ms"] = round((time.perf_counter() - t0) * 1000)
+    try:
+        lc = cli.get_object_lock_configuration(Bucket=s["bucket"]).get("ObjectLockConfiguration") or {}
+        rule = (lc.get("Rule") or {}).get("DefaultRetention") or {}
+        out["object_lock"] = {"enabled": lc.get("ObjectLockEnabled") == "Enabled", "default_mode": rule.get("Mode"),
+                              "default_days": rule.get("Days")}
+    except Exception as e:  # noqa: BLE001
+        out["object_lock"] = {"enabled": False, "error": _err_text(e)}
+    try:
+        v = cli.get_bucket_versioning(Bucket=s["bucket"])
+        out["versioning"] = v.get("Status") or "Off"
+    except Exception:  # noqa: BLE001
+        out["versioning"] = "?"
+    try:
+        r = cli.list_objects_v2(Bucket=s["bucket"], Prefix=(s["prefix"] + "/") if s["prefix"] else "", MaxKeys=1000)
+        out["objects_sample"] = r.get("KeyCount", 0)
+    except Exception as e:  # noqa: BLE001
+        out["warnings"].append(f"Không liệt kê được: {_err_text(e)}")
+    if not out["object_lock"].get("enabled"):
+        out["warnings"].append("Bucket KHÔNG bật Object Lock: bản sao trên cloud có thể bị xoá. "
+                               "Object Lock chỉ bật được lúc tạo bucket - nên tạo bucket mới bằng nút Tạo bucket.")
+        if s["lock_mode"] != "NONE":
+            out["warnings"].append(f"Đang chọn khoá {s['lock_mode']} nhưng bucket không hỗ trợ - đẩy lên sẽ bị từ chối.")
+    out["ok"] = True
+    out["message"] = (f"Kết nối OK ({out['latency_ms']} ms), Object Lock "
+                      f"{'BẬT' if out['object_lock'].get('enabled') else 'TẮT'}, versioning {out['versioning']}")
+    return out
+
+
+def create_bucket(secret):
+    s = load_settings()
+    cli = _client(s, secret, timeout=30)
+    kw = {"Bucket": s["bucket"], "ObjectLockEnabledForBucket": True}
+    if s["region"] and s["region"] != "us-east-1":
+        kw["CreateBucketConfiguration"] = {"LocationConstraint": s["region"]}
+    try:
+        # us-east-1 (va MinIO) tra 200 khi tao lai bucket cua chinh minh -> hoi truoc, khong thi tuong da tao moi
+        cli.head_bucket(Bucket=s["bucket"])
+    except Exception as e:  # noqa: BLE001
+        if _code(e) not in ("404", "NoSuchBucket", "NotFound"):
+            raise CloudError(f"Không kiểm tra được bucket: {_err_text(e)}", 502, "cloud_unreachable") from None
+    else:
+        raise CloudError(f"Bucket {s['bucket']} đã tồn tại", 409, "exists")
+    try:
+        cli.create_bucket(**kw)
+    except Exception as e:  # noqa: BLE001
+        if _code(e) in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+            raise CloudError(f"Bucket {s['bucket']} đã tồn tại", 409, "exists") from None
+        raise CloudError(f"Không tạo được bucket: {_err_text(e)}", 502, "create_failed") from None
+    if s["lock_mode"] != "NONE":
+        try:
+            cli.put_object_lock_configuration(Bucket=s["bucket"], ObjectLockConfiguration={
+                "ObjectLockEnabled": "Enabled",
+                "Rule": {"DefaultRetention": {"Mode": s["lock_mode"], "Days": int(s["retention_days"])}}})
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không đặt được retention mặc định: %s", _err_text(e))
+    database.add_event("cloud", f"Đã tạo bucket {s['bucket']} (Object Lock)",
+                       f"{s['endpoint'] or 'AWS S3'}, khoá {s['lock_mode']} {s['retention_days']} ngày", "info")
+    return test_connection(None, secret)
+
+
+def test_delete(secret):
+    """Bai thu bat bien: day 1 file thu (khoa 1 ngay) roi xoa DUNG phien ban do -> phai bi tu choi.
+    Dung file thu rieng nen neu bucket khong khoa thi cung khong mat du lieu kho."""
+    s = load_settings()
+    if s["lock_mode"] == "NONE":
+        raise CloudError("Đang chọn chế độ khoá NONE - không có gì để thử", 409, "no_lock")
+    cli = _client(s, secret, timeout=30)
+    key = _k(s, f"_thu-xoa/{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}")
+    body = f"bai thu xoa - {database.now_iso()}".encode()
+    try:
+        put = cli.put_object(Bucket=s["bucket"], Key=key, Body=body,
+                             ContentMD5=base64.b64encode(hashlib.md5(body).digest()).decode(),  # noqa: S324
+                             ObjectLockMode=s["lock_mode"],
+                             ObjectLockRetainUntilDate=datetime.now(timezone.utc) + timedelta(days=1))
+    except Exception as e:  # noqa: BLE001
+        raise CloudError(f"Không đẩy được file thử (bucket có bật Object Lock?): {_err_text(e)}", 502,
+                         "probe_failed") from None
+    vid = put.get("VersionId")
+    attempts = []
+    for label, kw in (("Xoá đúng phiên bản", {"VersionId": vid} if vid else {}),
+                      ("Xoá kèm bỏ qua governance", {"VersionId": vid, "BypassGovernanceRetention": True} if vid else {})):
+        if not kw:
+            continue
+        try:
+            cli.delete_object(Bucket=s["bucket"], Key=key, **kw)
+            attempts.append({"action": label, "denied": False, "detail": "XOÁ ĐƯỢC"})
+        except Exception as e:  # noqa: BLE001
+            attempts.append({"action": label, "denied": True, "detail": _err_text(e)})
+    try:
+        still = cli.head_object(Bucket=s["bucket"], Key=key, **({"VersionId": vid} if vid else {}))
+        survived = still["ContentLength"] == len(body)
+    except Exception:  # noqa: BLE001
+        survived = False
+    ok = bool(attempts) and survived and attempts[0]["denied"]
+    if s["lock_mode"] == "COMPLIANCE":
+        ok = ok and all(a["denied"] for a in attempts)
+    msg = ("Thử xoá bản đang khoá: BỊ TỪ CHỐI như mong đợi - file vẫn còn trên cloud" if ok else
+           "Thử xoá bản đang khoá: XOÁ ĐƯỢC - bucket không bảo vệ bản sao lưu!")
+    database.add_event("cloud", msg, "; ".join(f"{a['action']}: {a['detail']}" for a in attempts), "ok" if ok else "err")
+    return {"ok": ok, "key": key, "version_id": vid, "attempts": attempts, "survived": survived, "message": msg,
+            "mode": s["lock_mode"]}
+
+
+# --- dung lai kho tu cloud (DR, K4)
+def restore(secret, target_dir, by="?"):
+    t0 = time.monotonic()
+    s = load_settings()
+    n = nbytes = skipped = 0
+    bad = []
+    try:
+        cli = _client(s, secret)
+        remote = _remote_index(cli, s)
+        rels = [r for r in remote if r == "config" or r.startswith(("keys/", "packs/", "snapshots/"))]
+        if "config" not in rels:
+            raise CloudError("Trên cloud không có kho (thiếu file config) ở thư mục này")
+        _set(total=len(rels), total_bytes=sum(remote[r]["size"] for r in rels),
+             message=f"Tải {vn_int(len(rels))} file từ cloud về {target_dir}")
+        for rel in rels:
+            dest = os.path.join(target_dir, *rel.split("/"))
+            if os.path.isfile(dest) and os.path.getsize(dest) == remote[rel]["size"]:
+                skipped += 1
+            else:
+                data = cli.get_object(Bucket=s["bucket"], Key=_k(s, rel))["Body"].read()
+                name = rel.rsplit("/", 1)[-1]
+                if HEX64.fullmatch(name) and hashlib.sha256(data).hexdigest() != name:
+                    bad.append(rel)  # ten = SHA-256 noi dung: khong khop -> khong ghi
+                else:
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    tmp = dest + ".part"
+                    with open(tmp, "wb") as f:
+                        f.write(data)
+                    os.replace(tmp, dest)
+                    n += 1
+                    nbytes += len(data)
+            with _lock:
+                _run["done"] = n + skipped + len(bad)
+                _run["bytes"] = nbytes
+                _run["message"] = f"Đã tải {vn_int(n)} file ({vn_mb(nbytes)}), bỏ qua {vn_int(skipped)} đã có"
+    except CloudError as e:
+        return _finish("restore", t0, by, "error", f"Tải kho từ cloud LỖI: {e}")
+    except Exception as e:  # noqa: BLE001
+        log.exception("restore cloud")
+        return _finish("restore", t0, by, "error", f"Tải kho từ cloud LỖI: {_err_text(e)}")
+    extra = {"target_dir": target_dir, "downloaded": n, "bytes": nbytes, "skipped": skipped, "bad": bad[:20],
+             "bad_count": len(bad)}
+    if bad:
+        return _finish("restore", t0, by, "error", f"Tải kho từ cloud: {len(bad)} file sai SHA-256 (không ghi)", extra)
+    return _finish("restore", t0, by, "ok",
+                   f"Đã dựng lại kho từ cloud vào {target_dir}: {vn_int(n)} file ({vn_mb(nbytes)}), "
+                   f"{vn_int(skipped)} đã có. Chạy kho: python -m kho --kho \"{target_dir}\"", extra,
+                   notify_title="Dựng lại kho từ cloud: xong")
+
+
+def start_restore(secret, target_dir, by="?"):
+    target_dir = (target_dir or "").strip()
+    if not target_dir or not os.path.isabs(target_dir) or len(target_dir) > 400:
+        raise CloudError("Chọn thư mục đích là đường dẫn đầy đủ trên máy server, vd E:\\kho-tu-cloud")
+    real = os.path.realpath(target_dir)
+    if config.KHO_DIR and os.path.commonpath([real, os.path.realpath(config.KHO_DIR)]) == os.path.realpath(config.KHO_DIR):
+        raise CloudError("Không tải đè vào thư mục kho đang chạy - chọn thư mục khác")
+    if os.path.isdir(real) and os.listdir(real) and not os.path.isfile(os.path.join(real, "config")):
+        raise CloudError("Thư mục đích đã có dữ liệu khác - chọn thư mục trống")
+    os.makedirs(real, exist_ok=True)
+    _begin("restore", by)
+    threading.Thread(target=restore, args=(secret, real, by), daemon=True, name="cloud-restore").start()
+    return {"started": True, "status": _status()}
+
+
+# --- lich hang ngay
+_sched_started = False
+
+
+def tick(secret, now=None):
+    """Den gio (HH:MM) va hom nay chua chay -> day len. Tra ve True neu da bat dau."""
+    s = load_settings()
+    if not s["enabled"] or not configured(s):
+        return False
+    now = now or datetime.now()
+    hh, mm = (int(x) for x in s["time"].split(":"))
+    if (now.hour, now.minute) < (hh, mm):
+        return False
+    day = now.strftime("%Y-%m-%d")
+    if database.get_setting("cloud_auto_day") == day:
+        return False
+    try:
+        _begin("sync", "lịch")
+    except CloudError:
+        return False
+    database.set_setting("cloud_auto_day", day)
+    threading.Thread(target=sync, args=(secret, "lịch"), daemon=True, name="cloud-sync-auto").start()
+    return True
+
+
+def start_scheduler(secret, interval=30):
+    global _sched_started
+    if _sched_started:
+        return
+    _sched_started = True
+
+    def loop():
+        while True:
+            try:
+                tick(secret)
+            except Exception:  # noqa: BLE001
+                log.exception("Lịch cloud lỗi")
+            time.sleep(interval)
+    threading.Thread(target=loop, daemon=True, name="cloud-scheduler").start()

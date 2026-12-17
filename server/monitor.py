@@ -4,6 +4,7 @@ So lieu trang Tong quan (RPO, khu trung lap, kho, may) va luong nen bao khi RPO 
 RPO = tuoi cua ban sao luu thanh cong gan nhat. xanh: <= muc tieu; vang: qua muc tieu (toi 2 lan)
 hoac lan gan nhat that bai; do: qua 2 lan muc tieu hoac chua co ban nao.
 """
+import itertools
 import json
 import logging
 import os
@@ -20,10 +21,12 @@ from shared.text import vn_num
 log = logging.getLogger("monitor")
 KHO_TTL = 20
 _kho_cache = {"at": 0.0, "value": None, "key": None}
+_kho_lock = threading.Lock()
+_kho_refreshing = threading.Event()
 
 
 def invalidate_kho():
-    """Goi sau khi agent bao sao luu xong: lan doc ke tiep lay so lieu moi cua kho ngay."""
+    """Goi sau khi agent bao sao luu xong: lan doc ke tiep se lam moi so lieu kho (o nen, khong bat app cho)."""
     _kho_cache["at"] = 0.0
 
 
@@ -108,10 +111,28 @@ def _dir_stats(root):
 
 
 def kho_stats(force=False):
-    """Tinh trang kho v2: doc thu muc (KHO_DIR) hoac goi GET /stats (KHO_URL). Cache KHO_TTL giay. None = khong cau hinh."""
+    """Tinh trang kho v2: doc thu muc (KHO_DIR) hoac goi GET /stats (KHO_URL). None = khong cau hinh.
+    Cache KHO_TTL giay; het han -> tra ngay so lieu cu va lam moi o 1 luong nen (kho cham / khong toi duoc khong lam
+    trang tong quan cua moi app quan tri cho 2 giay moi lan)."""
     key = (config.KHO_DIR, config.KHO_URL)
-    if not force and _kho_cache["key"] == key and time.monotonic() - _kho_cache["at"] < KHO_TTL:
+    if not force and _kho_cache["key"] == key:
+        if time.monotonic() - _kho_cache["at"] >= KHO_TTL and not _kho_refreshing.is_set():
+            _kho_refreshing.set()
+            threading.Thread(target=_kho_refresh, args=(key,), daemon=True, name="kho-stats").start()
         return _kho_cache["value"]
+    return _kho_fetch(key)
+
+
+def _kho_refresh(key):
+    try:
+        _kho_fetch(key)
+    except Exception:  # noqa: BLE001 - luong nen
+        log.exception("Đọc số liệu kho lỗi")
+    finally:
+        _kho_refreshing.clear()
+
+
+def _kho_fetch(key):
     v = None
     if config.KHO_DIR:
         if os.path.isdir(config.KHO_DIR):
@@ -132,7 +153,9 @@ def kho_stats(force=False):
                  "reachable": True}
         except (requests.RequestException, ValueError) as e:
             v = {"source": "url", "where": url, "reachable": False, "error": str(e)[:200]}
-    _kho_cache.update(at=time.monotonic(), value=v, key=key)
+    with _kho_lock:
+        if (config.KHO_DIR, config.KHO_URL) == key:  # cau hinh doi trong luc doc -> bo ket qua cu
+            _kho_cache.update(at=time.monotonic(), value=v, key=key)
     return v
 
 
@@ -154,30 +177,69 @@ def snapshot_out(b):
             "components": ss.get("components") or [], "anomaly": bool(st.get("anomaly_alarm")), "status": b.get("status")}
 
 
-def overview_v2(user_id):
-    backups = database.list_backups(user_id, 300)
-    completed = sorted((b for b in backups if b.get("status") == "completed"),
-                       key=lambda b: str(b.get("created_at") or ""), reverse=True)  # moi nhat truoc
-    last_job = (database.list_jobs(user_id, 1) or [None])[0]
-    last_failed = bool(last_job and last_job["job_type"] == "backup" and last_job["status"] == "failed")
-    rpo = rpo_status(completed[0]["created_at"] if completed else None, last_failed=last_failed)
+def _completed(backups):
+    return sorted((b for b in backups if b.get("status") == "completed"),
+                  key=lambda b: str(b.get("created_at") or ""), reverse=True)  # moi nhat truoc
 
+
+def _last_backup_failed(user_id, agent_id=None):
+    """Lan SAO LUU gan nhat (khong tinh job khac) cua tai khoan / cua mot may co that bai khong."""
+    overall, per = database.last_backup_outcomes(user_id)
+    return overall if agent_id is None else per.get(agent_id, False)
+
+
+# so ban sao luu gan nhat dung de tinh RPO tung may: du de moi may (ke ca hang tram may) deu co ban moi nhat
+def _recent_window(n_agents):
+    return max(300, 3 * n_agents)
+
+
+def machines(user_id, hub=None, backups=None, outcomes=None, agents=None):
+    """Moi may: online, lan sao luu thanh cong gan nhat, RPO rieng. Ban sao luu cu (truoc khi co agent_id)
+    khop theo ten may. Ban moi nhat cua TUNG may lay bang 1 truy van gop (khong truy van theo tung may, khong phu
+    thuoc may khac sao luu nhieu hay it). `backups` (ban gan day) chi dung de liet ke may da go con ban sao luu."""
+    agents = agents if agents is not None else database.list_agents(user_id)
+    if backups is None:
+        backups = database.list_backups(user_id, _recent_window(len(agents)))
+    _overall, failed = outcomes if outcomes is not None else database.last_backup_outcomes(user_id)
+    by_agent, legacy_host = database.latest_backups(user_id)
     by_host = {}
-    for b in completed:  # list_backups: moi nhat truoc
+    for b in _completed(backups):
         by_host.setdefault(b.get("host") or "?", b)
-    machines, seen = [], set()
-    for a in database.list_agents(user_id):
-        b = by_host.get(a["hostname"])
-        machines.append({"hostname": a["hostname"], "online": _online(a), "last_seen": a.get("last_seen"),
-                         "ip": a.get("ip"), "last_backup": b["created_at"] if b else None,
-                         "rpo": rpo_status(b["created_at"] if b else None)})
-        seen.add(a["hostname"])
-    for host, b in by_host.items():
-        if host not in seen:
-            machines.append({"hostname": host, "online": False, "last_seen": None, "ip": None,
-                             "last_backup": b["created_at"], "rpo": rpo_status(b["created_at"])})
-    snapshots = [snapshot_out(b) for b in completed if _stats(b).get("engine") in ("v2", "copy")][:8]
-    return {"rpo": rpo, "machines": machines, "snapshots": snapshots, "dedup": dedup(backups), "kho": kho_stats()}
+    out, seen_hosts = [], set()
+    for a in agents:
+        b = by_agent.get(a["id"])
+        if b is None:  # ban sao luu cu chua gan agent_id: khop theo ten may
+            b = legacy_host.get(a["hostname"])
+        online = _online(a) or bool(hub and hub.is_connected(a["id"]))
+        out.append({"agent_id": a["id"], "hostname": a["hostname"], "name": database.agent_label(a), "online": online,
+                    "last_seen": a.get("last_seen"), "ip": a.get("ip"), "disabled": bool(a.get("disabled")),
+                    "last_backup": b["created_at"] if b else None,
+                    "rpo": rpo_status(b["created_at"] if b else None, last_failed=failed.get(a["id"], False))})
+        seen_hosts.add(a["hostname"])
+    for host, b in by_host.items():  # may da gui ban sao luu nhung khong con trong danh sach agent
+        if host not in seen_hosts and host != "?":
+            out.append({"agent_id": None, "hostname": host, "name": host, "online": False, "last_seen": None, "ip": None,
+                        "disabled": False, "last_backup": b["created_at"], "rpo": rpo_status(b["created_at"])})
+    return out
+
+
+def overview_v2(user_id, hub=None, agents=None):
+    agents = agents if agents is not None else database.list_agents(user_id)
+    backups = database.list_backups(user_id, _recent_window(len(agents)))
+    completed = _completed(backups)
+    outcomes = database.last_backup_outcomes(user_id)
+    rpo = rpo_status(completed[0]["created_at"] if completed else None, last_failed=outcomes[0])
+    ms = machines(user_id, hub, backups, outcomes, agents)
+    # RPO tong = may te nhat trong cac may DA tung duoc sao luu (1 may qua han la he thong chua an toan).
+    # May moi chua sao luu lan nao hien do o danh sach may, khong keo ca he thong.
+    order = {"xanh": 0, "vang": 1, "do": 2}
+    active = [m for m in ms if not m.get("disabled") and m.get("agent_id") is not None and m.get("last_backup")]
+    if active:
+        worst = max(active, key=lambda m: order.get(m["rpo"]["status"], 2))
+        if order.get(worst["rpo"]["status"], 2) > order.get(rpo["status"], 2):
+            rpo = dict(worst["rpo"], message=f"{worst['name']}: {worst['rpo']['message']}")
+    snapshots = list(itertools.islice((snapshot_out(b) for b in completed if _stats(b).get("engine") in ("v2", "copy")), 8))
+    return {"rpo": rpo, "machines": ms, "snapshots": snapshots, "dedup": dedup(backups), "kho": kho_stats()}
 
 
 # --- theo doi RPO
@@ -205,14 +267,19 @@ class RpoMonitor(threading.Thread):
             check_user(u, self.notifier)
 
 
+_check_user_lock = threading.Lock()  # chu ky 5 phut va lan tinh ngay sau khi sao luu xong co the trung nhau
+
+
 def check_user(u, notifier):
-    """RPO cua mot user doi mau so voi lan truoc -> su kien (+ Telegram). Tro lai xanh: tu dong dong canh bao RPO cu."""
-    rpo = overview_v2(u["id"])["rpo"]
-    key = f"rpo_state_{u['id']}"
-    prev = database.get_setting(key)
-    if prev == rpo["status"]:
-        return rpo["status"]
-    database.set_setting(key, rpo["status"])
+    """RPO cua mot user doi mau so voi lan truoc -> su kien (+ Telegram). Tro lai xanh: tu dong dong canh bao RPO cu.
+    Doc - so - ghi trang thai trong 1 khoa: 2 luong cung thay doi mau thi chi 1 luong bao (khong gui trung)."""
+    with _check_user_lock:
+        rpo = overview_v2(u["id"])["rpo"]
+        key = f"rpo_state_{u['id']}"
+        prev = database.get_setting(key)
+        if prev == rpo["status"]:
+            return rpo["status"]
+        database.set_setting(key, rpo["status"])
     if rpo["status"] == "do":
         notifier("rpo", f"RPO ĐỎ: {u['username']} quá hạn sao lưu", rpo["message"], "err", u["id"], data=rpo)
     elif rpo["status"] == "vang":
@@ -221,6 +288,48 @@ def check_user(u, notifier):
         database.auto_ack_rpo(u["id"])
         notifier("rpo", f"RPO trở lại xanh: {u['username']}", rpo["message"], "ok", u["id"], data=rpo, buttons=False)
     return rpo["status"]
+
+
+class _CheckQueue(threading.Thread):
+    """Gop yeu cau tinh lai RPO: tram may cung bao sao luu xong -> moi tai khoan chi tinh 1 lan / `gap` giay,
+    1 luong nen duy nhat (truoc day: moi lan bao xong 1 luong tinh lai toan bo)."""
+
+    def __init__(self, gap=2.0):
+        super().__init__(name="rpo-now", daemon=True)
+        self.gap = gap
+        self._cv = threading.Condition()
+        self._dirty = {}  # (CSDL, user_id) -> notifier
+
+    def add(self, user_id, notifier):
+        with self._cv:
+            self._dirty[(str(config.DB_PATH), user_id)] = notifier
+            self._cv.notify()
+
+    def run(self):
+        while True:
+            with self._cv:
+                while not self._dirty:
+                    self._cv.wait()
+            time.sleep(self.gap)  # gom cac bao cao den sat nhau
+            with self._cv:
+                batch, self._dirty = self._dirty, {}
+            for (db, uid), notifier in batch.items():
+                if db == str(config.DB_PATH):  # CSDL da doi (chi xay ra trong test) -> bo
+                    check_user_id(uid, notifier)
+
+
+_check_queue = None
+_check_lock = threading.Lock()
+
+
+def request_check(user_id, notifier):
+    """Xin tinh lai RPO cua tai khoan som (khong cho chu ky 5 phut); nhieu lan xin lien tiep duoc gop lai."""
+    global _check_queue
+    with _check_lock:
+        if _check_queue is None or not _check_queue.is_alive():
+            _check_queue = _CheckQueue()
+            _check_queue.start()
+    _check_queue.add(user_id, notifier)
 
 
 def check_user_id(user_id, notifier):
