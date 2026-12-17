@@ -1271,12 +1271,13 @@ def create_app(start_scheduler=False):
         return {"id": c.id, "method": c.method, "params": c.params} if c else None
 
     def _busy(extra=None):
-        """Het cho long-poll: tra loi ngay, dong ket noi, agent quay lai sau vai giay (khong chiem luong cua app)."""
+        """Het cho long-poll: tra loi ngay (khong giu luong), agent quay lai sau vai giay. WSGI khong cho server dat
+        "Connection: close"; agent vua bi tu choi tu gui header do o lan hoi sau de server dong ket noi ngay."""
         ra = random.randint(BUSY_RETRY[0], BUSY_RETRY[1])
         resp = jsonify({"error": "busy", "message": f"Server đang phục vụ nhiều máy - thử lại sau {ra} giây",
                         "retry_after": ra, **(extra or {})})
         resp.status_code = 503
-        resp.headers["Retry-After"] = str(ra)  # (WSGI khong cho dat "Connection: close"; agent dung lai ket noi)
+        resp.headers["Retry-After"] = str(ra)
         return resp
 
     @app.get("/api/agent/rpc")
@@ -1336,6 +1337,10 @@ def create_app(start_scheduler=False):
         except (netstore.InputError, ApiError) as e:
             database.update_job(job["id"], status="failed", message=f"Lỗi: {getattr(e, 'message', str(e))}",
                                 completed_at=database.now_iso())
+            database.touch_agent_row(aid, current_job=None)  # may khong chay job nay
+            ag = g.get("agent")
+            notify.job_finished(database.get_job(job["id"]), host=database.agent_label(ag) if ag else _host(),
+                                user_id=uid)
             return jsonify({"job": None})
         return jsonify({"job": job})
 
@@ -1406,7 +1411,11 @@ def create_app(start_scheduler=False):
         d = request.get_json(silent=True) or {}
         upd = {}
         status = d.get("status")
-        if status in JOB_STATUSES and j["status"] not in TERMINAL:
+        # bao xong som roi moi loi (doi IP / ap profile mang co the cat ket noi nen agent bao xong truoc): chinh may
+        # da chay job duoc doi "xong" -> "that bai", de app va Telegram khong bao thanh cong
+        late_fail = (status == "failed" and j["status"] == "completed" and j.get("claimed_by") is not None
+                     and j["claimed_by"] == _agent_id())
+        if status in JOB_STATUSES and (j["status"] not in TERMINAL or late_fail):
             upd["status"] = status
         if j["status"] not in TERMINAL or status in TERMINAL:
             if "progress" in d:
@@ -1452,10 +1461,16 @@ def create_app(start_scheduler=False):
         j = _agent_job(job_id)
         if j["job_type"] != "backup":
             raise ApiError(400, "Job không phải sao lưu", "bad_job")
-        if j.get("backup_id"):  # agent gui lai (lan truoc server da ghi nhung tra loi bi mat) -> khong tao ban thu 2
-            return jsonify({"ok": True, "backup_id": j["backup_id"], "duplicate": True})
         d = request.get_json(silent=True) or {}
         filename = str(d.get("filename", ""))
+        # agent gui lai (lan truoc server da ghi nhung tra loi bi mat) -> tra lai ban da ghi, khong tao ban thu 2.
+        # Xet theo BAN SAO LUU chu khong theo job: 1 job "file + cau hinh he thong" bao 2 lan (ban chep file roi
+        # snapshot cau hinh) - ca 2 deu phai duoc ghi.
+        uid = g.agent_user["id"]
+        old = (database.find_backup(uid, copy_of_job=job_id) if d.get("engine") == "copy"
+               else database.find_backup(uid, filename) if filename else None)
+        if old:
+            return jsonify({"ok": True, "backup_id": old["id"], "duplicate": True})
         if d.get("engine") == "v2":
             # v2: du lieu nam trong kho v2 (khu trung lap, ma hoa phia agent); server chi luu thong ke
             if not re.fullmatch(r"v2-[0-9a-f]{64}", filename):

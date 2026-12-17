@@ -98,7 +98,7 @@ class OverviewPage(Page):
 
         self.events = Table(["Thời gian", "Mức", "Loại", "Nội dung"], stretch=3)
         self.events.setMinimumHeight(260)
-        self.events.activated_id.connect(lambda _id: self.ctx.navigate("events"))
+        self.events.activated_id.connect(lambda _id: self.ctx.navigate("events", select=_id))
         ec = Card("Sự kiện gần đây", (button("Xem tất cả", "chev", "ghost", on_click=lambda: self.ctx.navigate("events")),))
         ec.set_flush().add(self.events, 1)
         self.lay.addWidget(ec)

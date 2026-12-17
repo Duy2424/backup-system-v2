@@ -86,7 +86,12 @@ class MainWindow(QMainWindow):
 
         for i, key in enumerate([k for _, items in NAV for k, _, _ in items if k in self.buttons][:9], 1):
             QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda k=key: self.navigate(k))
+            self.buttons[key].setToolTip(f"Ctrl+{i}")
         QShortcut(QKeySequence("F5"), self, activated=self.refresh_current)
+        # Ctrl+N: sao luu ngay (viec hay lam nhat), Ctrl+F: o tim / loc cua trang dang mo (neu co)
+        if "backup" in self.buttons:
+            QShortcut(QKeySequence.New, self, activated=lambda: self.navigate("backup"))
+        QShortcut(QKeySequence.Find, self, activated=self._focus_filter)
 
         self._poll_timer = QTimer(self, timeout=self.poll, interval=POLL_MS)
         self._poll_timer.start()
@@ -222,6 +227,12 @@ class MainWindow(QMainWindow):
         if kw:
             page.open_with(**kw)
         page.activate()
+
+    def _focus_filter(self):
+        box = getattr(self.stack.currentWidget(), "f_text", None)
+        if box is not None:
+            box.setFocus()
+            box.selectAll()
 
     def refresh_current(self):
         p = self.stack.currentWidget()

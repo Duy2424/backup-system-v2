@@ -12,7 +12,7 @@ import pytest
 import requests
 
 from shared import config, database
-from tests.core_helpers import FAST_SCRYPT, PASSWORD, SMALL, file_hashes, new_repo, reopen, write
+from tests.core_helpers import SMALL, file_hashes, new_repo, reopen, write
 
 moto = pytest.importorskip("moto")
 from moto import mock_aws  # noqa: E402
