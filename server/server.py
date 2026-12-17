@@ -13,12 +13,14 @@ import json
 import logging
 import os
 import platform
+import random
 import re
 import secrets
 import shutil
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import quote
@@ -40,6 +42,9 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 JOB_STATUSES = {"running", "completed", "failed", "cancelled"}
 TERMINAL = {"completed", "failed", "cancelled"}
 STREAM_BUF = 1024 * 1024
+TOUCH_EVERY = 15      # giay: ghi lai last_seen cua may toi da 1 lan / khoang nay neu khong co gi doi (online = 45 giay)
+RESCAN = 5.0          # giay: long-poll nhan viec quet lai CSDL it nhat 1 lan / khoang nay
+BUSY_RETRY = (2, 6)   # giay: het cho long-poll -> agent quay lai sau ngau nhien trong khoang nay (khong don cuc)
 
 
 class ApiError(Exception):
@@ -227,16 +232,26 @@ def _copy_options(data, comps):
 
 def _reject_duplicate(user_id, job_type, params, agent_id=None):
     """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay (tren cung may)."""
+    # loc theo may ngay trong SQL: hang nghin job dang cho tren tram may khong bi doc + giai JSON moi lan tao job
     with database.get_db() as conn:
-        rows = conn.execute("SELECT params, agent_id FROM jobs WHERE user_id=? AND job_type=? "
-                            "AND status IN ('pending','running')", (user_id, job_type)).fetchall()
+        rows = conn.execute("SELECT params FROM jobs WHERE user_id=? AND job_type=? AND agent_id IS ? "
+                            "AND status IN ('pending','running')", (user_id, job_type, agent_id)).fetchall()
     for r in rows:
-        if (_loads(r["params"], {}) or {}) == params and r["agent_id"] == agent_id:
+        if (_loads(r["params"], {}) or {}) == params:
             raise ApiError(409, "Tác vụ giống hệt đang chờ hoặc đang chạy", "duplicate")
 
 
-def _agent_names(user_id):
-    return {a["id"]: database.agent_label(a) for a in database.list_agents(user_id)}
+def longpoll_limit():
+    """So long-poll dong thoi toi da; vuot -> agent duoc tra loi ngay (van nhan job / yeu cau dang cho neu co) kem
+    'thu lai sau N giay' (503 + Retry-After) - may do thanh hoi ngan, khong giu socket.
+    = min(luong tru phan de danh, NUA so ket noi): nua con lai cho bao tien do, tai len, app quan tri, keep-alive.
+    Windows (480 ket noi): 240 - do tai 300 may giu 300 long-poll thi cac yeu cau ngan het cho, bi tu choi ket noi."""
+    threads = config.SERVER_THREADS - max(config.LONGPOLL_RESERVE, config.SERVER_THREADS // 8)
+    return max(1, min(threads, config.CONNECTION_LIMIT // 2))
+
+
+def _agent_names(user_id, agents=None):
+    return {a["id"]: database.agent_label(a) for a in (agents if agents is not None else database.list_agents(user_id))}
 
 
 def _float(v, default, lo, hi):
@@ -289,10 +304,15 @@ def create_app(start_scheduler=False):
     app.json.ensure_ascii = False
     limiter = LoginLimiter()
     enroll_limiter = LoginLimiter(max_fails=10, lock_seconds=300)
-    hub = agenthub.AgentHub(connected_ttl=config.AGENT_ONLINE_SECONDS)
-    signal = agenthub.JobSignal()
+    wake = agenthub.Wakeups()  # danh thuc DUNG may dang cho (job moi / yeu cau dieu khien)
+    hub = agenthub.AgentHub(connected_ttl=config.AGENT_ONLINE_SECONDS, wakeups=wake)
+    signal = agenthub.JobSignal(wake)
     database.job_listeners[:] = [signal.notify]  # job moi -> danh thuc agent dang long-poll
-    app.config["hub"], app.config["job_signal"] = hub, signal
+    # long-poll dong thoi toi da (so luong - phan de danh cho app quan tri); vuot -> agent thu lai sau
+    gate = agenthub.LongPollGate(longpoll_limit())
+    app.config["hub"], app.config["job_signal"], app.config["longpoll_gate"] = hub, signal, gate
+    touched = {}  # agent_id -> (monotonic, ip, chu ky lan ghi day du) - bot ghi last_seen lap lai vao CSDL
+    touched_lock = threading.Lock()
 
     created_pw = database.init_db()
     if created_pw:
@@ -394,10 +414,19 @@ def create_app(start_scheduler=False):
         """Cap nhat 'lan cuoi thay' cua may dang goi va tra ve id ban ghi agent cua no."""
         h = request.headers
         if g.get("agent"):
-            database.touch_agent_row(g.agent["id"], ip=request.remote_addr, version=h.get("X-Agent-Version", "")[:20] or None,
-                                     platform=h.get("X-Agent-Platform", "")[:120] or None, info=_agent_info(),
-                                     current_job=current_job, seen_only=seen_only)
-            return g.agent["id"]
+            aid, ip = g.agent["id"], request.remote_addr
+            kw = {"version": h.get("X-Agent-Version", "")[:20] or None, "platform": h.get("X-Agent-Platform", "")[:120] or None,
+                  "info": _agent_info(), "current_job": current_job}
+            sig = None if seen_only else repr(sorted(kw.items(), key=lambda x: x[0]))
+            now = time.monotonic()
+            with touched_lock:
+                last = touched.get(aid)
+                fresh = last and now - last[0] < TOUCH_EVERY and last[1] == ip and (seen_only or last[2] == sig)
+            if not fresh:
+                database.touch_agent_row(aid, ip=ip, seen_only=seen_only, **({} if seen_only else kw))
+                with touched_lock:
+                    touched[aid] = (now, ip, sig if sig is not None else (last[2] if last else None))
+            return aid
         port = h.get("X-Agent-Browser-Port", "")
         aid = database.touch_agent(g.agent_user["id"], (h.get("X-Agent-Host") or request.remote_addr)[:100],
                                    request.remote_addr, h.get("X-Agent-Version", "")[:20] or None,
@@ -477,7 +506,8 @@ def create_app(start_scheduler=False):
         uid = g.user["id"]
         st = database.backup_stats(uid)
         active = database.active_job(uid)
-        names = _agent_names(uid)
+        agents = database.list_agents(uid)  # doc 1 lan, dung chung cho ca trang tong quan
+        names = _agent_names(uid, agents)
         scheds = [s for s in scheduler.list_schedules(uid) if s["enabled"] and s.get("next_run")]
         nxt = min(scheds, key=lambda s: s["next_run"]) if scheds else None
         try:
@@ -490,12 +520,12 @@ def create_app(start_scheduler=False):
                       "last_backup": backup_out(st["last_backup"]) if st["last_backup"] else None},
             "active_job": job_out(active, names) if active else None,
             "active_jobs": [job_out(j, names) for j in database.list_active_jobs(uid)],
-            "agents": [agent_out(a, hub) for a in database.list_agents(uid)],
+            "agents": [agent_out(a, hub) for a in agents],
             "jobs": [job_out(j, names) for j in database.list_jobs(uid, 8)],
             "backups": [backup_out(b) for b in database.list_backups(uid, 5)],
             "next_schedule": schedule_out(nxt, names) if nxt else None,
             "disk": disk, "server_time": database.now_iso(),
-            "v2": monitor.overview_v2(uid, hub),
+            "v2": monitor.overview_v2(uid, hub, agents),
             "events": [event_out(e) for e in database.list_events(uid, 12)],
             "alerts_open": database.count_open_alerts(uid),
             "cloud": cloud.summary() if g.user["role"] == "admin" else None,
@@ -505,7 +535,21 @@ def create_app(start_scheduler=False):
     @app.get("/api/ui/backups")
     @ui_auth()
     def ui_backups():
-        return jsonify({"backups": [backup_out(b) for b in database.list_backups(g.user["id"])]})
+        """Moi nhat truoc, theo trang: limit (mac dinh 500, toi da 5000), offset; agent_id: chi ban cua may do;
+        total = tong so ban khop bo loc."""
+        uid = g.user["id"]
+        limit = _int(request.args.get("limit"), 500, 1, 5000)
+        offset = _int(request.args.get("offset"), 0, 0, 2 ** 31)
+        status = request.args.get("status") or None
+        agent = None
+        if request.args.get("agent_id"):
+            a = database.get_agent(_int(request.args.get("agent_id"), 0, 0, 2 ** 31))
+            if not a or a["user_id"] != uid:
+                raise ApiError(404, "Không tìm thấy máy", "not_found")
+            agent = (a["id"], a["hostname"])
+        rows = database.list_backups(uid, limit, offset=offset, status=status, agent=agent)
+        return jsonify({"backups": [backup_out(b) for b in rows], "total": database.count_backups(uid, status, agent),
+                        "limit": limit, "offset": offset})
 
     def _target_agent(data, default=None):
         """May se chay job. Khong chon: dung `default`; tai khoan chi co 1 may thi giao cho may do;
@@ -563,12 +607,10 @@ def create_app(start_scheduler=False):
     @app.get("/api/ui/jobs")
     @ui_auth()
     def ui_jobs():
-        limit = _int(request.args.get("limit"), 30, 1, 200)
+        limit = _int(request.args.get("limit"), 30, 1, 500)
         names = _agent_names(g.user["id"])
-        jobs = database.list_jobs(g.user["id"], limit)
-        if request.args.get("agent_id"):
-            aid = _int(request.args.get("agent_id"), 0, 0, 2 ** 31)
-            jobs = [j for j in jobs if aid in (j.get("agent_id"), j.get("claimed_by"))]
+        aid = _int(request.args.get("agent_id"), 0, 0, 2 ** 31) if request.args.get("agent_id") else None
+        jobs = database.list_jobs(g.user["id"], limit, agent_id=aid)  # loc theo may trong SQL (du `limit` dong)
         return jsonify({"jobs": [job_out(j, names) for j in jobs]})
 
     @app.get("/api/ui/jobs/<int:job_id>")
@@ -598,9 +640,10 @@ def create_app(start_scheduler=False):
     @ui_auth()
     def ui_agents():
         uid = g.user["id"]
-        per = {m.get("agent_id"): m for m in monitor.machines(uid, hub)}
+        agents = database.list_agents(uid)
+        per = {m.get("agent_id"): m for m in monitor.machines(uid, hub, agents=agents)}
         out = []
-        for a in database.list_agents(uid):
+        for a in agents:
             d = agent_out(a, hub)
             m = per.get(a["id"]) or {}
             d.update(last_backup=ts(m.get("last_backup")), rpo=m.get("rpo"))
@@ -1018,7 +1061,11 @@ def create_app(start_scheduler=False):
             disk = None
         return jsonify({"version": config.VERSION, "hostname": platform.node(), "platform": platform.platform(),
                         "storage_dir": config.STORAGE_DIR if g.user["role"] == "admin" else None,
-                        "disk": disk, "server_time": database.now_iso()})
+                        "disk": disk, "server_time": database.now_iso(),
+                        "capacity": {"threads": config.SERVER_THREADS, "connection_limit": config.CONNECTION_LIMIT,
+                                     "open_connections": _open_sockets(), "connections": _conn_stats(),
+                                     "longpoll": gate.stats(),
+                                     "waiting": wake.waiting()}})
 
     # --- quan tri user
     @app.get("/api/ui/users")
@@ -1189,17 +1236,66 @@ def create_app(start_scheduler=False):
         return jsonify({"agent_id": aid, "agent_key": key, "disabled": bool(a.get("disabled")),
                         "name": database.agent_label(a), "server": platform.node()}), 201
 
+    def _open_sockets():
+        f = app.config.get("open_sockets")  # chi co khi chay waitress (main); test / server khac: khong biet
+        return f() if f else 0
+
+    def _conn_stats():
+        """Chan doan suc chua: ket noi dang co yeu cau / keep-alive dang ranh, va ranh bao lau."""
+        m = app.config.get("socket_map")
+        if m is None:
+            return None
+        now, busy, idle, ages = time.time(), 0, 0, []
+        for ch in list(m.values()):
+            if not hasattr(ch, "requests"):
+                continue  # socket dang nghe / trigger
+            if ch.requests:
+                busy += 1
+            else:
+                idle += 1
+                ages.append(now - ch.last_activity)
+        ages.sort()
+        return {"busy": busy, "idle": idle, "idle_p50_s": round(ages[len(ages) // 2], 1) if ages else 0,
+                "idle_max_s": round(ages[-1], 1) if ages else 0}
+
+    def _pressure():
+        """Dong may -> agent bao tien do thua hon ("every" giay) va khong giu ket noi ranh ("close"): xet ca long-poll
+        lan TONG ket noi (luc bao viec, may dang chay viec khong giu long-poll nhung giu ket noi bao cao + kenh dieu
+        khien - truoc day chi xet long-poll nen khong bao dong may, server cham tran 480 ket noi)."""
+        st = gate.stats()
+        socks = _open_sockets()
+        load = max(st["active"] / max(1, st["limit"]), socks / max(1, config.CONNECTION_LIMIT))
+        return {"every": round(min(8.0, 1.0 + 6.0 * load), 1), "close": load > 0.5}
+
+    def _call_out(c):
+        return {"id": c.id, "method": c.method, "params": c.params} if c else None
+
+    def _busy(extra=None):
+        """Het cho long-poll: tra loi ngay, dong ket noi, agent quay lai sau vai giay (khong chiem luong cua app)."""
+        ra = random.randint(BUSY_RETRY[0], BUSY_RETRY[1])
+        resp = jsonify({"error": "busy", "message": f"Server đang phục vụ nhiều máy - thử lại sau {ra} giây",
+                        "retry_after": ra, **(extra or {})})
+        resp.status_code = 503
+        resp.headers["Retry-After"] = str(ra)  # (WSGI khong cho dat "Connection: close"; agent dung lai ket noi)
+        return resp
+
     @app.get("/api/agent/rpc")
     @agent_auth
     def api_agent_rpc_poll():
         """Kenh dieu khien: agent giu long-poll, nhan yeu cau tu app quan tri (duyet thu muc, thong tin may)."""
         aid = _touch_agent(seen_only=True)
-        c = hub.next_call(aid, wait=_float(request.args.get("wait"), 20, 0, 25))
+        wait = _float(request.args.get("wait"), 20, 0, 25)
+        if wait > 0 and not gate.try_enter():
+            with hub.polling(aid):  # van tinh la dang giu kenh; lay yeu cau dang cho (neu co) roi bao ban
+                c = hub.try_next(aid)
+            return jsonify({"call": _call_out(c)}) if c else _busy({"call": None})
         try:
-            database.touch_agent_row(aid, ip=request.remote_addr, seen_only=True)
-        except Exception:  # noqa: BLE001
-            pass
-        return jsonify({"call": {"id": c.id, "method": c.method, "params": c.params} if c else None})
+            c = hub.next_call(aid, wait=wait, yield_to_job_poll=True)
+        finally:
+            if wait > 0:
+                gate.leave()
+        _touch_agent(seen_only=True)
+        return jsonify({"call": _call_out(c)})
 
     @app.post("/api/agent/rpc/<cid>")
     @agent_auth
@@ -1215,17 +1311,21 @@ def create_app(start_scheduler=False):
         aid = _touch_agent(current_job=None)
         if request.args.get("startup") == "1":
             database.fail_running_jobs(uid, "Agent khởi động lại khi tác vụ đang chạy", aid)
-        deadline = time.monotonic() + _float(request.args.get("wait"), 0, 0, 25)
-        while True:
-            gen = signal.generation()
-            job = database.claim_next_job(uid, aid)
-            left = deadline - time.monotonic()
-            if job or left <= 0:
-                break
-            signal.wait(gen, min(left, 5.0))  # job moi -> thuc day ngay; quet lai it nhat 5 giay/lan
+        wait = _float(request.args.get("wait"), 0, 0, 25)
+        with_rpc = request.args.get("rpc") == "1"  # agent moi: luc ranh chi giu 1 long-poll cho ca viec + dieu khien
+        busy = wait > 0 and not gate.try_enter()
+        try:
+            job, call = _wait_work(uid, aid, 0 if busy else wait, with_rpc)
+        finally:
+            if wait > 0 and not busy:
+                gate.leave()
+        if call:
+            return jsonify({"job": None, "call": _call_out(call), "rpc": True})
         if not job:
-            return jsonify({"job": None})
+            return _busy({"job": None, "rpc": with_rpc}) if busy else jsonify({"job": None, "rpc": with_rpc})
         database.touch_agent_row(aid, current_job=job["id"])
+        with touched_lock:
+            touched.pop(aid, None)  # current_job vua doi ngoai bo nho dem -> lan bao tiep theo phai ghi
         u = g.agent_user
         job["params"] = _loads(job.get("params"), {}) or {}
         job["_user"] = {"id": u["id"], "username": u["username"], "encryption_key": u["encryption_key"]}
@@ -1238,6 +1338,30 @@ def create_app(start_scheduler=False):
                                 completed_at=database.now_iso())
             return jsonify({"job": None})
         return jsonify({"job": job})
+
+    def _wait_work(uid, aid, wait, with_rpc):
+        """Cho job cho may nay (hoac yeu cau dieu khien neu with_rpc). Chi thuc day khi co viec DUNG cua may nay;
+        van quet lai CSDL moi RESCAN giay phong job tao tu tien trinh khac."""
+        deadline = time.monotonic() + wait
+        keys = agenthub.JobSignal.keys(uid, aid) + ((("rpc", aid),) if with_rpc else ())
+        w = wake.subscribe(*keys)
+        if with_rpc and wait > 0:  # long-poll nay mang yeu cau dieu khien -> long-poll dieu khien rieng tra ve ngay
+            hub.job_poll_took_over(aid)
+        try:
+            with hub.polling(aid) if with_rpc else nullcontext():
+                while True:
+                    w.event.clear()
+                    if with_rpc:
+                        c = hub.try_next(aid)
+                        if c:
+                            return None, c
+                    job = database.claim_next_job(uid, aid)
+                    left = deadline - time.monotonic()
+                    if job or left <= 0:
+                        return job, None
+                    w.event.wait(min(left, RESCAN))
+        finally:
+            wake.unsubscribe(w)
 
     def _attach_secrets(job):
         """Du lieu nhay cam / lon chi gan luc agent nhan job, KHONG luu trong bang jobs:
@@ -1301,7 +1425,8 @@ def create_app(start_scheduler=False):
                                     host=database.agent_label(ag) if ag else request.headers.get("X-Agent-Host"),
                                     user_id=g.agent_user["id"])
         _touch_agent(current_job=None if upd.get("status") in TERMINAL else job_id)
-        return jsonify({"ok": True, "cancel": bool(j.get("cancel_requested"))})
+        # dong may: cang nhieu may dang ket noi, agent bao tien do thua hon va khong giu ket noi ranh giua 2 lan bao
+        return jsonify({"ok": True, "cancel": bool(j.get("cancel_requested")), **_pressure()})
 
     def _host():
         if g.get("agent"):
@@ -1309,16 +1434,26 @@ def create_app(start_scheduler=False):
         return (request.headers.get("X-Agent-Host") or "")[:100] or None
 
     def _after_backup(uid):
-        """Sao luu xong: doc lai so lieu kho ngay va tinh lai RPO (doi mau -> su kien) khong cho chu ky 5 phut."""
+        """Sao luu xong: doc lai so lieu kho ngay va tinh lai RPO (doi mau -> su kien) khong cho chu ky 5 phut.
+        Gop lai: tram may cung bao xong chi tinh RPO moi tai khoan 1 lan / vai giay (khong moi lan 1 luong)."""
         monitor.invalidate_kho()
-        threading.Thread(target=monitor.check_user_id, args=(uid, notify.notify), daemon=True, name="rpo-now").start()
+        monitor.request_check(uid, notify.notify)
+
+    done_locks = [threading.Lock() for _ in range(64)]  # cung 1 job: lan gui lai cho lan dau xong roi moi kiem tra
 
     @app.post("/api/jobs/<int:job_id>/backup_done")
     @agent_auth
     def api_backup_done(job_id):
+        """Idempotent: agent gui lai (mat tra loi, het thoi gian cho) -> tra ve ban ghi da tao, khong tao ban thu 2."""
+        with done_locks[job_id % len(done_locks)]:
+            return _backup_done(job_id)
+
+    def _backup_done(job_id):
         j = _agent_job(job_id)
         if j["job_type"] != "backup":
             raise ApiError(400, "Job không phải sao lưu", "bad_job")
+        if j.get("backup_id"):  # agent gui lai (lan truoc server da ghi nhung tra loi bi mat) -> khong tao ban thu 2
+            return jsonify({"ok": True, "backup_id": j["backup_id"], "duplicate": True})
         d = request.get_json(silent=True) or {}
         filename = str(d.get("filename", ""))
         if d.get("engine") == "v2":
@@ -1633,14 +1768,28 @@ def main(argv=None):
     except Exception:  # noqa: BLE001
         pass
     try:
-        from waitress import serve
+        from waitress import create_server
     except ImportError:
         log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
         app.run(host=args.host, port=args.port, threaded=True)
         return
-    # moi agent giu 2 long-poll (viec + kenh dieu khien) -> can nhieu luong hon so may
-    serve(app, host=args.host, port=args.port, threads=config.SERVER_THREADS,
-          max_request_body_size=config.MAX_UPLOAD_BYTES, channel_timeout=300, ident="backup-server")
+    lp = longpoll_limit()
+    log.info("Sức chứa: %d luồng, tối đa %d kết nối, %d long-poll đồng thời (phần còn lại để trống cho app / yêu "
+             "cầu ngắn; máy vượt ngưỡng chuyển sang hỏi ngắn) - agent bản mới mỗi máy giữ 1 kết nối, bản cũ giữ 2",
+             config.SERVER_THREADS, config.CONNECTION_LIMIT, lp)
+    # channel_timeout: ket noi giu song (keep-alive) khong lam gi 30 giay thi dong (kiem tra moi 10 giay) - tra socket
+    # cho may khac; Windows chi co 480 socket. Ket noi dang co yeu cau (long-poll, tai file lon) khong bi dong.
+    # Linux/macOS: poll() thay select() (select gioi han so hieu socket < 1024) -> vuot nghin ket noi
+    # sockmap: bang socket cua waitress (dang nghe + moi ket noi) - len() chinh la so waitress so voi connection_limit;
+    # cho server biet khi nao dong may that su (ke ca ket noi keep-alive dang ranh, khong chi long-poll)
+    sockmap = {}
+    srv = create_server(app, map=sockmap, host=args.host, port=args.port, threads=config.SERVER_THREADS,
+                        connection_limit=config.CONNECTION_LIMIT, max_request_body_size=config.MAX_UPLOAD_BYTES,
+                        channel_timeout=30, cleanup_interval=10, ident="backup-server",
+                        asyncore_use_poll=sys.platform != "win32")
+    app.config["open_sockets"], app.config["socket_map"] = sockmap.__len__, sockmap
+    srv.print_listen("Serving on http://{}:{}")
+    srv.run()
 
 
 if __name__ == "__main__":

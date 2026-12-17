@@ -19,6 +19,7 @@ class Page(QWidget):
         super().__init__()
         self.ctx = ctx
         self._inflight = set()
+        self._queued = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
@@ -63,24 +64,41 @@ class Page(QWidget):
 
     def _tick(self):
         if self.isVisible():
-            self.refresh()
+            self._ticking = True
+            try:
+                self.refresh()
+            finally:
+                self._ticking = False
 
     def load(self, key, fn, on_ok, on_err=None, quiet=False):
-        """Goi API nen; cung `key` dang chay thi bo qua (khong chong yeu cau khi mang cham)."""
+        """Goi API nen; cung `key` dang chay: lam moi dinh ky thi bo qua (khong chong yeu cau khi mang cham), nguoi
+        dung vua doi bo loc thi xep hang - chay ngay khi yeu cau truoc xong (khong phai cho chu ky sau)."""
         if key in self._inflight:
+            if not getattr(self, "_ticking", False):
+                self._queued[key] = (fn, on_ok, on_err, quiet)
             return
         self._inflight.add(key)
 
-        def ok(res):
+        def done():
             self._inflight.discard(key)
-            on_ok(res)
+            nxt = self._queued.pop(key, None)
+            if nxt:
+                self.load(key, *nxt)
+
+        def ok(res):
+            try:
+                on_ok(res)
+            finally:
+                done()
 
         def err(e):
-            self._inflight.discard(key)
-            if on_err:
-                on_err(e)
-            elif not quiet and getattr(e, "status", None) != 401:
-                toast(str(e), "err")
+            try:
+                if on_err:
+                    on_err(e)
+                elif not quiet and getattr(e, "status", None) != 401:
+                    toast(str(e), "err")
+            finally:
+                done()
         tasks.run(fn, ok, err, owner=self)
 
     def act(self, fn, on_ok=None, button=None, busy_text="Đang xử lý…", ok_msg=None, on_err=None):

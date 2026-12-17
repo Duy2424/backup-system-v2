@@ -7,6 +7,7 @@ import logging
 import os
 import platform
 import sys
+import threading
 import time
 import traceback
 
@@ -28,6 +29,21 @@ class AgentDisabled(RuntimeError):
     pass
 
 
+RETRY_WAITS = (2, 4, 8, 15, 30, 30)  # giay cho giua cac lan gui lai ket qua quan trong
+# Server dong may: yeu cau de server DONG ket noi ngay sau khi tra loi. Neu agent tu dong (s.close()) thi server chi
+# biet khi luong I/O cua no rang doc lai socket - do tai 200 may: ~260 ket noi da dong phia agent van chiem cho cua
+# server vai giay, server cham tran 480 ket noi. Ket noi do server dong thi duoc go khoi danh sach ngay.
+CLOSE = {"Connection": "close"}
+
+
+class ServerBusy(RuntimeError):
+    """Server dang phuc vu nhieu may (503 busy): quay lai sau `retry_after` giay, khong phai loi ket noi."""
+
+    def __init__(self, retry_after):
+        super().__init__(f"server bận, thử lại sau {retry_after:g} giây")
+        self.retry_after = retry_after
+
+
 class ServerApi:
     def __init__(self, url, token, identity=None):
         """identity: agent.identity.Identity (may da dang ky -> khoa rieng). None = token tai khoan (kieu cu)."""
@@ -47,6 +63,13 @@ class ServerApi:
             self.s.headers["X-Agent-Browser-Port"] = str(config.BROWSER_PORT)
         if config.SERVER_CA:
             self.s.verify = False if config.SERVER_CA == "0" else config.SERVER_CA
+        self.on_call = None              # agent.control.ControlChannel.dispatch (dat khi kenh dieu khien chay)
+        self.rpc_in_poll = False         # server tra "rpc": true -> luc ranh 1 long-poll mang ca viec + dieu khien
+        self.rpc_known = threading.Event()  # da biet server co ho tro dieu tren chua (sau lan hoi viec dau tien)
+        self.polling_jobs = False        # vong nhan viec dang chay (main_loop) -> kenh dieu khien doi rpc_known
+        self.busy = threading.Event()    # dang chay job: kenh dieu khien tu giu long-poll rieng
+        self.pressure = False            # server dong may: khong giu ket noi ranh, kenh dieu khien hoi ngan
+        self.rejected = False            # lan hoi viec truoc bi tu choi (503): lan sau nhieu kha nang cung vay
         self.apply_auth()
 
     def apply_auth(self):
@@ -61,8 +84,12 @@ class ServerApi:
         return {k: v for k, v in self.s.headers.items() if k in ("X-Agent-Id", "X-Agent-Key", "X-Auth-Token")}
 
     def poll(self, startup=False, wait=0.0):
-        r = self.s.get(f"{self.url}/api/jobs/poll", params={"startup": int(startup), "wait": wait},
-                       timeout=max(15, wait + 15))
+        params = {"startup": int(startup), "wait": wait}
+        if self.on_call is not None and wait:
+            params["rpc"] = 1  # nhan luon yeu cau dieu khien trong long-poll nay
+        # vua bi tu choi (het cho long-poll): server dong ket noi ngay sau khi tra loi, du lan nay co bi tu choi tiep
+        r = self.s.get(f"{self.url}/api/jobs/poll", params=params, timeout=max(15, wait + 15),
+                       headers=CLOSE if self.rejected else None)
         if r.status_code == 401:
             try:
                 code = r.json().get("error")
@@ -71,23 +98,68 @@ class ServerApi:
             raise PermissionError("agent_unauthorized" if code == "agent_unauthorized" else "AGENT_TOKEN không hợp lệ")
         if r.status_code == 403:
             raise AgentDisabled("Máy này đã bị khoá trên server - mở khoá trong app quản trị (Máy trạm)")
+        from agent.control import retry_after
+        ra = retry_after(r)
+        if ra is not None:
+            if "rpc" in params:  # ke ca khi ban: server cho biet long-poll nhan viec co mang yeu cau dieu khien
+                try:
+                    self.rpc_in_poll = bool(r.json().get("rpc"))
+                except ValueError:
+                    pass
+                self.rpc_known.set()
+            self.s.close()  # tra ket noi cho server trong luc cho (server dang het cho)
+            self.pressure = self.rejected = True
+            raise ServerBusy(ra)
+        self.rejected = False
         r.raise_for_status()
-        return r.json().get("job")
+        d = r.json()
+        if "rpc" in params:
+            self.rpc_in_poll = bool(d.get("rpc"))
+            self.rpc_known.set()
+        if d.get("call") and self.on_call is not None:
+            self.on_call(d["call"])
+        return d.get("job")
+
+    def _post(self, url, payload, timeout, retry=False, close=False):
+        """POST; retry=True: server qua tai / mat ket noi tam thoi -> thu lai (~1,5 phut) thay vi bo ket qua.
+        Chi dung cho yeu cau gui lai vo hai (bao trang thai cuoi, bao sao luu xong - server bo qua lan trung).
+        close=True: server dong ket noi ngay sau khi tra loi (server dang dong may)."""
+        waits = RETRY_WAITS if retry else ()
+        for i in range(len(waits) + 1):
+            try:
+                r = self.s.post(url, json=payload, timeout=timeout, headers=CLOSE if close else None)
+                if r.status_code in (502, 503, 504) and i < len(waits):
+                    self.s.close()
+                    time.sleep(waits[i])
+                    continue
+                return r
+            except (requests.ConnectionError, requests.Timeout) as e:
+                if i >= len(waits):
+                    raise
+                log.warning("Server chưa nhận (%s) - gửi lại sau %d giây", type(e).__name__, waits[i])
+                self.s.close()
+                time.sleep(waits[i])
 
     def update(self, job_id, **data):
+        final = data.get("status") in ("completed", "failed", "cancelled") or bool(data.get("completed"))
         try:
-            r = self.s.post(f"{self.url}/api/jobs/{job_id}/update", json=data, timeout=10)
-            return r.json() if r.ok else {}
+            # trang thai cuoi phai toi server (khong thi job treo "dang chay" mai); tien do thi mat 1 lan cung duoc
+            r = self._post(f"{self.url}/api/jobs/{job_id}/update", data, 10, retry=final, close=self.pressure)
+            d = r.json() if r.ok else {}
+            self.pressure = bool(d.get("close"))
+            if self.pressure:  # server dong may: khong giu ket noi ranh giua 2 lan bao tien do
+                self.s.close()
+            return d
         except requests.RequestException as e:
             log.warning("Không gửi được tiến độ job #%s: %s", job_id, e)
             return {}
 
     def backup_done(self, job_id, payload):
-        self.post(job_id, "backup_done", payload)
+        self.post(job_id, "backup_done", payload, retry=True)  # server nhan trung -> tra lai ban ghi da tao
 
-    def post(self, job_id, action, payload, timeout=60):
+    def post(self, job_id, action, payload, timeout=60, retry=False):
         """Gui ket qua cua job len server (net_profile, router_info, router_done...)."""
-        r = self.s.post(f"{self.url}/api/jobs/{job_id}/{action}", json=payload, timeout=timeout)
+        r = self._post(f"{self.url}/api/jobs/{job_id}/{action}", payload, timeout, retry=retry)
         if not r.ok:
             try:
                 msg = r.json().get("message") or r.text
@@ -100,16 +172,23 @@ class ServerApi:
 class Reporter:
     """Gui tien do co gioi han tan suat; nem JobCancelled neu server bao huy."""
 
-    def __init__(self, api, job_id, min_interval=0.5):
+    def __init__(self, api, job_id, min_interval=1.0):
         self.api, self.job_id, self.min_interval = api, job_id, min_interval
         self.last_t, self.last_p = 0.0, -1
 
     def __call__(self, pct, msg, force=False):
         now = time.monotonic()
-        if not force and pct < 100 and now - self.last_t < self.min_interval and pct - self.last_p < 5:
+        gap = now - self.last_t
+        due = gap >= self.min_interval
+        jump = pct - self.last_p >= 5 and gap >= self.min_interval / 4  # nhay nhieu %: bao som hon, van co nhip
+        if not force and pct < 100 and not (due or jump):
             return
         self.last_t, self.last_p = now, pct
         resp = self.api.update(self.job_id, progress=min(int(pct), 100), message=msg)
+        try:  # server dong may thi gian nhip bao tien do (it may: 1 giay, hang tram may: vai giay)
+            self.min_interval = max(0.5, min(float(resp.get("every") or self.min_interval), 15.0))
+        except (TypeError, ValueError):
+            pass
         if resp.get("cancel"):
             raise JobCancelled()
 
@@ -492,9 +571,10 @@ def main_loop():
                  "của server (app quản trị > Máy trạm > Thêm máy).", config.SERVER_URL)
     if not ensure_enrolled(api, identity):
         sys.exit(2)
+    wait = max(0.0, config.AGENT_LONG_POLL)
+    api.polling_jobs = wait > 0  # kenh dieu khien doi lan hoi viec dau tien de biet co can long-poll rieng khong
     ControlChannel(api).start()
     startup, backoff = True, config.AGENT_POLL_INTERVAL
-    wait = max(0.0, config.AGENT_LONG_POLL)
     log.info("Kết nối server %s (%s)", config.SERVER_URL,
              f"chờ việc tối đa {wait:g} giây/lần" if wait else f"hỏi việc mỗi {config.AGENT_POLL_INTERVAL:g} giây")
     while True:
@@ -504,7 +584,11 @@ def main_loop():
                 log.info("Đã kết nối server - máy %s", f"#{identity.agent_id}" if identity.enrolled else "(token)")
             startup, backoff = False, config.AGENT_POLL_INTERVAL
             if job:
-                run_job(api, job)
+                api.busy.set()  # kenh dieu khien tu giu long-poll trong luc chay viec
+                try:
+                    run_job(api, job)
+                finally:
+                    api.busy.clear()
                 continue
             if wait:
                 continue  # long-poll da cho san, hoi lai ngay
@@ -521,6 +605,10 @@ def main_loop():
         except AgentDisabled as e:
             log.error("%s", e)
             backoff = 60
+        except ServerBusy as e:
+            log.debug("%s", e)
+            time.sleep(e.retry_after)
+            continue
         except requests.RequestException as e:
             log.warning("Mất kết nối server: %s", e)
             backoff = min(backoff * 2, 60)

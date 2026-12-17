@@ -5,12 +5,13 @@ import hmac
 import json
 import secrets
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 
 from shared import config
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -54,20 +55,106 @@ def generate_encryption_key():
 
 # --- ket noi
 
-@contextmanager
-def get_db():
-    conn = sqlite3.connect(config.DB_PATH, timeout=15)
+_tls = threading.local()
+# Mot nguoi ghi moi luc trong tien trinh, xep hang tren khoa Python: khi nguoi truoc commit, nguoi sau chay NGAY.
+# De SQLite tu cho (busy_timeout) thi luong bi chan ngu 1, 2, 5, 10 ... 100 ms du khoa da nha tu lau - do tai 200 may:
+# ghi cham 3-9 lan, p99 tang 10 lan, luong + ket noi don lai. Khoa co han (WRITE_WAIT): qua han thi ghi nhu cu
+# (SQLite tu cho), khong bao gio treo vinh vien.
+_WRITE = threading.RLock()
+WRITE_WAIT = 30.0
+_WRITES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "BEGIN")
+
+
+class _Conn(sqlite3.Connection):
+    """Lenh ghi dau tien cua giao dich lay khoa ghi cua tien trinh; get_db nha khoa sau commit / rollback."""
+    _writing = False
+
+    def _want_write(self, sql):
+        if not self._writing and sql.lstrip()[:7].upper().startswith(_WRITES):
+            self._writing = _WRITE.acquire(timeout=WRITE_WAIT)
+
+    def execute(self, sql, *args):
+        self._want_write(sql)
+        return super().execute(sql, *args)
+
+    def executemany(self, sql, *args):
+        self._want_write(sql)
+        return super().executemany(sql, *args)
+
+    def executescript(self, sql):
+        self._want_write("CREATE")
+        return super().executescript(sql)
+
+    def done_writing(self):
+        if self._writing:
+            self._writing = False
+            _WRITE.release()
+
+
+def _open():
+    conn = sqlite3.connect(config.DB_PATH, timeout=15, factory=_Conn)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 15000")
+    # WAL + NORMAL: moi lan ghi khong phai fsync (fsync chi luc checkpoint) - nhanh gap nhieu lan khi tram may cung
+    # bao cao; van nguyen ven khi tien trinh chet, mat dien chi co the mat vai giao dich cuoi. BACKUP_DB_SYNC=FULL de doi.
+    conn.execute(f"PRAGMA synchronous = {config.DB_SYNC}")
+    return conn
+
+
+@contextmanager
+def get_db():
+    """Moi luong giu 1 ket noi dung lai (mo ket noi SQLite tren Windows ~2 ms, dung lai ~10 us - moi yeu cau goi
+    get_db nhieu lan). Moi khoi `with` van la 1 giao dich: thoat binh thuong -> commit, loi -> rollback.
+    Goi long nhau (with trong with) dung ket noi rieng nhu truoc de khong tron giao dich."""
+    depth = getattr(_tls, "depth", 0)
+    path = str(config.DB_PATH)
+    own = depth > 0
+    if own:
+        conn = _open()
+    else:
+        conn = getattr(_tls, "conn", None)
+        if conn is None or _tls.path != path:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            conn = _tls.conn = _open()
+            _tls.path = path
+    _tls.depth = depth + 1
     try:
         yield conn
         conn.commit()
-    except Exception:
-        conn.rollback()
+    except BaseException:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        if not own:  # ket noi co the hong (vd file CSDL bi doi) -> mo lai o lan sau
+            _drop_cached(conn)
         raise
     finally:
-        conn.close()
+        conn.done_writing()  # sau commit / rollback: nguoi ghi ke tiep chay ngay
+        _tls.depth = depth
+        if own:
+            conn.close()
+
+
+def _drop_cached(conn):
+    if getattr(_tls, "conn", None) is conn:
+        _tls.conn = None
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+
+def close_thread_db():
+    """Dong ket noi cua luong hien tai (test / truoc khi xoa file CSDL)."""
+    conn = getattr(_tls, "conn", None)
+    if conn is not None:
+        _drop_cached(conn)
 
 
 def _columns(conn, table):
@@ -264,6 +351,17 @@ def init_db(admin_password=None):
             if col not in _columns(conn, table):
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} INTEGER")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_pending ON jobs(user_id, status, agent_id)")
+        # --- v6: chiu tai nhieu may - danh sach moi nhat truoc, lan sao luu gan nhat tung may, canh bao dang mo
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_type ON jobs(user_id, job_type, id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_id ON jobs(user_id, id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_user_id ON backups(user_id, id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_events_open ON events(user_id) "
+                     "WHERE level IN ('warn','err') AND ack IS NULL")
+        # --- v7: ban sao luu thanh cong moi nhat cua TUNG may (RPO) - khong phu thuoc may khac sao luu day hay thua
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_done_agent ON backups(user_id, agent_id, id) "
+                     "WHERE status='completed'")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_done_host ON backups(user_id, host, id) "
+                     "WHERE status='completed' AND agent_id IS NULL")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -387,12 +485,55 @@ def update_backup(backup_id, **kwargs):
                          (*kwargs.values(), backup_id))
 
 
-def list_backups(user_id, limit=None):
-    sql = "SELECT * FROM backups WHERE user_id=? ORDER BY id DESC"
+def _backup_filter(user_id, status=None, agent=None):
+    """agent: (agent_id, hostname) - ban cua may nay, ke ca ban cu chua gan agent_id (khop theo ten may)."""
+    sql, args = " WHERE user_id=?", [user_id]
+    if status:
+        sql += " AND status=?"
+        args.append(status)
+    if agent:
+        sql += " AND (agent_id=? OR (agent_id IS NULL AND host=?))"
+        args += [agent[0], agent[1]]
+    return sql, args
+
+
+def list_backups(user_id, limit=None, offset=0, status=None, agent=None):
+    """Moi nhat truoc. limit None = tat ca (chi dung cho tac vu noi bo, API luon phan trang)."""
+    where, args = _backup_filter(user_id, status, agent)
+    sql = "SELECT * FROM backups" + where
+    sql += " ORDER BY id DESC"
+    if limit:
+        sql += " LIMIT ? OFFSET ?"
+        args += [int(limit), int(offset or 0)]
     with get_db() as conn:
-        if limit:
-            return [dict(r) for r in conn.execute(sql + " LIMIT ?", (user_id, limit))]
-        return [dict(r) for r in conn.execute(sql, (user_id,))]
+        return [dict(r) for r in conn.execute(sql, args)]
+
+
+def latest_backups(user_id):
+    """Ban sao luu THANH CONG moi nhat cua tung may: ({agent_id: ban}, {ten_may: ban} cho ban cu chua gan agent_id).
+    Truoc day lay tu N ban moi nhat cua ca tai khoan -> may sao luu thua (hang tuan) canh may sao luu day (hang gio)
+    roi khoi cua so, bi bao 'chua co ban nao' (RPO do) du vua sao luu."""
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM backups WHERE id IN ("
+            " SELECT MAX(id) FROM backups WHERE user_id=? AND status='completed' AND agent_id IS NOT NULL"
+            " GROUP BY agent_id"
+            " UNION ALL"
+            " SELECT MAX(id) FROM backups WHERE user_id=? AND status='completed' AND agent_id IS NULL GROUP BY host)",
+            (user_id, user_id)).fetchall()
+    by_agent, by_host = {}, {}
+    for r in map(dict, rows):
+        if r["agent_id"] is not None:
+            by_agent[r["agent_id"]] = r
+        else:
+            by_host[r.get("host")] = r
+    return by_agent, by_host
+
+
+def count_backups(user_id, status=None, agent=None):
+    where, args = _backup_filter(user_id, status, agent)
+    with get_db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM backups" + where, args).fetchone()[0]
 
 
 def get_backup(backup_id):
@@ -437,14 +578,18 @@ def create_job(user_id, job_type, params=None, backup_id=None, agent_id=None):
 def claim_next_job(user_id, agent_id=None):
     """Lay (nguyen tu) job pending cu nhat CUA user nay danh cho may `agent_id` (hoac khong chi dinh may)
     va chuyen sang running, ghi lai may da nhan."""
+    if agent_id is None:
+        sql, args = ("SELECT * FROM jobs WHERE user_id=? AND status='pending' AND agent_id IS NULL "
+                     "ORDER BY id LIMIT 1"), (user_id,)
+    else:
+        sql, args = ("SELECT * FROM jobs WHERE user_id=? AND status='pending' "
+                     "AND (agent_id IS NULL OR agent_id=?) ORDER BY id LIMIT 1"), (user_id, agent_id)
     with get_db() as conn:
+        # doc truoc (WAL: khong khoa ai): phan lon lan hoi la "khong co viec" -> khong can gianh khoa ghi
+        if not conn.execute(sql, args).fetchone():
+            return None
         conn.execute("BEGIN IMMEDIATE")
-        if agent_id is None:
-            row = conn.execute("SELECT * FROM jobs WHERE user_id=? AND status='pending' AND agent_id IS NULL "
-                               "ORDER BY id LIMIT 1", (user_id,)).fetchone()
-        else:
-            row = conn.execute("SELECT * FROM jobs WHERE user_id=? AND status='pending' "
-                               "AND (agent_id IS NULL OR agent_id=?) ORDER BY id LIMIT 1", (user_id, agent_id)).fetchone()
+        row = conn.execute(sql, args).fetchone()  # doc lai trong giao dich: may khac co the vua nhan mat
         if not row:
             return None
         t = now_iso()
@@ -470,10 +615,32 @@ def get_job(job_id):
         return _one(conn, "SELECT * FROM jobs WHERE id=?", (job_id,))
 
 
-def list_jobs(user_id, limit=20):
+def list_jobs(user_id, limit=20, agent_id=None):
+    """agent_id: chi job giao cho / da chay tren may nay."""
     with get_db() as conn:
+        if agent_id is not None:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM jobs WHERE user_id=? AND (agent_id=? OR claimed_by=?) ORDER BY id DESC LIMIT ?",
+                (user_id, agent_id, agent_id, limit))]
         return [dict(r) for r in conn.execute(
             "SELECT * FROM jobs WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+
+def last_backup_outcomes(user_id, window=1000):
+    """Lan SAO LUU gan nhat (thanh cong / that bai) cua ca tai khoan va cua tung may - 1 truy van cho moi may.
+    Tra ve (that_bai_gan_nhat_cua_tai_khoan, {agent_id: that_bai})."""
+    with get_db() as conn:
+        rows = conn.execute("SELECT status, agent_id, claimed_by FROM jobs WHERE user_id=? AND job_type='backup' "
+                            "AND status IN ('completed','failed') ORDER BY id DESC LIMIT ?", (user_id, window)).fetchall()
+    overall, per = None, {}
+    for r in rows:
+        failed = r["status"] == "failed"
+        if overall is None:
+            overall = failed
+        for a in (r["claimed_by"], r["agent_id"]):
+            if a is not None:
+                per.setdefault(a, failed)
+    return bool(overall), per
 
 
 def active_job(user_id):

@@ -123,6 +123,74 @@ nguyên thư mục. Kiểm tra bản đóng gói: `BackupConsole.exe --selftest 
 Chạy thủ công để thử: `server\start_server.bat`, `kho\start_kho.bat`, `agent\start_agent.bat` (Administrator),
 `desktop\start_console.bat`.
 
+## Sức chứa và kiểm thử áp lực
+
+Server chạy một tiến trình (waitress, SQLite WAL). Agent bản này lúc rảnh giữ đúng một kết nối tới server: một
+long-poll vừa nhận việc vừa làm kênh điều khiển. Agent bản cũ giữ hai kết nối.
+
+| | Windows | Linux |
+|---|---|---|
+| Kết nối TCP tối đa (`BACKUP_CONNECTION_LIMIT`) | 480, vì `select()` của Python chỉ nhận 512 socket | 2000, dùng `poll()` |
+| Long-poll giữ cùng lúc | 240 (nửa số kết nối) | 448 |
+| Luồng xử lý (`BACKUP_THREADS`) | 512 | 512 |
+
+Khi vượt ngưỡng long-poll, server trả lời ngay `503` kèm `Retry-After` (vẫn giao việc hoặc lệnh điều khiển đang chờ,
+nếu có). Máy đó chuyển sang hỏi ngắn 2–6 giây một lần: nhận việc chậm hơn vài giây chứ không bị bỏ. Báo cáo quan trọng
+(sao lưu xong, trạng thái cuối) được agent gửi lại khi server quá tải hoặc mất kết nối; server bỏ qua lần gửi trùng.
+
+Server tính độ đông theo cả số long-poll lẫn tổng kết nối đang mở. Khi đông, agent đang chạy việc báo tiến độ thưa hơn,
+hỏi kênh điều khiển 5 giây một lần thay vì giữ long-poll, và gửi kèm `Connection: close` để server đóng kết nối ngay
+sau khi trả lời. Nếu để agent tự đóng thì server chỉ dọn socket khi luồng I/O của nó rảnh; lúc đo 200 máy có tới
+khoảng 260 kết nối đã đóng phía agent vẫn chiếm chỗ của server, đủ để server chạm trần 480 kết nối. Các lệnh ghi
+SQLite xếp hàng trên một khoá trong tiến trình: người trước commit xong thì người sau chạy ngay. Nếu để SQLite tự chờ,
+luồng bị chặn ngủ từng nhịp 1 đến 100 ms dù khoá đã nhả. Trên máy đo, cách này cho số lệnh ghi mỗi giây cao gấp 3 đến 9
+lần.
+
+Kết quả `bench\ap_luc.py` trên một máy Windows 11 (server, máy trạm giả lập và app giả lập chạy chung máy): 2.000 tác vụ
+sao lưu tạo dồn trong 55–75 giây, 5 app quản trị làm mới liên tục, lệnh điều khiển dồn dập. "Giao việc" tính từ lúc
+app gửi lệnh tạo tới lúc máy trạm nhận việc.
+
+| Số máy | Tác vụ xong | Trùng / nhầm máy / mất | Xong hết sau | Giao việc p50 / p99 | Báo cáo phải gửi lại | Lỗi trong log server | Chạm trần kết nối | RAM server |
+|---|---|---|---|---|---|---|---|---|
+| 200 | 2.000 / 2.000 | 0 / 0 / 0 | 55 giây (37 tác vụ/giây) | 42 ms / 0,18 giây | 0 | 0 | không | 281 MB |
+| 300 | 2.000 / 2.000 | 0 / 0 / 0 | 76 giây (26 tác vụ/giây) | 33 ms / 5,0 giây | 37 | 0 | có, lúc cao điểm | 271 MB |
+
+"Lỗi trong log server" gồm traceback và `database is locked`. Ở 200 máy server giao việc kịp tốc độ app tạo việc. Ở 300
+máy server Windows đã bão hoà: tiến trình dùng hết một nhân CPU (giới hạn GIL của Python), luồng I/O dọn socket chậm
+nên lúc cao điểm vẫn chạm trần 480 kết nối. 37 báo cáo "sao lưu xong" bị từ chối kết nối và agent gửi lại được hết;
+không việc nào bị mất hay trùng.
+
+So với trước:
+
+| Lần đo | Kết quả |
+|---|---|
+| Trước đợt tối ưu chịu tải | 30 máy chỉ đạt 5 tác vụ/giây, có lỗi `database is locked`, mất một tác vụ. 200 máy thì server hết 100 kết nối và máy trạm bị từ chối kết nối khoảng 7 phút |
+| Trước khoá ghi SQLite và `Connection: close` | 200 máy xong sau 101 giây (20 tác vụ/giây), giao việc p99 43 giây, chạm trần kết nối; 300 máy 11 tác vụ/giây |
+
+Khuyến nghị: tối đa khoảng 250 máy cho một server Windows. Nhiều hơn thì chạy server trên Linux, hoặc mỗi chi nhánh một
+server.
+
+App quản trị với 300 máy và 5.000 bản sao lưu (`bench\app_muot.py`; server và một tiến trình ghi 3 bản sao lưu mới
+mỗi 2 giây chạy riêng, như triển khai thật). "Đứng hình" là khoảng lâu nhất giao diện không phản hồi:
+
+| Thao tác | Đứng hình lâu nhất | Trước khi tối ưu |
+|---|---|---|
+| Mở trang Tổng quan / Máy trạm / Bản sao lưu / Tác vụ / Sự kiện | 17 / 65 / 100 / 73 / 37 ms | Máy trạm 528 ms |
+| Bản sao lưu tự làm mới khi có bản mới (500 dòng) | 52 ms | 724 ms |
+| Tác vụ tự làm mới | 25 ms | |
+| "Tải thêm" 500 bản (lên 1.000 dòng) | 52 ms | 975 ms |
+| Lọc theo một máy | 25 ms | |
+
+Bảng tự vẽ nhãn trạng thái và thanh tiến độ (không tạo widget cho từng ô), khi làm mới chỉ vẽ lại dòng đổi, đo độ rộng
+cột một lần sau cả đợt cập nhật (trước đó bảng 500 dòng đang hiện mất khoảng 25 giây để vẽ lại) và chỉ báo "đổi dòng
+chọn" một lần, nếu thật sự đổi. Bản sao lưu tải 500 bản một lần, có nút "Tải thêm". Lọc theo máy làm ở server.
+
+```powershell
+.venv\Scripts\python bench\ap_luc.py --agents 200 --jobs 2000 --rpc 200
+.venv\Scripts\python bench\ap_luc.py --agents 200 --agent-mode legacy
+.venv\Scripts\python bench\app_muot.py --machines 300 --backups 5000
+```
+
 ## Hướng dẫn demo trên một máy
 
 ### Chuẩn bị
@@ -218,7 +286,9 @@ Nếu tường lửa chưa bật lại: `netsh advfirewall set allprofiles state
 ```
 
 `tests\test_nhieu_may.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
-kênh điều khiển, khoá / gỡ máy, nâng cấp từ agent cũ, kho qua server. `tests\test_cloud_s3.py` chạy trên S3 giả lập
+kênh điều khiển, khoá / gỡ máy, nâng cấp từ agent cũ, kho qua server. `tests\test_chiu_tai.py` kiểm tra các cơ chế chịu
+tải: vượt ngưỡng long-poll, đánh thức đúng máy, báo sao lưu xong gửi trùng, phân trang, agent gửi lại, Telegram gộp
+tin. `tests\test_desktop_bang.py` kiểm tra bảng của app làm mới từng phần luôn khớp với vẽ lại từ đầu. `tests\test_cloud_s3.py` chạy trên S3 giả lập
 (moto, cần `requirements-dev.txt`): Object Lock, chỉ đẩy phần mới, thử xoá bị từ chối, khôi phục thảm hoạ từ cloud.
 
 ## Cấu trúc thư mục

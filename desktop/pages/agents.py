@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdi
 
 from desktop import fmt, tasks, theme
 from desktop.pages.base import Page
-from desktop.widgets import (Card, EmptyState, Pill, Table, agent_pill, ask_text, button, confirm, copy_text, hline,
-                             kv_grid, label, progress, rpo_pill, scroll, toast)
+from desktop.widgets import (Card, EmptyState, Table, agent_pill, agent_pill_cell, ask_text, button, confirm,
+                             copy_text, hline, kv_grid, label, pill_cell, progress, rpo_pill, rpo_pill_cell, scroll, toast)
 
 
 class AddMachineDialog(QDialog):
@@ -244,12 +244,12 @@ class AgentsPage(Page):
         self.agents = d.get("agents") or []
         rows = []
         for a in self.agents:
-            ctrl = Pill("Đã nối", "ok") if a.get("connected") else Pill("Chưa nối", "")
-            ctrl.setToolTip("Kênh điều khiển (duyệt thư mục, thông tin hệ thống) qua long-poll từ agent")
+            ctrl = pill_cell(*(("Đã nối", "ok") if a.get("connected") else ("Chưa nối", "")),
+                             tip="Kênh điều khiển (duyệt thư mục, thông tin hệ thống) qua long-poll từ agent")
             rpo = a.get("rpo") or {}
             name_tip = f"{a.get('hostname')} · mã {a.get('uid') or 'token cũ'}"
-            rows.append((a["id"], [(a["name"], name_tip), agent_pill(a), ctrl, a.get("ip") or "–",
-                                   rpo_pill(rpo.get("status")) if a.get("last_backup") or rpo else "–",
+            rows.append((a["id"], [(a["name"], name_tip), agent_pill_cell(a), ctrl, a.get("ip") or "–",
+                                   rpo_pill_cell(rpo.get("status")) if a.get("last_backup") or rpo else "–",
                                    (fmt.fmt_relative(a.get("last_backup")), rpo.get("message")),
                                    a.get("version") or "–", (a.get("engine") or "–").upper()]))
         self.table.fill(rows)

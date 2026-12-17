@@ -8,9 +8,10 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFra
 from desktop import fmt, tasks
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
-from desktop.widgets import (Card, EmptyState, Pill, Table, button, confirm, hline, kv_grid, label, scroll, set_busy,
-                             toast)
+from desktop.widgets import (Card, EmptyState, Table, button, confirm, fill_combo, hline, kv_grid, label,
+                             pill_cell, scroll, set_busy, toast)
 
+PAGE = 500  # ban sao luu moi lan tai (server phan trang; hang nghin ban khong tai het mot luc)
 STATUS = {"completed": ("Hoàn tất", "ok"), "failed": ("Lỗi", "err"), "pending": ("Đang tạo", "info")}
 
 
@@ -161,7 +162,8 @@ class BackupsPage(Page):
         bar = QHBoxLayout()
         self.f_agent = QComboBox()
         self.f_agent.setMinimumWidth(240)
-        self.f_agent.currentIndexChanged.connect(self._render)
+        self.f_agent.currentIndexChanged.connect(self.refresh)  # loc theo may o server (moi trang PAGE ban)
+        self.total, self.shown = 0, PAGE
         bar.addWidget(label("Máy", "muted"))
         bar.addWidget(self.f_agent)
         self.f_text = QLineEdit()
@@ -170,6 +172,10 @@ class BackupsPage(Page):
         bar.addWidget(self.f_text, 1)
         self.count = label("", "subtle")
         bar.addWidget(self.count)
+        self.more = button("Tải thêm", "download", on_click=self._load_more)
+        self.more.setToolTip(f"Tải thêm {PAGE} bản cũ hơn")
+        self.more.hide()
+        bar.addWidget(self.more)
         self.lay.addLayout(bar)
 
         split = QSplitter()
@@ -200,32 +206,42 @@ class BackupsPage(Page):
     def open_with(self, agent_id=None, **_):
         self._want_agent = agent_id
 
-    def refresh(self):
+    def refresh(self, *_):
+        want = getattr(self, "_want_agent", None)
+        self._want_agent = None
+        aid = want if want is not None else self.f_agent.currentData()
+        if want is None and self.sender() is self.f_agent:
+            self.shown = PAGE  # doi may: ve trang dau
+
         def ok(res):
             b, a = res
             self.items, self.agents = b.get("backups") or [], a.get("agents") or []
-            cur = self.f_agent.currentData()
-            want = getattr(self, "_want_agent", None)
-            self.f_agent.blockSignals(True)
-            self.f_agent.clear()
-            self.f_agent.addItem("Tất cả máy", None)
-            for ag in self.agents:
-                self.f_agent.addItem(ag["name"], ag["id"])
-            i = self.f_agent.findData(want if want is not None else cur)
-            self.f_agent.setCurrentIndex(max(i, 0))
-            self._want_agent = None
-            self.f_agent.blockSignals(False)
+            self.total = b.get("total", len(self.items))
+            fill_combo(self.f_agent, [("Tất cả máy", None)] + [(ag["name"], ag["id"]) for ag in self.agents], aid)
             self._render()
-        self.load("list", lambda: (self.api.get("/api/ui/backups"), self.api.get("/api/ui/agents")), ok)
+
+        def err(e):
+            if aid is not None and getattr(e, "status", None) == 404:  # may dang loc vua bi go -> ve "Tat ca may"
+                self.f_agent.blockSignals(True)
+                self.f_agent.setCurrentIndex(0)
+                self.f_agent.blockSignals(False)
+                self.refresh()
+            elif getattr(e, "status", None) != 401:
+                toast(str(e), "err")
+
+        def work():
+            q = {"limit": self.shown, **({"agent_id": aid} if aid is not None else {})}
+            return self.api.get("/api/ui/backups", q), self.api.get("/api/ui/agents")
+        self.load("list", work, ok, err)
+
+    def _load_more(self):
+        self.shown = min(self.shown + PAGE, 5000)
+        self.refresh()
 
     def _filtered(self):
-        aid = self.f_agent.currentData()
-        name = next((a["hostname"] for a in self.agents if a["id"] == aid), None)
         q = self.f_text.text().strip().lower()
         out = []
-        for b in self.items:
-            if aid is not None and b.get("agent_id") != aid and not (b.get("agent_id") is None and b.get("host") == name):
-                continue
+        for b in self.items:  # da loc theo may o server
             if q:
                 hay = " ".join([b.get("filename") or "", b.get("host") or "", fmt.comp_summary(b.get("components"), 20),
                                 " ".join(b.get("paths") or [])]).lower()
@@ -247,9 +263,12 @@ class BackupsPage(Page):
                                    fmt.fmt_int(b.get("files")),
                                    (fmt.fmt_bytes(b.get("source_bytes") or size),
                                     f"Dữ liệu gốc {fmt.fmt_bytes(b.get('source_bytes'))}, đã gửi {fmt.fmt_bytes(size)}"),
-                                   Pill(st, kind)]))
+                                   pill_cell(st, kind)]))
         self.table.fill(rows)
-        self.count.setText(f"{len(rows)} / {len(self.items)} bản")
+        more = self.total > len(self.items)
+        self.count.setText(f"{len(rows)} / {self.total} bản" if not more
+                           else f"{len(rows)} bản (mới nhất {len(self.items)} / {self.total})")
+        self.more.setVisible(more and len(self.items) < 5000)
         self.table.setVisible(bool(self.items))
         self.empty.setVisible(not self.items)
         if self.table.selected_id() is None and rows:

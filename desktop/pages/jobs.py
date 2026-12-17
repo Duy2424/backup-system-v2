@@ -1,11 +1,15 @@
 """Tac vu: moi viec giao cho may tram - tien do truc tiep, may nhan / may chay, ket qua, huy."""
 import json
+import time
 
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QPlainTextEdit, QSplitter, QVBoxLayout
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import Card, EmptyState, Table, button, confirm, hline, job_pill, kv_grid, label, progress, scroll
+from desktop.widgets import (Card, EmptyState, Table, bar_cell, button, confirm, fill_combo, hline, job_pill,
+                             job_pill_cell, kv_grid, label, progress, scroll)
+
+AGENTS_EVERY = 30.0  # giay: danh sach may (cho o loc) it doi - khong tai lai moi 2,5 giay
 
 
 class JobsPage(Page):
@@ -28,8 +32,9 @@ class JobsPage(Page):
         self.f_status.addItem("Mọi trạng thái", None)
         for k, (t, _k) in fmt.JOB_STATUS.items():
             self.f_status.addItem(t, k)
-        for cb in (self.f_agent, self.f_status):
-            cb.currentIndexChanged.connect(self._render)
+        self.f_agent.currentIndexChanged.connect(self.refresh)  # loc theo may o server: du 150 viec moi nhat cua may
+        self.f_status.currentIndexChanged.connect(self._render)
+        self._agents_at = -1e9
         bar.addWidget(label("Máy", "muted"))
         bar.addWidget(self.f_agent)
         bar.addWidget(label("Trạng thái", "muted"))
@@ -62,34 +67,33 @@ class JobsPage(Page):
     def open_with(self, select=None, **_):
         self._want = select
 
-    def refresh(self):
+    def refresh(self, *_):
+        aid = self.f_agent.currentData()
+        need_agents = time.monotonic() - self._agents_at > AGENTS_EVERY
+
         def ok(res):
             j, a = res
-            self.jobs, self.agents = j.get("jobs") or [], a.get("agents") or []
-            cur = self.f_agent.currentData()
-            self.f_agent.blockSignals(True)
-            self.f_agent.clear()
-            self.f_agent.addItem("Tất cả máy", None)
-            for ag in self.agents:
-                self.f_agent.addItem(ag["name"], ag["id"])
-            self.f_agent.setCurrentIndex(max(self.f_agent.findData(cur), 0))
-            self.f_agent.blockSignals(False)
+            self.jobs = j.get("jobs") or []
+            if a is not None:
+                self._agents_at = time.monotonic()
+                self.agents = a.get("agents") or []
+                fill_combo(self.f_agent, [("Tất cả máy", None)] + [(ag["name"], ag["id"]) for ag in self.agents])
             self._render()
-        self.load("list", lambda: (self.api.get("/api/ui/jobs", {"limit": 150}), self.api.get("/api/ui/agents")), ok,
-                  quiet=True)
+
+        def work():
+            q = {"limit": 150, **({"agent_id": aid} if aid is not None else {})}
+            return self.api.get("/api/ui/jobs", q), (self.api.get("/api/ui/agents") if need_agents else None)
+        self.load("list", work, ok, quiet=True)
 
     def _render(self, *_):
-        aid, st = self.f_agent.currentData(), self.f_status.currentData()
+        st = self.f_status.currentData()
         rows = []
-        for j in self.jobs:
-            if aid is not None and aid not in (j.get("agent_id"), j.get("claimed_by")):
-                continue
+        for j in self.jobs:  # da loc theo may o server
             if st and j["status"] != st:
                 continue
             secs = fmt.seconds_between(j.get("started_at"), j.get("completed_at")) if j.get("started_at") else None
-            pb = progress(j.get("progress") or 0, {"completed": "ok", "failed": "err"}.get(j["status"]))
-            pb.setFixedWidth(110)
-            rows.append((j["id"], [str(j["id"]), fmt.job_title(j), fmt.job_machine(j), job_pill(j["status"]), pb,
+            pb = bar_cell(j.get("progress") or 0, {"completed": "ok", "failed": "err"}.get(j["status"]))
+            rows.append((j["id"], [str(j["id"]), fmt.job_title(j), fmt.job_machine(j), job_pill_cell(j["status"]), pb,
                                    (fmt.fmt_relative(j.get("created_at")), fmt.fmt_date(j.get("created_at"))),
                                    fmt.fmt_duration(secs) if secs is not None else "–",
                                    (j.get("message") or "", j.get("message"))]))
