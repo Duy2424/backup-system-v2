@@ -6,6 +6,9 @@ Server: web dieu khien, API cho agent, kho file .bkup (chi them).
   /api/jobs/*, /api/storage/*,  API cho agent: chi khoa rieng cua may (X-Agent-Id + X-Agent-Key), go may la thu hoi.
   /api/agent/rpc, /api/kho/*    Token tai khoan KHONG dung duoc o day (chi con cho webhook /api/notify).
 
+File nay chi lap app (cau hinh, kenh dieu khien may, gioi han long-poll, xu ly loi, header bao mat) va chay server.
+Route nam o server/routes/, moi nhom chuc nang 1 Flask blueprint; trang thai rieng cua app: routes.common.Runtime.
+
 Chay: python -m server
 """
 import logging
@@ -76,6 +79,7 @@ def create_app(start_scheduler=False):
     database.job_listeners[:] = [signal.notify]  # job moi -> danh thuc agent dang long-poll
     # long-poll dong thoi toi da (so luong - phan de danh cho app quan tri); vuot -> agent thu lai sau
     gate = agenthub.LongPollGate(longpoll_limit())
+    # van dat vao app.config nhu truoc (test doc longpoll_gate); route doc qua Runtime (routes.common.rt)
     app.config["hub"], app.config["job_signal"], app.config["longpoll_gate"] = hub, signal, gate
     runtime = Runtime(hub, wake, signal, gate, limiter=LoginLimiter(),
                       enroll_limiter=LoginLimiter(max_fails=10, lock_seconds=300))
@@ -121,6 +125,7 @@ def create_app(start_scheduler=False):
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
+    # --- route: server/routes/ (moi nhom chuc nang 1 blueprint)
     register_blueprints(app)
 
     if start_scheduler:
