@@ -1,11 +1,9 @@
-# Kiem thu moi lan push / pull request; dong goi .exe khi gan tag v* (hoac chay tay tu tab Actions).
+# Dong goi .exe khi gan tag v* (hoac chay tay tu tab Actions). Test chi chay tren may phat trien (tests/ khong dua len repo).
 name: ci
 
 on:
   push:
-    branches: ["**"]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -13,28 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      QT_QPA_PLATFORM: offscreen
-      QT_QPA_FONTDIR: C:\Windows\Fonts
-      PYTHONIOENCODING: utf-8
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements*.txt
-      - name: Cai thu vien
-        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-      - name: Chay test
-        run: python -m pytest -q -p no:cacheprovider
-
   build:
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
