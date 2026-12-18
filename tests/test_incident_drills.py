@@ -6,7 +6,7 @@ Dien tap su co chay nhu test thuong tren du lieu nho:
   K7  gioi han toc do gui giu dung trung binh ca lan chay (HTTP that)
   K8  lat 1 bit trong pack (du lieu / bang index) hoac snapshot -> check va restore deu bat, khong bao gio im lang
 
-K5 (xoa / ghi de qua API kho): tests/test_kho_api.py. K6 (dut mang giua chung): tests/test_tuan3_http.py.
+K5 (xoa / ghi de qua API kho): tests/test_kho_api.py. K6 (dut mang giua chung): tests/test_http_transport.py.
 """
 import os
 import random

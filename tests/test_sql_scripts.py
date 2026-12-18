@@ -17,7 +17,7 @@ def ps(script, *args):
     return r.stdout
 
 
-def test_file_sql_co_checksum_va_kiem_tra():
+def test_sql_scripts_use_checksum_and_verify():
     full, diff, log = ((SQL / f).read_text() for f in ("backup_full.sql", "backup_diff.sql", "backup_log.sql"))
     assert "BACKUP DATABASE [$(DB)]" in full and "DIFFERENTIAL" not in full
     assert "WITH DIFFERENTIAL" in diff
@@ -30,7 +30,7 @@ def test_file_sql_co_checksum_va_kiem_tra():
 
 
 @pytest.mark.parametrize("mode,tag,ext", [("Full", "FULL", "bak"), ("Diff", "DIFF", "bak"), ("Log", "LOG", "trn")])
-def test_sql_backup_sinh_lenh_dung(mode, tag, ext):
+def test_sql_backup_emits_correct_commands(mode, tag, ext):
     out = ps("sql_backup.ps1", "-Mode", mode, "-Database", "ShopDB,KhoHang", "-Instance", r"PC\SQLEXPRESS",
              "-OutDir", r"D:\SQLBackup", "-Now", "2026-10-14T01:30:00")
     for db in ("ShopDB", "KhoHang"):
@@ -41,7 +41,7 @@ def test_sql_backup_sinh_lenh_dung(mode, tag, ext):
         assert ("CHECK msdb" in out) == (mode != "Full")
 
 
-def test_ten_csdl_la_bi_tu_choi():
+def test_unknown_database_name_is_refused():
     r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                         str(SQL / "sql_backup.ps1"), "-Mode", "Full", "-Database", "x];DROP DATABASE y;--",
                         "-PrintOnly"], capture_output=True, text=True, timeout=120)
@@ -61,7 +61,7 @@ def _pitr(tmp_path, stop):
     return r
 
 
-def test_khoi_phuc_ve_thoi_diem_chon_dung_file(tmp_path):
+def test_point_in_time_restore_picks_right_files(tmp_path):
     r = _pitr(tmp_path, "2026-10-14 10:07:00")
     assert r.returncode == 0, r.stdout + r.stderr
     sql = [l[4:] for l in r.stdout.splitlines() if l.startswith("SQL ")]
@@ -74,12 +74,12 @@ def test_khoi_phuc_ve_thoi_diem_chon_dung_file(tmp_path):
     assert not any("20261012_090000" in s or "20261018" in s for s in sql)  # log cu / full sau moc bi bo
 
 
-def test_khoi_phuc_khong_co_full_truoc_moc(tmp_path):
+def test_restore_without_full_before_stop_time(tmp_path):
     r = _pitr(tmp_path, "2026-10-10 00:00:00")
     assert r.returncode == 1 and "Khong co ban FULL" in r.stdout
 
 
-def test_register_tasks_3_lich():
+def test_register_tasks_creates_three_schedules():
     out = ps("register_tasks.ps1", "-Database", "ShopDB", "-OutDir", r"D:\SQLBackup")
     assert out.count("TASK \\BackupSystem\\") == 3
     assert "BackupSQL-Full [Chu Nhat 01:00]" in out
@@ -89,7 +89,7 @@ def test_register_tasks_3_lich():
     assert "RUN \\BackupSystem\\BackupSQL-Full" in out
 
 
-def test_khoi_phuc_thu_sql_hang_tuan():
+def test_weekly_sql_restore_test():
     out = ps("verify_sql_restore.ps1", "-Database", "ShopDB", "-BackupDir", r"D:\SQLBackup")
     assert "restore_pitr.ps1 -Database ShopDB" in out and "-TargetDatabase ShopDB_kiemtra" in out
     assert "DBCC CHECKDB ([ShopDB_kiemtra])" in out and "DROP DATABASE [ShopDB_kiemtra]" in out

@@ -294,19 +294,19 @@ hạn tốc độ) được diễn tập tự động trong `tests\test_incident
 GitHub Actions (`.github/workflows/ci.yml`) chạy toàn bộ test trên Windows mỗi lần push / pull request; gắn tag `v*`
 (hoặc bấm chạy tay ở tab Actions) thì đóng gói thêm hai file `.exe` và đính kèm vào lần chạy.
 
-`tests\test_nhieu_may.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
+`tests\test_multi_machine.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
 kênh điều khiển, khoá / gỡ máy (gỡ rồi không tự đăng ký lại), token tài khoản bị từ chối, kho qua server.
-`tests\test_ma_dang_ky.py` kiểm tra mã đăng ký: dùng một lần, nhiều máy đăng ký cùng lúc không vượt số lượt, hết hạn,
-thu hồi, chặn dò mã, agent tự xoá mã khỏi cấu hình. `tests\test_khoa_thu_muc.py` kiểm tra hàm khoá quyền thư mục cài
-đặt (phát hiện thư mục người dùng thường ghi được, dừng lại khi có junction, Python gốc không an toàn). `tests\test_chiu_tai.py` kiểm tra các cơ chế chịu
+`tests\test_enrollment.py` kiểm tra mã đăng ký: dùng một lần, nhiều máy đăng ký cùng lúc không vượt số lượt, hết hạn,
+thu hồi, chặn dò mã, agent tự xoá mã khỏi cấu hình. `tests\test_folder_lockdown.py` kiểm tra hàm khoá quyền thư mục cài
+đặt (phát hiện thư mục người dùng thường ghi được, dừng lại khi có junction, Python gốc không an toàn). `tests\test_load_handling.py` kiểm tra các cơ chế chịu
 tải: vượt ngưỡng long-poll, đánh thức đúng máy, báo sao lưu xong gửi trùng, phân trang, agent gửi lại, Telegram gộp
-tin. `tests\test_ra_soat_dong_thoi.py` giữ các lỗi tìm ra khi rà soát (huỷ job đúng lúc máy nhận, báo lỗi sau khi đã báo xong,
-RPO báo trùng, job vừa sao lưu file vừa cấu hình). `tests\test_desktop_bang.py` kiểm tra bảng của app làm mới từng phần
-luôn khớp với vẽ lại từ đầu; `tests\test_desktop_dieu_huong.py` chạy app thật với server: từ tác vụ mở đúng bản sao lưu
-của nó, từ Tổng quan mở đúng sự kiện. `tests\test_xem_tai_file.py` kiểm tra xem file và tải từng file trong bản kho v2:
+tin. `tests\test_concurrency_regressions.py` giữ các lỗi tìm ra khi rà soát (huỷ job đúng lúc máy nhận, báo lỗi sau khi đã báo xong,
+RPO báo trùng, job vừa sao lưu file vừa cấu hình). `tests\test_desktop_tables.py` kiểm tra bảng của app làm mới từng phần
+luôn khớp với vẽ lại từ đầu; `tests\test_desktop_navigation.py` chạy app thật với server: từ tác vụ mở đúng bản sao lưu
+của nó, từ Tổng quan mở đúng sự kiện. `tests\test_snapshot_browse_download.py` kiểm tra xem file và tải từng file trong bản kho v2:
 danh mục theo thư mục, tìm theo tên, phân trang, agent giữ danh mục trong bộ nhớ đệm và dùng kho riêng. Test này cũng
 kiểm tra tải nhiều mục giữ đúng cấu trúc và từ chối yêu cầu sai (đường dẫn `..`, bản `.bkup`, người dùng khác). Nó
-cũng chạy hộp thoại của app desktop với agent thật. `tests\test_chon_thu_muc.py` kiểm tra hộp chọn thư mục: agent
+cũng chạy hộp thoại của app desktop với agent thật. `tests\test_folder_picker.py` kiểm tra hộp chọn thư mục: agent
 liệt kê kèm ngày sửa, giới hạn số file, ẩn mục hệ thống; app desktop lùi / lên chọn sẵn thư mục vừa rời, tìm không dấu,
 sắp xếp thư mục trước, đường dẫn ban đầu là file hoặc chưa tồn tại. `tests\test_cloud_s3.py` chạy trên S3 giả lập
 (moto, cần `requirements-dev.txt`): Object Lock, chỉ đẩy phần mới, thử xoá bị từ chối, khôi phục thảm hoạ từ cloud.

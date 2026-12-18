@@ -37,7 +37,7 @@ def poll(env, h, **params):
     return requests.get(f"{env.url}/api/jobs/poll", headers=h, params=params, timeout=40)
 
 
-def test_dang_ky_may_khoa_rieng_va_sai_khoa(env):
+def test_enroll_per_machine_key_and_wrong_key(env):
     ha, ida = enroll(env, "MAY-KE-TOAN")
     hb, idb = enroll(env, "MAY-KHO")
     assert ida != idb
@@ -57,7 +57,7 @@ def test_dang_ky_may_khoa_rieng_va_sai_khoa(env):
     assert {a["name"] for a in agents} == {"MAY-KE-TOAN", "MAY-KHO"} and all(a["enrolled"] for a in agents)
 
 
-def test_job_giao_dung_may_va_khoi_dong_lai_khong_dung_viec_may_khac(env):
+def test_jobs_go_to_right_machine_and_restart_keeps_them_apart(env):
     ha, ida = enroll(env, "MAY-A")
     hb, idb = enroll(env, "MAY-B")
     s = login(env)
@@ -80,7 +80,7 @@ def test_job_giao_dung_may_va_khoi_dong_lai_khong_dung_viec_may_khac(env):
     assert s.post(f"{env.url}/api/ui/backups", json={"components": ["ipv4"], "agent_id": 99999}).status_code == 404
 
 
-def test_khoi_phuc_mac_dinh_ve_may_da_sao_luu(env):
+def test_restore_defaults_to_source_machine(env):
     ha, ida = enroll(env, "MAY-A")
     hb, idb = enroll(env, "MAY-B")
     s = login(env)
@@ -99,7 +99,7 @@ def test_khoi_phuc_mac_dinh_ve_may_da_sao_luu(env):
     assert j2["agent_id"] == idb  # dung lai tren may khac (K2)
 
 
-def test_long_poll_nhan_viec_ngay_khi_tao(env):
+def test_longpoll_receives_job_on_creation(env):
     ha, ida = enroll(env, "MAY-A")
     out = {}
 
@@ -116,7 +116,7 @@ def test_long_poll_nhan_viec_ngay_khi_tao(env):
     assert out["secs"] < 5, out  # khong phai cho het 15 giay
 
 
-def test_kenh_dieu_khien_duyet_thu_muc_qua_server(env, tmp_path, monkeypatch):
+def test_control_channel_browses_folders_via_server(env, tmp_path, monkeypatch):
     import agent.agent as A
     from agent.control import ControlChannel
     from agent.identity import Identity
@@ -146,14 +146,14 @@ def test_kenh_dieu_khien_duyet_thu_muc_qua_server(env, tmp_path, monkeypatch):
         ch.stop()
 
 
-def test_may_offline_bao_loi_ro_rang(env):
+def test_offline_machine_reports_clear_error(env):
     ha, ida = enroll(env, "MAY-TAT")
     s = login(env)
     r = s.get(f"{env.url}/api/ui/agents/{ida}/fs/quick")
     assert r.status_code == 503 and r.json()["error"] == "agent_offline"
 
 
-def test_khoa_may_go_may_khong_tu_dang_ky_lai(env, tmp_path):
+def test_block_and_remove_machine_no_self_reenroll(env, tmp_path):
     import agent.agent as A
     from agent.identity import Identity
     cfg = Path(config.AGENT_CONFIG_FILE)
@@ -199,7 +199,7 @@ def test_khoa_may_go_may_khong_tu_dang_ky_lai(env, tmp_path):
                                                                        ident.enrolled_with)
 
 
-def test_token_tai_khoan_khong_con_dung_cho_agent_may_cu_duoc_nhan_lai(env):
+def test_account_token_refused_for_agents_old_machine_recognized(env):
     """Token tai khoan tung nam tren moi may tram = khoa chu: nay khong mo duoc bat ky API agent nao, khong dang ky duoc
     may; may cu (tu thoi dung token) dang ky bang ma thi nhan lai ban ghi cu."""
     h = {"X-Auth-Token": env.admin["token"], "X-Agent-Host": "MAY-CU"}
@@ -240,7 +240,7 @@ def kho_srv(tmp_path, monkeypatch):
     srv.shutdown()
 
 
-def test_proxy_kho_qua_server_bang_khoa_may(env, kho_srv, tmp_path):
+def test_kho_proxy_via_server_with_machine_key(env, kho_srv, tmp_path):
     from core.repo_http import HttpRepo
     from core.repository import Repository, init_repo
     ha, ida = enroll(env, "MAY-A")
@@ -262,7 +262,7 @@ def test_proxy_kho_qua_server_bang_khoa_may(env, kho_srv, tmp_path):
     assert requests.get(f"{base}/packs", headers=ha).json()["packs"]
 
 
-def test_agent_v2_mac_dinh_gui_qua_server(env, kho_srv, tmp_path, monkeypatch):
+def test_v2_agent_sends_via_server_by_default(env, kho_srv, tmp_path, monkeypatch):
     import agent.agent as A
     from agent.identity import Identity
     from core.repo_http import HttpRepo
@@ -291,7 +291,7 @@ def test_agent_v2_mac_dinh_gui_qua_server(env, kho_srv, tmp_path, monkeypatch):
     assert b["filename"].startswith("v2-") and b["agent_id"] == ident.agent_id
 
 
-def test_tac_vu_treo_khi_may_mat_lien_lac(env):
+def test_job_stalls_when_machine_goes_silent(env):
     ha, ida = enroll(env, "MAY-A")
     jid = database.create_job(env.admin["id"], "check", {}, agent_id=ida)
     assert poll(env, ha).json()["job"]["id"] == jid
@@ -303,7 +303,7 @@ def test_tac_vu_treo_khi_may_mat_lien_lac(env):
     assert database.get_job(jid)["status"] == "failed"
 
 
-def test_nang_cap_csdl_cu_bang_agents_unique_hostname(tmp_path, monkeypatch):
+def test_migrates_old_db_with_unique_agent_hostname(tmp_path, monkeypatch):
     db = tmp_path / "cu.db"
     c = sqlite3.connect(db)
     c.executescript("""
@@ -331,7 +331,7 @@ def test_nang_cap_csdl_cu_bang_agents_unique_hostname(tmp_path, monkeypatch):
     assert {"agent_id", "claimed_by"} <= cols
 
 
-def test_lich_giao_cho_dung_may(env):
+def test_schedule_targets_right_machine(env):
     from server import scheduler
     ha, ida = enroll(env, "MAY-A")
     hb, idb = enroll(env, "MAY-B")
@@ -348,7 +348,7 @@ def test_lich_giao_cho_dung_may(env):
     assert json.loads(json.dumps(poll(env, hb).json()["job"]["params"]))["schedule_id"] == sc["id"]
 
 
-def test_sao_luu_file_vao_kho_khong_can_noi_luu(env):
+def test_file_backup_to_kho_needs_no_destination(env):
     """storage=kho (app desktop): file vao kho tap trung (ma hoa, khu trung lap, len cloud duoc) - chi can nguon."""
     from server import scheduler
     h, aid = enroll(env, "MAY-KT")
@@ -376,7 +376,7 @@ def test_sao_luu_file_vao_kho_khong_can_noi_luu(env):
     assert p["paths"] == [r"D:\KeToan"] and not p.get("dest")
 
 
-def test_dia_chi_cho_may_khac_khong_phai_localhost(env):
+def test_address_for_other_machines_is_not_localhost(env):
     from server import netinfo
     s = login(env)
     d = s.get(f"{env.url}/api/ui/enroll").json()

@@ -28,7 +28,7 @@ def pick_file(repo, sid, min_size=200_000):
     return files[0]
 
 
-def test_ls_va_sha256_tung_file(tmp_path, data):
+def test_ls_and_per_file_sha256(tmp_path, data):
     repo = new_repo(tmp_path / "kho")
     sid = repo.backup([str(data)])["snapshot_id"]
     items = repo.ls(sid, "du_lieu/tai_lieu")
@@ -40,7 +40,7 @@ def test_ls_va_sha256_tung_file(tmp_path, data):
     assert all(e.get("sha256") for e in repo.ls(sid2) if e["type"] == "file")
 
 
-def test_khoi_phuc_1_file_chi_tai_dung_mau(tmp_path, data):
+def test_single_file_restore_downloads_only_its_chunks(tmp_path, data):
     repo = new_repo(tmp_path / "kho")
     sid = repo.backup([str(data)])["snapshot_id"]
     f = pick_file(repo, sid)
@@ -54,7 +54,7 @@ def test_khoi_phuc_1_file_chi_tai_dung_mau(tmp_path, data):
     assert full["bytes_downloaded"] == total_packs  # khoi phuc het: tai ca pack
 
 
-def test_khoi_phuc_1_file_qua_http_range(tmp_path, data):
+def test_single_file_restore_over_http_range(tmp_path, data):
     app = create_stub_app(tmp_path / "kho")
     srv = make_server("127.0.0.1", 0, app, threaded=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -71,7 +71,7 @@ def test_khoi_phuc_1_file_qua_http_range(tmp_path, data):
         srv.shutdown()
 
 
-def test_sua_mau_cua_file_bi_phat_hien_mau_khac_khong_anh_huong(tmp_path, data):
+def test_damaged_chunk_detected_other_files_unaffected(tmp_path, data):
     repo = new_repo(tmp_path / "kho")
     sid = repo.backup([str(data)])["snapshot_id"]
     f = pick_file(repo, sid)

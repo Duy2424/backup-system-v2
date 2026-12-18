@@ -17,7 +17,7 @@ def make_pack(keys, payloads):
     return w.finish()
 
 
-def test_pack_missing_locate_va_index_dung_lai(tmp_path):
+def test_pack_missing_locate_and_index_rebuild(tmp_path):
     k = Keys.generate("r")
     repo = LocalRepo(tmp_path)
     pid, data, entries = make_pack(k, [b"a" * 100, b"b" * 200])
@@ -34,7 +34,7 @@ def test_pack_missing_locate_va_index_dung_lai(tmp_path):
     assert not list((tmp_path / "tmp").iterdir())  # khong de lai file tam
 
 
-def test_tu_choi_du_lieu_sai(tmp_path):
+def test_rejects_bad_data(tmp_path):
     k = Keys.generate("r")
     repo = LocalRepo(tmp_path)
     pid, data, _ = make_pack(k, [b"x" * 50])
@@ -51,7 +51,7 @@ def test_tu_choi_du_lieu_sai(tmp_path):
         repo.put_snapshot(hashlib.sha256(b"x").hexdigest(), b"x")
 
 
-def test_config_va_key_ghi_mot_lan(tmp_path):
+def test_config_and_keys_are_write_once(tmp_path):
     import json
     from core.crypto import Keys, make_key_file
     from tests.core_helpers import FAST_SCRYPT, new_repo
@@ -75,5 +75,5 @@ def test_config_va_key_ghi_mot_lan(tmp_path):
             repo.put_key(hashlib.sha256(junk).hexdigest(), junk)
 
 
-def test_khong_co_lenh_xoa():
+def test_has_no_delete_operation():
     assert not [m for m in dir(LocalRepo) if "delete" in m or "remove" in m or "prune" in m]

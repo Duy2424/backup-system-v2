@@ -50,7 +50,7 @@ def http(url, **kw):
     return HttpRepo(url, **kw)
 
 
-def test_bon_lenh_chinh_backup_roi_khoi_phuc_khop_hash(kho, data, tmp_path):
+def test_four_core_calls_backup_restore_hashes_match(kho, data, tmp_path):
     repo = init_repo(http(kho.url), PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
     r1 = repo.backup([str(data)])
     assert r1["stats"]["packs_new"] >= 2
@@ -71,7 +71,7 @@ def test_bon_lenh_chinh_backup_roi_khoi_phuc_khop_hash(kho, data, tmp_path):
     assert s["bytes_on_disk"] > 0 and s["packs_created"] == r1["stats"]["packs_new"] and s["disk"]["free"] > 0
 
 
-def test_khong_co_lenh_xoa_khong_ghi_de(kho, data):
+def test_no_delete_no_overwrite(kho, data):
     repo = init_repo(http(kho.url), PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
     sid = repo.backup([str(data)])["snapshot_id"]
     be = http(kho.url)
@@ -106,7 +106,7 @@ def test_khong_co_lenh_xoa_khong_ghi_de(kho, data):
     assert kho.app.config["kho_state"]["rejected"] >= 10
 
 
-def test_ma_loi_gioi_han_va_range(kho, data):
+def test_error_codes_limits_and_range(kho, data):
     repo = init_repo(http(kho.url), PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
     sid = repo.backup([str(data)])["snapshot_id"]
     be = http(kho.url)
@@ -138,7 +138,7 @@ def test_ma_loi_gioi_han_va_range(kho, data):
         be.put_pack("d" * 64, b"khong khop")
 
 
-def test_dien_tap_k5_vao_kho_that_moi_lenh_xoa_bi_tu_choi(kho, data, tmp_path):
+def test_k5_delete_and_overwrite_attacks_are_refused(kho, data, tmp_path):
     """Co chung chi client (vao duoc API) cung khong xoa / ghi de duoc gi; du lieu nguyen ven, van khoi phuc dung."""
     be = http(kho.url, retries=0)
     repo = init_repo(be, PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
@@ -166,7 +166,7 @@ def test_dien_tap_k5_vao_kho_that_moi_lenh_xoa_bi_tu_choi(kho, data, tmp_path):
     assert file_hashes(out / data.name) == file_hashes(data)
 
 
-def test_ghi_log_subject_chung_chi_client(kho, caplog):
+def test_logs_client_certificate_subject(kho, caplog):
     import logging
     with caplog.at_level(logging.INFO, logger="kho"):
         requests.get(f"{kho.url}/health", headers={"X-Client-Subject": "CN=laptop-duy"})

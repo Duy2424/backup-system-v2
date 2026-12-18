@@ -25,7 +25,7 @@ def _data(root):
 
 
 # --- loi kho
-def test_danh_muc_snapshot_tung_thu_muc_va_tim_theo_ten(tmp_path):
+def test_snapshot_listing_per_folder_and_name_search(tmp_path):
     src = _data(tmp_path / "DuLieu")
     repo = new_repo(tmp_path / "kho")
     sid = repo.backup([str(src)])["snapshot_id"]
@@ -57,7 +57,7 @@ def test_danh_muc_snapshot_tung_thu_muc_va_tim_theo_ten(tmp_path):
         idx.search("x", "DuLieu/KeToan/bao_cao.xlsx")  # file khong phai thu muc
 
 
-def test_tai_ve_nhieu_muc_giu_cau_truc_tu_thu_muc_chung(tmp_path):
+def test_download_many_items_keeps_structure_from_common_folder(tmp_path):
     src = _data(tmp_path / "DuLieu")
     repo = new_repo(tmp_path / "kho")
     sid = repo.backup([str(src)])["snapshot_id"]
@@ -87,7 +87,7 @@ def test_tai_ve_nhieu_muc_giu_cau_truc_tu_thu_muc_chung(tmp_path):
     assert not (tmp_path / "Loi").exists()
 
 
-def test_xoa_file_thua_chi_trong_muc_chon_ke_ca_goc_trung_ten(tmp_path):
+def test_delete_extra_only_within_selection_even_same_named_roots(tmp_path):
     a, b = tmp_path / "A" / "Data", tmp_path / "B" / "Data"  # 2 goc cung ten -> "Data" va "Data~2"
     write(a / "x.txt", b"a")
     write(b / "con" / "y.txt", b"b")
@@ -148,7 +148,7 @@ def v2_agent(env, tmp_path, monkeypatch):
     ch.stop()
 
 
-def test_app_xem_file_qua_agent_roi_tai_ve_may_chon(env, tmp_path, v2_agent):
+def test_app_browses_via_agent_then_downloads_to_chosen_machine(env, tmp_path, v2_agent):
     s, b, url = v2_agent.s, v2_agent.backup, f"{env.url}/api/ui/backups/{v2_agent.backup['id']}"
     r = s.get(f"{url}/files")
     assert r.status_code == 200, r.text
@@ -190,7 +190,7 @@ def test_app_xem_file_qua_agent_roi_tai_ve_may_chon(env, tmp_path, v2_agent):
     assert any(t.startswith("Tải file về xong") for t in titles), titles
 
 
-def test_tai_ve_tu_choi_yeu_cau_sai(env, tmp_path, v2_agent):
+def test_download_refuses_bad_requests(env, tmp_path, v2_agent):
     s, url = v2_agent.s, f"{env.url}/api/ui/backups/{v2_agent.backup['id']}"
     for bad in ([], "DuLieu", [""], ["DuLieu/../.."], [123], ["x"] * 1001):
         r = s.post(f"{url}/restore", json={"include": bad, "target_dir": str(tmp_path / "x")})
@@ -224,7 +224,7 @@ def test_tai_ve_tu_choi_yeu_cau_sai(env, tmp_path, v2_agent):
     assert j["status"] == "failed" and "kho v2" in j["message"]
 
 
-def test_khong_may_nao_truc_tuyen_bao_ro(env, tmp_path, monkeypatch):
+def test_no_machine_online_reports_clearly(env, tmp_path, monkeypatch):
     import agent.agent as A
     from tests.agent_helpers import agent_api
     new_repo(tmp_path / "kho_v2")
@@ -245,7 +245,7 @@ def test_khong_may_nao_truc_tuyen_bao_ro(env, tmp_path, monkeypatch):
     assert "mật khẩu kho" in r.json()["message"]
 
 
-def test_agent_duyet_giu_danh_muc_va_dung_kho_rieng(tmp_path, monkeypatch):
+def test_agent_browse_caches_listing_and_uses_own_repo(tmp_path, monkeypatch):
     """Duyet chay o luong kenh dieu khien: kho rieng (khong dung chung Repository voi job), danh muc giu lai."""
     from agent.v2_engine import V2Engine
     src = _data(tmp_path / "DuLieu")
@@ -269,7 +269,7 @@ def test_agent_duyet_giu_danh_muc_va_dung_kho_rieng(tmp_path, monkeypatch):
         eng.browse({"filename": "backup_cu.bkup"})
 
 
-def test_app_desktop_xem_file_va_tai_ve(env, tmp_path, v2_agent, monkeypatch):
+def test_desktop_browse_and_download(env, tmp_path, v2_agent, monkeypatch):
     """App desktop: nut chi co o ban kho v2; hop thoai duyet thu muc, tim theo ten, giu muc da chon khi doi thu muc
     / tim, bo ket qua cu khi nguoi dung da bam sang cho khac, roi tao tac vu tai ve dung cac muc do."""
     pytest.importorskip("PySide6")

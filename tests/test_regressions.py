@@ -4,10 +4,10 @@ import json
 from agent import file_copy
 from server import monitor, notify
 from shared import config, database
-from tests.test_tuan4_tong_quan import login, v2_backup
+from tests.test_overview import login, v2_backup
 
 
-def test_thread_nen_is_alive_va_join_khong_loi():
+def test_background_thread_is_alive_and_join_work():
     # Event khong duoc dat ten _stop: trung ham noi bo cua threading.Thread
     for t in (monitor.RpoMonitor(lambda *a, **k: None, interval=0.01), notify.TelegramPoller(idle=0.01)):
         t.stop()
@@ -16,7 +16,7 @@ def test_thread_nen_is_alive_va_join_khong_loi():
         assert not t.is_alive()
 
 
-def test_thay_the_ban_cu_giu_file_khong_doc_duoc(tmp_path, monkeypatch):
+def test_replacing_old_copy_keeps_unreadable_files(tmp_path, monkeypatch):
     src, dest = tmp_path / "DuLieu", tmp_path / "BanSao"
     src.mkdir()
     (src / "a.txt").write_text("a cu", encoding="utf-8")
@@ -40,7 +40,7 @@ def test_thay_the_ban_cu_giu_file_khong_doc_duoc(tmp_path, monkeypatch):
     assert (dest / "DuLieu" / "khoa.txt").read_text(encoding="utf-8") == "ban tot"
 
 
-def test_tong_quan_hien_ca_ban_chep_file_va_an_rpo_da_tu_het(env, monkeypatch):
+def test_overview_shows_copy_backups_and_hides_cleared_rpo(env, monkeypatch):
     monkeypatch.setattr(config, "KHO_DIR", "")
     monkeypatch.setattr(config, "KHO_URL", "")
     uid = env.admin["id"]

@@ -9,7 +9,7 @@ from core.errors import IntegrityError, RepoError, WrongPassword
 from tests.core_helpers import FAST_SCRYPT
 
 
-def test_key_file_khu_hoi_va_sai_mat_khau():
+def test_key_file_roundtrip_and_wrong_password():
     k = Keys.generate("r1")
     kf = make_key_file(k, "đúng", scrypt=FAST_SCRYPT)
     doc = json.loads(kf)
@@ -24,13 +24,13 @@ def test_key_file_khu_hoi_va_sai_mat_khau():
     assert key_id(kf) == key_id(kf) and len(key_id(kf)) == 64
 
 
-def test_chunk_id_co_khoa():
+def test_chunk_id_is_keyed():
     a, b = Keys.generate("r"), Keys.generate("r")
     assert a.chunk_id(b"x") == a.chunk_id(b"x")
     assert a.chunk_id(b"x") != b.chunk_id(b"x")  # khoa khac -> ID khac (khong doan duoc noi dung)
 
 
-def test_ma_hoa_mau_khu_hoi_nen_va_xac_thuc():
+def test_chunk_encryption_roundtrip_compression_and_auth():
     k = Keys.generate("r")
     text = b"du lieu lap lai " * 4000
     rnd = os.urandom(50_000)

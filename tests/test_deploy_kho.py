@@ -37,7 +37,7 @@ def _openssl():
     return None
 
 
-def test_caddyfile_bat_buoc_chung_chi_client_va_khong_mo_lenh_xoa():
+def test_caddyfile_requires_client_cert_and_exposes_no_delete():
     text = (DEPLOY / "Caddyfile").read_text(encoding="utf-8")
     assert "client_auth" in text and "require_and_verify" in text
     assert "trusted_ca_cert_file certs/ca.crt" in text and "import clients.caddy" in text
@@ -46,7 +46,7 @@ def test_caddyfile_bat_buoc_chung_chi_client_va_khong_mo_lenh_xoa():
     assert "method" not in text.lower() or "delete" not in text.lower()
 
 
-def test_make_certs_print_only_sinh_lenh_dung(tmp_path):
+def test_make_certs_print_only_emits_correct_commands(tmp_path):
     out = ps("make_certs.ps1", "-InitCA", "-CaddyDir", str(tmp_path), "-PrintOnly").stdout
     assert "req -x509" in out and "CA:TRUE" in out and "ca.key" in out
     out = ps("make_certs.ps1", "-Server", "-San", "IP:100.64.0.9,DNS:pc-kho", "-CaddyDir", str(tmp_path), "-PrintOnly").stdout
@@ -59,7 +59,7 @@ def test_make_certs_print_only_sinh_lenh_dung(tmp_path):
 
 
 @pytest.mark.skipif(_openssl() is None, reason="can openssl (Git for Windows) de tao chung chi that")
-def test_chung_chi_that_mtls_kho_tu_choi_khong_co_chung_chi(tmp_path):
+def test_real_mtls_refuses_clients_without_cert(tmp_path):
     cdir = tmp_path / "caddy"
     cdir.mkdir()
     ps("make_certs.ps1", "-InitCA", "-CaddyDir", str(cdir))
@@ -107,7 +107,7 @@ def test_chung_chi_that_mtls_kho_tu_choi_khong_co_chung_chi(tmp_path):
     assert any(p.name.startswith("laptop-test.") and p.suffix == ".crt" for p in (certs / "revoked").iterdir())
 
 
-def test_cai_dat_kho_print_only_cam_xoa_dung_thu_muc():
+def test_install_kho_print_only_denies_delete_on_right_dirs():
     out = ps("cai_dat_kho.ps1", "-KhoDir", r"D:\kho-test", "-Port", "8081", "-PrintOnly").stdout
     for d in ("packs", "snapshots", "keys"):
         assert rf"CMD icacls.exe D:\kho-test\{d} /deny *S-1-5-19:(OI)(CI)(DE,DC)" in out, d
@@ -132,7 +132,7 @@ def test_cai_dat_kho_print_only_cam_xoa_dung_thu_muc():
     assert "TASK remove" in out3 and "/remove:d" in out3
 
 
-def test_tuong_lua_print_only_mac_dinh_chan_chi_mo_tailscale():
+def test_firewall_print_only_blocks_by_default_allows_tailscale():
     out = ps("tuong_lua.ps1", "-InterfaceAlias", "Tailscale", "-PrintOnly").stdout
     assert "DefaultInboundAction Block" in out and "DefaultOutboundAction Allow" in out
     assert "TCP 8443 Allow interface=Tailscale" in out and "TCP 5000 Allow interface=Tailscale" in out

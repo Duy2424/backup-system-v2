@@ -18,14 +18,14 @@ import requests
 from server import agenthub, notify
 from shared import config, database
 from tests.agent_helpers import enrolled_identity
-from tests.test_nhieu_may import enroll, login, poll
+from tests.test_multi_machine import enroll, login, poll
 
 
 def _gate(env):
     return env.app.config["longpoll_gate"]
 
 
-def test_qua_nguong_long_poll_tra_loi_ngay_va_van_giao_viec(env):
+def test_over_longpoll_limit_answers_now_and_still_delivers_work(env):
     h, aid = enroll(env, "MAY-DONG")
     gate = _gate(env)
     gate.limit = 0
@@ -49,7 +49,7 @@ def test_qua_nguong_long_poll_tra_loi_ngay_va_van_giao_viec(env):
     assert poll(env, h).status_code == 200
 
 
-def test_nguong_long_poll_chua_nua_so_ket_noi(monkeypatch):
+def test_longpoll_limit_leaves_half_the_connections(monkeypatch):
     """Do tai 300 may tren Windows: 300 long-poll / 480 ket noi -> bao cao ngan het cho, bi tu choi ket noi.
     Nguong = min(luong - phan de danh, nua so ket noi)."""
     from server.server import longpoll_limit
@@ -63,7 +63,7 @@ def test_nguong_long_poll_chua_nua_so_ket_noi(monkeypatch):
     assert longpoll_limit() == 1
 
 
-def test_bao_dong_may_xet_ca_tong_ket_noi(env, monkeypatch):
+def test_busy_signal_counts_total_connections(env, monkeypatch):
     """Luc bao viec, may dang chay viec khong giu long-poll nhung giu ket noi bao cao + kenh dieu khien: server phai
     bao 'dong may' (agent bao thua, khong giu ket noi ranh) theo TONG ket noi, khong chi theo so long-poll."""
     h, aid = enroll(env, "MAY-BAO")
@@ -80,7 +80,7 @@ def test_bao_dong_may_xet_ca_tong_ket_noi(env, monkeypatch):
     assert cap["open_connections"] == int(config.CONNECTION_LIMIT * 0.8) and cap["longpoll"]["limit"] >= 1
 
 
-def test_danh_thuc_co_dia_chi():
+def test_wakeups_are_addressed():
     wk = agenthub.Wakeups()
     a = wk.subscribe(*agenthub.JobSignal.keys(9, 1))
     b = wk.subscribe(*agenthub.JobSignal.keys(9, 2))
@@ -93,7 +93,7 @@ def test_danh_thuc_co_dia_chi():
     assert wk.waiting() == 0 and sig.notify(9) == 0
 
 
-def test_tao_viec_tu_app_may_nhan_ngay(env):
+def test_job_created_in_app_reaches_agent_immediately(env):
     ha, ida = enroll(env, "MAY-A")
     hb, _idb = enroll(env, "MAY-B")
     s = login(env)
@@ -116,7 +116,7 @@ def test_tao_viec_tu_app_may_nhan_ngay(env):
     assert out["b"][0] is None  # may B khong lay duoc viec cua may A
 
 
-def test_long_poll_nhan_viec_mang_yeu_cau_dieu_khien(env):
+def test_longpoll_carries_pending_control_requests(env):
     h, aid = enroll(env, "MAY-RPC")
     s = login(env)
     got = {}
@@ -141,7 +141,7 @@ def test_long_poll_nhan_viec_mang_yeu_cau_dieu_khien(env):
     assert d["job"] is None and d["rpc"] is True and d["call"]["method"] == "sysinfo"
 
 
-def test_may_ranh_chi_giu_1_long_poll(env):
+def test_idle_agent_holds_a_single_longpoll(env):
     """Agent xong viec mo long-poll nhan viec (rpc=1) -> long-poll dieu khien rieng dang giu tra ve ngay."""
     h, _aid = enroll(env, "MAY-1KENH")
     out = {}
@@ -165,7 +165,7 @@ def _v2_payload():
             "size": 1234, "snapshot_summary": {"total_files": 3, "total_size": 99}, "stats": {"files": 3, "bytes": 99}}
 
 
-def test_bao_sao_luu_xong_gui_lai_khong_tao_ban_trung(env):
+def test_resent_backup_done_report_creates_no_duplicate(env):
     h, aid = enroll(env, "MAY-V2")
     uid = env.admin["id"]
     jid = database.create_job(uid, "backup", {"components": ["files"], "paths": ["D:\\Data"]}, agent_id=aid)
@@ -190,7 +190,7 @@ def test_bao_sao_luu_xong_gui_lai_khong_tao_ban_trung(env):
     assert database.get_job(jid)["backup_id"] == ids.pop()
 
 
-def test_ban_sao_luu_phan_trang_va_loc_theo_may(env):
+def test_backups_paginate_and_filter_by_machine(env):
     _ha, ida = enroll(env, "MAY-A")
     _hb, idb = enroll(env, "MAY-B")
     uid = env.admin["id"]
@@ -224,7 +224,7 @@ def test_ban_sao_luu_phan_trang_va_loc_theo_may(env):
     assert got == [j3, j1] and j2 not in got
 
 
-def test_rpo_tung_may_khong_phu_thuoc_may_khac_sao_luu_day(env):
+def test_per_machine_rpo_ignores_other_busy_machines(env):
     """Loi tim ra khi do tai 200 may: RPO tung may lay tu N ban moi nhat cua CA tai khoan -> may sao luu thua (hang
     tuan) canh may sao luu day (hang gio) roi khoi cua so, bi bao do du vua sao luu."""
     _ha, ida = enroll(env, "MAY-HANG-TUAN")
@@ -246,7 +246,7 @@ def test_rpo_tung_may_khong_phu_thuoc_may_khac_sao_luu_day(env):
     assert set(by_agent) == {ida, idb} and set(by_host) == {"MAY-CU"}
 
 
-def test_agent_ton_trong_ban_va_gui_lai_trang_thai_cuoi(env, tmp_path, monkeypatch):
+def test_agent_respects_busy_server_and_resends_final_status(env, tmp_path, monkeypatch):
     import agent.agent as A
     ident = enrolled_identity(env, path=tmp_path / "id.json")
     api = A.ServerApi(config.SERVER_URL, ident)
@@ -304,7 +304,7 @@ def test_agent_ton_trong_ban_va_gui_lai_trang_thai_cuoi(env, tmp_path, monkeypat
     assert sent == [None, "close", "close", None] and not api.pressure
 
 
-def test_telegram_bao_su_kien_gom_tin():
+def test_telegram_batches_event_messages():
     sent, digests = [], []
     snd = notify.Sender(send=lambda ev, b: sent.append(ev["id"]),
                         digest=lambda evs: digests.append([e["id"] for e in evs]))
@@ -319,7 +319,7 @@ def test_telegram_bao_su_kien_gom_tin():
     assert digests == [[i for i in range(40) if i not in errs[:snd.MAX_EACH]]]  # con lai: 1 tin tom tat
 
 
-def test_telegram_429_cho_roi_gui_lai(monkeypatch):
+def test_telegram_429_waits_then_resends(monkeypatch):
     calls = []
 
     class R:

@@ -61,7 +61,7 @@ def http(url, **kw):
 
 
 # --- 3a/3c backup + restore qua HTTP
-def test_backup_restore_qua_http_khop_hash(stub, data, tmp_path):
+def test_backup_restore_over_http_hashes_match(stub, data, tmp_path):
     s = stub()
     repo = init_repo(http(s.url), PASSWORD, scrypt=FAST_SCRYPT)
     r1 = repo.backup([str(data)])
@@ -76,7 +76,7 @@ def test_backup_restore_qua_http_khop_hash(stub, data, tmp_path):
 
 
 # --- 3b dut mang giua chung
-def test_dut_mang_sau_n_pack_chay_lai_khong_gui_trung(stub, data, tmp_path):
+def test_network_cut_after_n_packs_rerun_sends_no_duplicates(stub, data, tmp_path):
     s = stub(fail_after_packs=2)
     repo = init_repo(http(s.url), PASSWORD, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
     with pytest.raises(RepoError):
@@ -98,13 +98,13 @@ def test_dut_mang_sau_n_pack_chay_lai_khong_gui_trung(stub, data, tmp_path):
     assert file_hashes(out / "du_lieu") == file_hashes(data)
 
 
-def test_loi_tam_thoi_tu_thu_lai(stub, data):
+def test_transient_errors_are_retried(stub, data):
     s = stub(flaky=3)
     init_repo(http(s.url, retries=5), PASSWORD, scrypt=FAST_SCRYPT).backup([str(data)])
     assert s.state["flaky"] == 0 and http(s.url).list_snapshots()
 
 
-def test_ma_loi_duoc_chuyen_dung_kieu(stub):
+def test_error_codes_map_to_exception_types(stub):
     s = stub()
     c = http(s.url)
     with pytest.raises(NotFound):
@@ -117,7 +117,7 @@ def test_ma_loi_duoc_chuyen_dung_kieu(stub):
     assert requests.delete(f"{s.url}/packs/{'a' * 64}").status_code == 405  # khong co lenh xoa
 
 
-def test_het_lan_thu_thi_bao_loi_ro(stub):
+def test_retries_exhausted_gives_clear_error(stub):
     s = stub(flaky=10)
     with pytest.raises(RepoError, match="thất bại sau 3 lần"):
         http(s.url, retries=2).list_snapshots()
@@ -155,7 +155,7 @@ def pki(tmp_path_factory):
     return d
 
 
-def test_mtls_bat_buoc_chung_chi_client(stub, pki, tmp_path):
+def test_mtls_requires_client_certificate(stub, pki, tmp_path):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(pki / "srv.pem", pki / "srv.key")
     ctx.load_verify_locations(pki / "ca.pem")
@@ -174,7 +174,7 @@ def test_mtls_bat_buoc_chung_chi_client(stub, pki, tmp_path):
     assert (tmp_path / "ra" / "nho" / "a.txt").read_text(encoding="utf-8") == "qua mTLS"
 
 
-def test_proxy_bo_qua_range_hoac_tra_html(stub, data, tmp_path):
+def test_proxy_ignoring_range_or_returning_html(stub, data, tmp_path):
     """Proxy dung truoc kho bo header Range (tra ca pack, 200): khoi phuc van dung. Proxy / captive portal tra trang
     HTML 200: bao RepoError ro rang, khong ValueError / KeyError lot ra."""
     import requests
