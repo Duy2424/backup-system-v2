@@ -20,6 +20,11 @@ def _db_ok(name):
     return True
 
 
+def _sql_str(s):
+    """Gia tri dat trong chuoi SQL N'...': chan ky tu chen lenh, nhan doi dau nhay (thu muc cua tai khoan O'Brien)."""
+    return safe_arg(s).replace("'", "''")
+
+
 def has_sql_server():
     if not IS_WINDOWS:
         return False
@@ -47,7 +52,7 @@ def backup_sql_database(db_name, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     bak = os.path.join(out_dir, f"{db_name}.bak")
     inst = safe_arg(config.SQL_SERVER_INSTANCE)
-    q = f"BACKUP DATABASE [{db_name}] TO DISK=N'{bak}' WITH INIT, CHECKSUM, STATS=10"
+    q = f"BACKUP DATABASE [{db_name}] TO DISK=N'{_sql_str(bak)}' WITH INIT, CHECKSUM, STATS=10"
     out, rc = run_cmd(f'sqlcmd -S {inst} -E -b -Q "{q}"', timeout=1800)
     if rc != 0 or not os.path.exists(bak):
         out2, _ = run_ps(f'Invoke-Sqlcmd -ServerInstance "{inst}" -Query "{q}" -QueryTimeout 1800 -ErrorAction Stop',
@@ -75,7 +80,7 @@ def restore_sql_database(bak_path, db_name=None):
     if not _db_ok(db_name):
         return False
     inst = safe_arg(config.SQL_SERVER_INSTANCE)
-    q = f"RESTORE DATABASE [{db_name}] FROM DISK=N'{safe_arg(bak_path)}' WITH REPLACE, CHECKSUM, STATS=10"
+    q = f"RESTORE DATABASE [{db_name}] FROM DISK=N'{_sql_str(bak_path)}' WITH REPLACE, CHECKSUM, STATS=10"
     out, rc = run_cmd(f'sqlcmd -S {inst} -E -b -Q "{q}"', timeout=1800)
     if rc == 0:
         log.info("Khoi phuc CSDL %s thanh cong", db_name)

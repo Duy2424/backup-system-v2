@@ -62,6 +62,11 @@ def test_bam_nut_tren_telegram_xac_nhan_su_kien(fake_tg, env):
     uid = env.admin["id"]
     ev = notify.notify("anomaly", "CỔNG CHẶN BẤT THƯỜNG", "80% file đổi", "err", uid)
     poller = notify.TelegramPoller()
+    # nut bam tu chat khac (bot bi them vao nhom la) khong duoc xac nhan su kien
+    poller.handle({"update_id": 0, "callback_query": {"id": "cq0", "data": f"ack:{ev['id']}:binh_thuong",
+                                                      "from": {"first_name": "La"},
+                                                      "message": {"message_id": 9, "chat": {"id": 999}}}}, "tok")
+    assert database.get_event(ev["id"])["ack"] is None and "quyền" in fake_tg[-1][2]["text"]
     poller.handle({"update_id": 1, "callback_query": {"id": "cq1", "data": f"ack:{ev['id']}:su_co",
                                                       "from": {"first_name": "Duy"},
                                                       "message": {"message_id": 101, "chat": {"id": 555}}}}, "tok")
@@ -70,7 +75,8 @@ def test_bam_nut_tren_telegram_xac_nhan_su_kien(fake_tg, env):
     methods = [c[0] for c in fake_tg[-2:]]
     assert methods == ["answerCallbackQuery", "editMessageText"]
     assert "Đã xác nhận: <b>Sự cố</b>" in fake_tg[-1][2]["text"] and "reply_markup" not in fake_tg[-1][2]
-    poller.handle({"update_id": 2, "callback_query": {"id": "cq2", "data": "ack:99999:su_co", "from": {}}}, "tok")
+    poller.handle({"update_id": 2, "callback_query": {"id": "cq2", "data": "ack:99999:su_co", "from": {},
+                                                      "message": {"message_id": 102, "chat": {"id": 555}}}}, "tok")
     assert fake_tg[-1][0] == "answerCallbackQuery" and "không còn" in fake_tg[-1][2]["text"]
     poller.handle({"update_id": 3, "message": {"text": "/start", "chat": {"id": 777}}}, "tok")
     assert fake_tg[-1][0] == "sendMessage" and fake_tg[-1][2]["chat_id"] == 777 and "<code>777</code>" in fake_tg[-1][2]["text"]

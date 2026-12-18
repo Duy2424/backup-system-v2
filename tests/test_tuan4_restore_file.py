@@ -6,7 +6,7 @@ import threading
 import pytest
 from werkzeug.serving import make_server
 
-from bench import make_dataset
+from tests import dataset
 from core import packer
 from core.errors import IntegrityError
 from core.repo_http import HttpRepo
@@ -19,7 +19,7 @@ from tests.stub_repo_server import create_stub_app
 @pytest.fixture(scope="module")
 def data(tmp_path_factory):
     root = tmp_path_factory.mktemp("d") / "du_lieu"
-    make_dataset.generate(root, "40MB", seed=41)
+    dataset.generate(root, "40MB", seed=41)
     return root
 
 

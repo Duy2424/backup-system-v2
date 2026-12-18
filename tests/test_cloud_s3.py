@@ -214,3 +214,22 @@ def test_api_cloud_chi_admin_va_khong_lo_secret(s3):
                                        json={"username": "nhanvien", "password": "mat-khau-123"}).json()["csrf"]
     assert u.get(f"{env.url}/api/ui/cloud").status_code == 403
     assert u.post(f"{env.url}/api/ui/cloud/sync").status_code == 403
+
+
+def test_dung_lai_kho_khong_ghi_ra_ngoai_thu_muc_dich(s3):
+    """Bucket bi chiem / dung chung: ten object co '..' hoac '\' khong duoc ghi file ra ngoai thu muc dich."""
+    cloud.create_bucket(SECRET)
+    assert cloud.sync(SECRET)["status"] == "ok"
+    body = b"echo pwned"
+    md5 = base64.b64encode(hashlib.md5(body).digest()).decode()  # noqa: S324
+    evil = ["keys/../../thoat.txt", r"snapshots/..\..\thoat2.txt", "packs/../../../thoat3.txt",
+            "keys/" + hashlib.sha256(body).hexdigest() + "/../../thoat4.txt", "packs/zz/" + "1" * 64]
+    for rel in evil:
+        s3.cli.put_object(Bucket=BUCKET, Key=f"kho/{rel}", Body=body, ContentMD5=md5)
+    dr = s3.tmp / "a" / "b" / "kho-tu-cloud"
+    r = cloud.restore(SECRET, str(dr))
+    escaped = [p for p in s3.tmp.rglob("thoat*")]
+    assert not escaped, escaped
+    assert r["status"] == "error" and sorted(r["bad"]) == sorted(evil), r
+    assert not (dr / "packs" / "zz").exists()
+    assert file_hashes(dr) == file_hashes(s3.kho)  # phan hop le van ve du

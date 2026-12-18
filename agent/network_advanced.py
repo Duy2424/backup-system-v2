@@ -61,13 +61,6 @@ def firewall_profiles_netsh():
     return res
 
 
-def capture_network_advanced():
-    """Tuong thich code cu: goi qua system_state (1 tien trinh PowerShell)."""
-    from agent import system_state
-    return system_state.capture_system_state(["route", "hosts", "firewall", "shares", "portproxy"]).get(
-        "network_advanced", {})
-
-
 # --- khoi phuc
 
 def restore_routing_table(routes):

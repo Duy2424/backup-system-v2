@@ -38,6 +38,9 @@ DEFAULTS = {"endpoint": "", "region": "us-east-1", "bucket": "", "prefix": "kho"
             "lock_mode": "COMPLIANCE", "retention_days": 30, "enabled": False, "time": "02:30", "verify_tls": True,
             "path_style": True, "workers": 4}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# file hop le cua kho tren cloud (dung bo cuc _inventory day len). Ten object khac (co '..', dau gach nguoc, thu muc la) khong
+# bao gio duoc ghi xuong dia khi dung lai kho - bucket bi chiem / dung chung khong duoc ghi file ra ngoai thu muc dich
+KHO_REL = re.compile(r"^(?:config|keys/[0-9a-f]{64}|snapshots/[0-9a-f]{64}|packs/([0-9a-f]{2})/\1[0-9a-f]{62})$")
 BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]$")
 HISTORY_MAX = 20
 
@@ -300,19 +303,20 @@ def _source_desc():
 
 
 def _inventory(src):
-    """-> [(rel_path, fetch_fn)] theo thu tu day: config, keys, packs, snapshots (sau cung)."""
-    items = []
+    """-> [(rel_path, fetch_fn)] theo thu tu day: config, keys, packs, snapshots (sau cung).
+    Liet ke snapshot TRUOC pack: ban sao luu ghi xong giua hai lan liet ke thi pack cua no da co tren dia (snapshot
+    luon ghi sau cung), nen khong bao gio day len cloud mot snapshot thieu pack."""
     try:
         src.get_config()
-        items.append(("config", src.get_config))
     except Exception:  # noqa: BLE001 - kho chua init
         raise CloudError("Kho v2 chưa khởi tạo (chưa có config) - chưa có gì để đẩy lên cloud", 409, "kho_empty") from None
+    snaps = [sn["id"] if isinstance(sn, dict) else sn for sn in src.list_snapshots()]
+    items = [("config", src.get_config)]
     for kid in src.list_keys():
         items.append((f"keys/{kid}", lambda k=kid: src.get_key(k)))
     for pid in src.list_packs():
         items.append((f"packs/{pid[:2]}/{pid}", lambda p=pid: src.get_pack(p)))
-    for sn in src.list_snapshots():
-        sid = sn["id"] if isinstance(sn, dict) else sn
+    for sid in snaps:
         items.append((f"snapshots/{sid}", lambda x=sid: src.get_snapshot(x)))
     return items
 
@@ -625,6 +629,16 @@ def test_delete(secret):
 
 
 # --- dung lai kho tu cloud (DR, K4)
+def _config_ok(data):
+    from core.errors import RepoError
+    from core.repoconfig import parse_config
+    try:
+        parse_config(data, allow_newer=True)
+        return True
+    except RepoError:
+        return False
+
+
 def restore(secret, target_dir, by="?"):
     t0 = time.monotonic()
     s = load_settings()
@@ -633,7 +647,11 @@ def restore(secret, target_dir, by="?"):
     try:
         cli = _client(s, secret)
         remote = _remote_index(cli, s)
-        rels = [r for r in remote if r == "config" or r.startswith(("keys/", "packs/", "snapshots/"))]
+        cand = [r for r in remote if r == "config" or r.startswith(("keys/", "packs/", "snapshots/"))]
+        rels = [r for r in cand if KHO_REL.fullmatch(r)]
+        bad = sorted(r for r in cand if not KHO_REL.fullmatch(r))  # ten la: khong tai, bao loi
+        if bad:
+            log.warning("Dựng lại kho từ cloud: bỏ qua %s object tên lạ (vd %s)", len(bad), bad[0])
         if "config" not in rels:
             raise CloudError("Trên cloud không có kho (thiếu file config) ở thư mục này")
         _set(total=len(rels), total_bytes=sum(remote[r]["size"] for r in rels),
@@ -645,8 +663,9 @@ def restore(secret, target_dir, by="?"):
             else:
                 data = cli.get_object(Bucket=s["bucket"], Key=_k(s, rel))["Body"].read()
                 name = rel.rsplit("/", 1)[-1]
-                if HEX64.fullmatch(name) and hashlib.sha256(data).hexdigest() != name:
-                    bad.append(rel)  # ten = SHA-256 noi dung: khong khop -> khong ghi
+                if (rel != "config" and hashlib.sha256(data).hexdigest() != name) or (
+                        rel == "config" and not _config_ok(data)):
+                    bad.append(rel)  # ten = SHA-256 noi dung: khong khop -> khong ghi; config hong -> khong ghi
                 else:
                     os.makedirs(os.path.dirname(dest), exist_ok=True)
                     tmp = dest + ".part"

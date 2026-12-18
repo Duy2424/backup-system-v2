@@ -31,25 +31,6 @@ def hline():
     return f
 
 
-def hbox(*items, spacing=8, margins=(0, 0, 0, 0), stretch_at=None):
-    w = QWidget()
-    lay = QHBoxLayout(w)
-    lay.setContentsMargins(*margins)
-    lay.setSpacing(spacing)
-    for i, it in enumerate(items):
-        if i == stretch_at:
-            lay.addStretch(1)
-        if it is None:
-            continue
-        if isinstance(it, int):
-            lay.addSpacing(it)
-        elif hasattr(it, "setParent"):
-            lay.addWidget(it)
-    if stretch_at is not None and stretch_at >= len(items):
-        lay.addStretch(1)
-    return w
-
-
 # --- nut
 def button(text, icon_name=None, kind=None, tip=None, on_click=None):
     b = QPushButton(text)

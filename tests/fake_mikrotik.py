@@ -1,7 +1,7 @@
 """
 Router MikroTik gia lap (SSH + SFTP bang paramiko) de test va demo khi khong co router that.
 
-  python deploy\\demo\\mikrotik_gia_lap.py --port 2222 --user admin --password admin123
+  python -m tests.fake_mikrotik --port 2222 --user admin --password admin123
 
 --ros6 gia lap RouterOS 6. Cau hinh chi giu trong RAM.
 """

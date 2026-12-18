@@ -1,5 +1,5 @@
 """
-Chiu tai nhieu may (tim ra khi chay bench/ap_luc.py):
+Chiu tai nhieu may (tim ra khi do ap luc server voi hang tram may tram gia lap):
  - qua nguong long-poll -> tra loi ngay 503 + Retry-After, nhung co viec / yeu cau dang cho thi van giao
  - tao viec chi danh thuc DUNG may (khong lam tram may cung tinh day tranh khoa CSDL)
  - luc ranh 1 long-poll mang ca viec + yeu cau dieu khien (rpc=1); long-poll dieu khien rieng nhuong cho no

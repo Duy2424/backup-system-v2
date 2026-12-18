@@ -4,7 +4,7 @@ import stat as _stat
 from dataclasses import dataclass
 
 from shared import config
-from shared.snapshot import ExcludeMatcher, long_path, root_names, strip_long
+from shared.snapshot import ExcludeMatcher, is_link, long_path, root_names, strip_long
 
 
 @dataclass
@@ -67,7 +67,7 @@ def scan(paths, matcher=None, on_error=None):
             for e in items:
                 try:
                     if e.is_dir(follow_symlinks=False):
-                        if not matcher.skip_dir(e.name, e.path):
+                        if not is_link(e) and not matcher.skip_dir(e.name, e.path, f"{rel_d}/{e.name}"):
                             subdirs.append(e)
                     elif e.is_file(follow_symlinks=False) and not matcher.skip_file(e.name):
                         yield _entry(f"{rel_d}/{e.name}", e.path, e.stat(follow_symlinks=False), "file")

@@ -113,6 +113,12 @@ def cmd_restore(args):
     print(f"Khôi phục {sid[:12]} -> {args.target}: {vn_int(st['files'])} file, {vn_int(st['dirs'])} thư mục, "
           f"{vn_mb(st['bytes'])}, tải {vn_mb(st['bytes_downloaded'])} từ {st['packs_read']} pack, "
           f"{vn_int(st.get('verified', 0))} file khớp SHA-256, {vn_num(st['seconds'], 2)} giây")
+    if st.get("errors"):
+        for e in st["errors"][:20]:
+            print(f"  LỖI {e['path']}: {e['error']}", file=sys.stderr)
+        print(f"{vn_int(st['errors_count'])} mục không khôi phục được", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _notify(args, payload):

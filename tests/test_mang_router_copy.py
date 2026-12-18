@@ -1,15 +1,12 @@
 """Sao luu file kieu sao chep, profile mang (them/xoa/ap), router Windows, router MikroTik qua SSH."""
 import os
-import sys
 import time
 
 import pytest
 import requests
 
-from shared import config, database
+from shared import database
 from tests.agent_helpers import agent_api
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "deploy", "demo"))
 
 
 def write(p, data):
@@ -241,7 +238,7 @@ def test_router_windows_ke_hoach_va_so_sanh():
 
 def test_router_mikrotik_qua_web_va_agent(env, monkeypatch):
     import agent.agent as A
-    from mikrotik_gia_lap import FakeMikroTikServer
+    from tests.fake_mikrotik import FakeMikroTikServer
     s = login(env)
     api = agent_api(env)
     with FakeMikroTikServer() as fake:

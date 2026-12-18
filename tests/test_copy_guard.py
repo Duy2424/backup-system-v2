@@ -109,3 +109,40 @@ def test_web_sao_luu_ngay_sau_ransomware_bi_chan_ban_sao_tot_con_nguyen(env, tmp
     assert not list(dest.rglob("*.locked"))
     ev = s.get(f"{env.url}/api/ui/events").json()
     assert any("CỔNG CHẶN BẤT THƯỜNG" in (e.get("title") or "") for e in ev.get("events", []))
+
+
+def test_chay_lai_va_bo_qua_cong_chan_co_ghi_nhat_ky(env, tmp_path):
+    """Thay doi hang loat CO CHU DICH (doi duoi file hang loat): quan tri kiem tra roi bam "Bo qua cong chan lan nay".
+    Chi tac vu sao luu that bai/bi huy moi chay lai duoc; viec bo qua duoc ghi su kien kem ten nguoi bam."""
+    import agent.agent as A
+    s = requests.Session()
+    r = s.post(f"{env.url}/api/ui/login", json={"username": "admin", "password": "admin-pass-123"})
+    s.headers["X-CSRF-Token"] = r.json()["csrf"]
+    api = agent_api(env)
+    src, dest = tmp_path / "DuLieu", tmp_path / "Kho"
+    make_data(src)
+    body = {"components": ["files"], "paths": [str(src)], "dest": str(dest), "copy_mode": "replace"}
+    ok = s.post(f"{env.url}/api/ui/backups", json=body).json()["job"]["id"]
+    A.run_job(api, api.poll())
+    assert s.post(f"{env.url}/api/ui/jobs/{ok}/retry", json={}).status_code == 409  # job thanh cong: khong chay lai
+
+    ransomware(src, canary=False)
+    blocked = s.post(f"{env.url}/api/ui/backups", json=body).json()["job"]["id"]
+    A.run_job(api, api.poll())
+    assert "BẤT THƯỜNG" in database.get_job(blocked)["message"]
+
+    r = s.post(f"{env.url}/api/ui/jobs/{blocked}/retry", json={})  # chay lai thuong: van bi chan
+    assert r.status_code == 201
+    A.run_job(api, api.poll())
+    assert database.get_job(r.json()["job"]["id"])["status"] == "failed"
+
+    r = s.post(f"{env.url}/api/ui/jobs/{blocked}/retry", json={"force": True})
+    assert r.status_code == 201
+    A.run_job(api, api.poll())
+    job = database.get_job(r.json()["job"]["id"])
+    assert job["status"] == "completed", job["message"]
+    assert list((dest / "DuLieu").rglob("*.locked"))
+    ev = s.get(f"{env.url}/api/ui/events").json().get("events", [])
+    assert any("Bỏ qua cổng chặn" in (e.get("title") or "") and "admin" in (e.get("message") or "") for e in ev)
+    assert s.post(f"{env.url}/api/ui/jobs/{blocked}/retry", json=[1]).status_code == 400
+    assert s.post(f"{env.url}/api/ui/jobs/999999/retry", json={}).status_code == 404

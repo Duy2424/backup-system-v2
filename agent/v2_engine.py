@@ -138,7 +138,7 @@ class V2Engine:
         os.makedirs(d, exist_ok=True)
         return d
 
-    def backup(self, paths, components, progress_cb=None, capture_state=None):
+    def backup(self, paths, components, progress_cb=None, capture_state=None, force=False):
         """Tra ve payload backup_done cho server."""
         from agent import system_state
         comps = list(components or config.BACKUP_COMPONENTS)
@@ -156,7 +156,7 @@ class V2Engine:
             if progress_cb:
                 progress_cb(5 + int(90 * done / total) if total else 50, f"v2: {done / 1048576:,.0f}/{total / 1048576:,.0f} MB")
 
-        res = self.repo().backup(sources, progress=progress)
+        res = self.repo().backup(sources, progress=progress, force=force)
         s = res["stats"]
         return {
             "engine": "v2", "filename": PREFIX + res["snapshot_id"], "snapshot_id": res["snapshot_id"],
@@ -192,7 +192,8 @@ class V2Engine:
             st = repo.restore(sid, target, include=incs, base=common_parent(incs), progress=progress, dry_run=dry)
             return {"to_add_or_overwrite": st.get("to_write", 0), "unchanged": 0, "deleted": 0,
                     "system_applied": False, "dry_run": dry, "selected": len(incs), "files": st.get("files", 0),
-                    "bytes": st.get("bytes", 0), "target": os.path.abspath(target)}
+                    "bytes": st.get("bytes", 0), "target": os.path.abspath(target),
+                    "errors": st.get("errors") or [], "errors_count": st.get("errors_count", 0)}
         if params.get("target_dir"):
             st = repo.restore(sid, params["target_dir"], progress=progress) if not dry else {"to_write": 0}
         else:
@@ -214,4 +215,7 @@ class V2Engine:
                 system_state.restore_system_state(state)
                 applied = True
         return {"to_add_or_overwrite": st.get("to_write", 0), "unchanged": st.get("unchanged", 0),
-                "deleted": st.get("deleted", 0), "system_applied": applied, "dry_run": dry}
+                "deleted": st.get("deleted", 0), "system_applied": applied, "dry_run": dry,
+                "errors": st.get("errors") or [], "errors_count": st.get("errors_count", 0),
+                "delete_errors": st.get("delete_errors") or [], "kept_unreadable": st.get("kept_unreadable", 0),
+                "delete_skipped": st.get("delete_skipped")}

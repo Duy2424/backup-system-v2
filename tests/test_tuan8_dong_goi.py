@@ -16,7 +16,7 @@ def run(*args, timeout=120):
 
 
 def test_moi_module_bien_dich_duoc():
-    for pkg in ("core", "kho", "server", "agent", "shared", "bench"):
+    for pkg in ("core", "kho", "server", "agent", "shared", "desktop"):
         assert compileall.compile_dir(str(ROOT / pkg), quiet=1, force=True), pkg
 
 

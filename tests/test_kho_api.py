@@ -1,19 +1,20 @@
 """
 API kho that (kho/app.py) - 4 lenh chinh, khong co lenh xoa, ma loi theo hop dong, Range,
-va dien tap K5 chay thang vao kho that (khong phai stub).
+va dien tap K5 (xoa / ghi de qua API) chay thang vao kho that (khong phai stub).
 """
 import hashlib
+import os
 import threading
 
 import pytest
 import requests
 from werkzeug.serving import make_server
 
-from bench import dien_tap, make_dataset
 from core.errors import IntegrityError, NotFound, RepoError
 from core.repo_http import HttpRepo
 from core.repository import Repository, init_repo
 from kho.app import MAX_IDS, create_app
+from tests import dataset
 from tests.core_helpers import FAST_SCRYPT, PASSWORD, SMALL, file_hashes
 
 
@@ -39,7 +40,7 @@ def kho(tmp_path):
 @pytest.fixture(scope="module")
 def data(tmp_path_factory):
     root = tmp_path_factory.mktemp("d") / "du_lieu"
-    make_dataset.generate(root, "2MB", seed=23)
+    dataset.generate(root, "2MB", seed=23)
     return root
 
 
@@ -137,18 +138,32 @@ def test_ma_loi_gioi_han_va_range(kho, data):
         be.put_pack("d" * 64, b"khong khop")
 
 
-def test_dien_tap_k5_vao_kho_that_moi_lenh_xoa_bi_tu_choi(kho, tmp_path):
-    init_repo(http(kho.url), PASSWORD, scrypt=FAST_SCRYPT)
-    pw = tmp_path / "pw.txt"
-    pw.write_text(PASSWORD, encoding="utf-8")
-    rows = dien_tap.main(["k5", "--repo", kho.url, "--password-file", str(pw), "--size", "1MB", "--pack-mb", "1",
-                          "--retries", "0", "--workdir", str(tmp_path / "w"), "--csv", str(tmp_path / "dt.csv")])
-    *attacks, final = rows
-    assert len(attacks) == 7  # kho that: khong dung toi config / key
-    for r in attacks:
-        assert "ket_qua=TU CHOI" in r["ghi_chu"] or "ket_qua=BO QUA (exists)" in r["ghi_chu"], r
-    assert "chap_nhan=0 nguyen_ven=co snapshot_con=co digest=khop" in final["ghi_chu"]
-    assert "kho=that" in final["ghi_chu"]
+def test_dien_tap_k5_vao_kho_that_moi_lenh_xoa_bi_tu_choi(kho, data, tmp_path):
+    """Co chung chi client (vao duoc API) cung khong xoa / ghi de duoc gi; du lieu nguyen ven, van khoi phuc dung."""
+    be = http(kho.url, retries=0)
+    repo = init_repo(be, PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
+    sid = repo.backup([str(data)])["snapshot_id"]
+    first = next(h for e in repo.load_snapshot(sid)["tree"] for h in e.get("chunks", ()))
+    pid, kid = be.locate_chunks([first])[first], be.list_keys()[0]
+
+    def state():
+        return be.get_pack(pid), be.get_snapshot(sid), be.get_key(kid), be.get_config()
+    before = state()
+    junk = os.urandom(64 * 1024)
+    attacks = [("DELETE", f"/packs/{pid}", None), ("DELETE", f"/snapshots/{sid}", None),
+               ("PUT", f"/packs/{pid}", junk), ("PUT", f"/snapshots/{sid}", junk), ("POST", f"/packs/{pid}", junk),
+               ("PATCH", f"/snapshots/{sid}", junk), ("MOVE", f"/packs/{pid}", None),
+               ("DELETE", f"/keys/{kid}", None), ("DELETE", "/config", None), ("PUT", f"/keys/{kid}", junk),
+               ("PUT", "/config", b'{"format":"gia-mao"}')]
+    for method, path, body in attacks:
+        r = requests.request(method, kho.url + path, data=body, timeout=30)
+        skipped = r.status_code == 200 and (r.json() or {}).get("status") == "exists"  # PUT trung id: bo qua
+        assert r.status_code >= 300 or skipped, (method, path, r.status_code, r.text[:200])
+    assert state() == before
+    assert any(s["id"] == sid for s in be.list_snapshots())
+    out = tmp_path / "ra"
+    Repository.open(http(kho.url), PASSWORD).restore(sid, out)
+    assert file_hashes(out / data.name) == file_hashes(data)
 
 
 def test_ghi_log_subject_chung_chi_client(kho, caplog):

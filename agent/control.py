@@ -69,7 +69,8 @@ def _ips():
 
 def sysinfo():
     from agent import folder_browser
-    from agent.identity import is_elevated, os_name
+    from agent.identity import os_name
+    from shared.fsacl import is_elevated
     disks = []
     for d in folder_browser.get_drives():
         try:

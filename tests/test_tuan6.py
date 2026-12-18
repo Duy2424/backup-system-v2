@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from bench import make_dataset
+from tests import dataset
 from core.anomaly import AnomalyDetected, entropy
 from core.repo_local import LocalRepo
 from tests.core_helpers import new_repo, reopen, write
@@ -13,7 +13,7 @@ from tests.core_helpers import new_repo, reopen, write
 @pytest.fixture()
 def setup(tmp_path):
     root = tmp_path / "du_lieu"
-    make_dataset.generate(root, "6MB", seed=61)
+    dataset.generate(root, "6MB", seed=61)
     write(root / "~bks_canary_dung_sua.txt", "File mồi - không ai được sửa".encode())
     repo = new_repo(tmp_path / "kho")
     repo.backup([str(root)])
@@ -21,7 +21,7 @@ def setup(tmp_path):
 
 
 def text_files(root):
-    return [p for _, p in make_dataset.iter_files(root) if p.suffix in (".txt", ".csv", ".md", ".json", ".ini", ".xml")
+    return [p for _, p in dataset.iter_files(root) if p.suffix in (".txt", ".csv", ".md", ".json", ".ini", ".xml")
             and "canary" not in p.name]
 
 
@@ -36,7 +36,7 @@ def test_entropy():
 
 def test_thay_doi_binh_thuong_khong_bao_dong(setup):
     repo, root, _ = setup
-    make_dataset.mutate(root, 5, seed=61, round_no=1)
+    dataset.mutate(root, 5, seed=61, round_no=1)
     res = repo.backup([str(root)])
     assert res["anomaly"]["alarm"] is False and res["anomaly"]["changed"] > 0
 

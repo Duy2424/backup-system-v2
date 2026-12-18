@@ -12,6 +12,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from core.errors import RepoError  # noqa: E402
 from core.repo_local import MAX_SNAPSHOT  # noqa: E402
 from kho.app import VERSION, create_app  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
@@ -37,7 +38,11 @@ def main(argv=None):
     os.makedirs(kho, exist_ok=True)
     setup_logging("kho", args.log_dir or os.path.join(kho, "logs"))
 
-    app = create_app(kho)
+    try:
+        app = create_app(kho)
+    except RepoError as e:  # dang don kho (prune)
+        log.error("%s", e)
+        return 2
     repo = app.config["kho_repo"]
     idx = repo._load_index()  # dung lai index tu footer + bang ID (pack ghi xong luc sap)
     log.info("KHO v2 %s - thư mục %s: %d pack, %s mẩu, %d snapshot, %s",
@@ -47,14 +52,17 @@ def main(argv=None):
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         log.warning("Đang nghe %s (không chỉ loopback): chỉ làm vậy khi mạng đã được bảo vệ (Tailscale/firewall)", args.host)
     try:
-        from waitress import serve
-    except ImportError:
-        log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
-        app.run(host=args.host, port=args.port, threaded=True)
+        try:
+            from waitress import serve
+        except ImportError:
+            log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
+            app.run(host=args.host, port=args.port, threaded=True)
+            return 0
+        serve(app, host=args.host, port=args.port, threads=args.threads,
+              max_request_body_size=MAX_SNAPSHOT + 2 * 1024 * 1024, channel_timeout=300, ident="backup-kho")
         return 0
-    serve(app, host=args.host, port=args.port, threads=args.threads, max_request_body_size=MAX_SNAPSHOT + 2 * 1024 * 1024,
-          channel_timeout=300, ident="backup-kho")
-    return 0
+    finally:
+        app.config["kho_lock"].release()
 
 
 if __name__ == "__main__":

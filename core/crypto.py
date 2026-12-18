@@ -134,22 +134,49 @@ def make_key_file(keys, password, scrypt=None, host=None, user=None):
     return json.dumps(doc, indent=1).encode("utf-8")
 
 
-def open_key_file(data, password, compress=True):
-    """Mo key file. Sai mat khau -> WrongPassword. Hong file -> RepoError."""
+# gioi han tham so scrypt doc tu key file: key file la du lieu nam trong kho (ai ghi duoc kho deu them duoc) - khong
+# de mot file dat n = 2^30 bat moi may mo kho cap phat hang tram GB / chay hang gio
+SCRYPT_MAX = {"n": 2 ** 20, "r": 32, "p": 16}
+
+
+def _key_doc(data):
+    """Kiem tra khung key file (khong can mat khau). -> (n, r, p, salt, nonce, wrapped). Hong -> RepoError."""
     try:
         doc = json.loads(data.decode("utf-8"))
         kdf, wrap = doc["kdf"], doc["wrap"]
         if doc.get("version") != 1 or kdf.get("name") != "scrypt" or wrap.get("cipher") != "AES-256-GCM":
             raise RepoError("Key file phiên bản/thuật toán không hỗ trợ")
-        kek = _kek(password, _unb64(kdf["salt"]), int(kdf["n"]), int(kdf["r"]), int(kdf["p"]))
-        nonce, wrapped = _unb64(wrap["nonce"]), _unb64(wrap["data"])
-    except (ValueError, KeyError, TypeError) as e:
+        n, r, p = (int(kdf[k]) for k in ("n", "r", "p"))
+        if not (2 <= n <= SCRYPT_MAX["n"] and n & (n - 1) == 0 and 1 <= r <= SCRYPT_MAX["r"]
+                and 1 <= p <= SCRYPT_MAX["p"]):
+            raise ValueError(f"tham số scrypt ngoài giới hạn (n={n}, r={r}, p={p})")
+        salt, nonce, wrapped = _unb64(kdf["salt"]), _unb64(wrap["nonce"]), _unb64(wrap["data"])
+        if not 16 <= len(salt) <= 64 or len(nonce) != NONCE or not TAG < len(wrapped) <= 4096:
+            raise ValueError("kích thước salt / nonce / dữ liệu sai")
+    except RepoError:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as e:
         raise RepoError(f"Key file hỏng: {e}") from None
+    return n, r, p, salt, nonce, wrapped
+
+
+def check_key_file(data):
+    """Dich vu kho goi truoc khi luu: tu choi file khong phai key file (RepoError)."""
+    _key_doc(data)
+
+
+def open_key_file(data, password, compress=True):
+    """Mo key file. Sai mat khau -> WrongPassword. Hong file -> RepoError."""
+    n, r, p, salt, nonce, wrapped = _key_doc(data)
+    kek = _kek(password, salt, n, r, p)
     try:
         inner = json.loads(AESGCM(kek).decrypt(nonce, wrapped, KEYFILE_AAD))
     except InvalidTag:
         raise WrongPassword("Sai mật khẩu") from None
-    return Keys(_unb64(inner["enc_key"]), _unb64(inner["id_key"]), inner["repo_id"], compress=compress)
+    try:
+        return Keys(_unb64(inner["enc_key"]), _unb64(inner["id_key"]), inner["repo_id"], compress=compress)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise RepoError(f"Key file hỏng: {e}") from None
 
 
 def key_id(data):

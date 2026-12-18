@@ -182,12 +182,6 @@ def _completed(backups):
                   key=lambda b: str(b.get("created_at") or ""), reverse=True)  # moi nhat truoc
 
 
-def _last_backup_failed(user_id, agent_id=None):
-    """Lan SAO LUU gan nhat (khong tinh job khac) cua tai khoan / cua mot may co that bai khong."""
-    overall, per = database.last_backup_outcomes(user_id)
-    return overall if agent_id is None else per.get(agent_id, False)
-
-
 # so ban sao luu gan nhat dung de tinh RPO tung may: du de moi may (ke ca hang tram may) deu co ban moi nhat
 def _recent_window(n_agents):
     return max(300, 3 * n_agents)

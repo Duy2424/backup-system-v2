@@ -53,7 +53,8 @@ class ServerApi:
 
     def __init__(self, url, identity=None):
         """identity: agent.identity.Identity - moi yeu cau xac thuc bang khoa rieng cua may (chua dang ky: khong co)."""
-        from agent.identity import is_elevated, os_name
+        from agent.identity import os_name
+        from shared.fsacl import is_elevated
         self.url = url.rstrip("/")
         self.identity = identity
         self.s = requests.Session()
@@ -218,7 +219,8 @@ def _legacy_backup(api, job, rep):
     if config.ENGINE == "v2":
         from core.anomaly import AnomalyDetected
         try:
-            payload = v2_engine().backup(params.get("paths"), params.get("components"), progress_cb=rep)
+            payload = v2_engine().backup(params.get("paths"), params.get("components"), progress_cb=rep,
+                                         force=params.get("force") is True)
         except AnomalyDetected as e:
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không gửi gì lên kho: {'; '.join(e.report['reasons'])}") from None
         api.backup_done(job["id"], payload)
@@ -261,7 +263,7 @@ def handle_backup(api, job):
         from core.anomaly import AnomalyDetected
         rep(1, "Kiểm tra dấu hiệu bất thường (file mồi, file bị mã hoá)…")
         try:
-            _, guard_entries = copy_guard.check(params.get("paths") or [])
+            _, guard_entries = copy_guard.check(params.get("paths") or [], force=params.get("force") is True)
         except AnomalyDetected as e:
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không chép gì ra nơi lưu: {'; '.join(e.report['reasons'])}") from None
         t0 = time.perf_counter()
@@ -285,7 +287,7 @@ def handle_backup(api, job):
     if config.ENGINE == "v2":
         from core.anomaly import AnomalyDetected
         try:
-            payload = v2_engine().backup(None, sys_comps, progress_cb=rep_sys)
+            payload = v2_engine().backup(None, sys_comps, progress_cb=rep_sys, force=params.get("force") is True)
         except AnomalyDetected as e:
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không gửi gì lên kho: {'; '.join(e.report['reasons'])}") from None
         api.backup_done(job["id"], payload)
@@ -317,6 +319,7 @@ def handle_restore(api, job):
         return _restore_copy(params, rep)
     if is_v2_name(params["filename"]):
         r = v2_engine().restore(params["filename"], params, progress_cb=rep)
+        _raise_file_errors(r, r.get("files", r.get("to_add_or_overwrite", 0)))
         if r.get("selected"):
             if r["dry_run"]:
                 return f"Chạy thử tải về: {vn_int(r['to_add_or_overwrite'])} file sẽ được ghi vào {r['target']}"
@@ -324,7 +327,8 @@ def handle_restore(api, job):
                     f"đã chọn, vào {r['target']}")
         head = "Chạy thử" if r["dry_run"] else "Khôi phục v2 xong"
         return (f"{head}: ghi {vn_int(r['to_add_or_overwrite'])}, giữ nguyên {vn_int(r['unchanged'])}, "
-                f"xoá {vn_int(r['deleted'])}" + ("; đã áp cấu hình hệ thống" if r["system_applied"] else ""))
+                f"xoá {vn_int(r['deleted'])}" + ("; đã áp cấu hình hệ thống" if r["system_applied"] else "")
+                + _restore_notes(r))
 
     def progress(p, m):
         rep(p, m)
@@ -346,6 +350,24 @@ def handle_restore(api, job):
     return msg
 
 
+def _raise_file_errors(r, done):
+    """Mot vai file khong ghi duoc (dang mo / het quyen): cac file khac da khoi phuc xong, job bao THAT BAI kem ten."""
+    if r.get("errors_count"):
+        sample = "; ".join(f"{e['path']}: {e['error']}" for e in r["errors"][:3])
+        raise RuntimeError(f"Đã khôi phục {vn_int(done)} mục nhưng {vn_int(r['errors_count'])} file lỗi - {sample}")
+
+
+def _restore_notes(r):
+    notes = ""
+    if r.get("delete_errors"):
+        notes += f"; {vn_int(len(r['delete_errors']))} file thừa không xoá được (đang mở?)"
+    if r.get("kept_unreadable"):
+        notes += f"; giữ {vn_int(r['kept_unreadable'])} file lúc sao lưu không đọc được"
+    if r.get("delete_skipped"):
+        notes += f"; {r['delete_skipped']}"
+    return notes
+
+
 def _restore_copy(params, rep):
     """Ban sao luu kieu sao chep: chep nguoc tu noi luu ve vi tri goc (hoac thu muc khac)."""
     items = params.get("copy_items") or []
@@ -356,12 +378,13 @@ def _restore_copy(params, rep):
                                  progress_cb=rep)
     if len(s["missing"]) == len(items):
         raise FileNotFoundError("Không còn bản sao nào ở nơi lưu: " + ", ".join(s["missing"][:3]))
+    _raise_file_errors(s, s["to_add"] + s["to_overwrite"])
     head = "Chạy thử" if params.get("dry_run") else "Khôi phục xong"
     msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
            f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, giữ nguyên {s['unchanged']}")
     if s["missing"]:
         msg += f"; không tìm thấy bản sao: {', '.join(s['missing'][:3])}"
-    return msg
+    return msg + _restore_notes(s)
 
 
 # --- mang: profile + router
@@ -653,6 +676,9 @@ def main_loop():
             continue
         except requests.RequestException as e:
             log.warning("Mất kết nối server: %s", e)
+            backoff = min(backoff * 2, 60)
+        except Exception:  # noqa: BLE001 - tra loi la (proxy tra HTML, JSON hong...) khong duoc lam chet agent
+            log.exception("Lỗi không mong đợi khi hỏi việc - thử lại sau %s giây", backoff)
             backoff = min(backoff * 2, 60)
         time.sleep(backoff)
 

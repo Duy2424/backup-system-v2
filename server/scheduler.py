@@ -106,8 +106,24 @@ def job_params(s):
     return p
 
 
+def _next_after_due(s, now):
+    """Lich "moi N gio": moc ke tiep tinh tu moc DA HEN (khong tu luc vong quet 30 giay chay toi) - neu khong moi lan
+    tre them toi 30 giay, lich moi gio troi ~6 phut/ngay. Server tat lau (qua nhieu moc) -> tinh lai tu bay gio."""
+    if (s.get("schedule_type") or "").lower() != "hourly" or not s.get("next_run"):
+        return None
+    try:
+        due = datetime.fromisoformat(s["next_run"]).replace(tzinfo=None)
+        step = timedelta(hours=max(1, int(s.get("interval_hours") or 1)))
+    except (TypeError, ValueError):
+        return None
+    if not due <= now < due + step:
+        return None
+    return due + step
+
+
 def _mark_run(s, now):
-    nxt = compute_next_run(s["schedule_type"], s["interval_hours"], s["time_of_day"], s["day_of_week"], frm=now)
+    nxt = _next_after_due(s, now) or compute_next_run(s["schedule_type"], s["interval_hours"], s["time_of_day"],
+                                                      s["day_of_week"], frm=now)
     with database.get_db() as conn:
         conn.execute("UPDATE schedules SET last_run=?, next_run=? WHERE id=?",
                      (now.isoformat(timespec="seconds"), nxt.isoformat(timespec="seconds"), s["id"]))

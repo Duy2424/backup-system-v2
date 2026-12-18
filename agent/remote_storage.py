@@ -67,8 +67,3 @@ class RemoteStorageClient:
             raise StorageError(f"Tai ve loi {r.status_code}: {text}")
         r.raw.decode_content = False
         return r
-
-    def list_files(self):
-        r = self.session.get(self._url("/api/storage/backups"), timeout=30)
-        r.raise_for_status()
-        return r.json()

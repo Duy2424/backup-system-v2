@@ -169,9 +169,15 @@ class Sender(threading.Thread):
             except queue.Empty:
                 break
         db = str(config.DB_PATH)  # su kien cua CSDL khac (chi xay ra khi test doi CSDL) -> bo
-        return [(ev, buttons) for ev, buttons, path in items if path == db]
+        return db, [(ev, buttons) for ev, buttons, path in items if path == db]
 
-    def flush(self, items):
+    @staticmethod
+    def _db_moved(db):
+        return db is not None and str(config.DB_PATH) != db
+
+    def flush(self, items, db=None):
+        """db: CSDL cua cac su kien. Gui cham (GAP giay / tin) nen xet lai ngay truoc moi lan gui: CSDL da doi (chi
+        xay ra trong test) -> bo phan con lai, khong doc cai dat Telegram tu CSDL khac."""
         if len(items) <= self.BURST:
             each, rest = items, []
         else:
@@ -180,12 +186,16 @@ class Sender(threading.Thread):
             rest = [x[0] for x in items if x not in each]
         for ev, buttons in each:
             self._pace()
+            if self._db_moved(db):
+                return
             try:
                 self._send(ev, buttons)
             except Exception:  # noqa: BLE001 - luong gui khong duoc chet
                 log.exception("Gửi Telegram lỗi")
         if rest:
             self._pace()
+            if self._db_moved(db):
+                return
             try:
                 self._digest(rest)
             except Exception:  # noqa: BLE001
@@ -193,9 +203,9 @@ class Sender(threading.Thread):
 
     def run(self):
         while True:
-            items = self.drain()
+            db, items = self.drain()
             if items:
-                self.flush(items)
+                self.flush(items, db)
 
 
 _sender = None
@@ -349,6 +359,13 @@ class TelegramPoller(threading.Thread):
     def handle(self, update, token):
         cq = update.get("callback_query")
         if cq:
+            chat = (cq.get("message") or {}).get("chat") or {}
+            allowed = str(settings().get("chat_id") or "").strip()
+            if not allowed or (str(chat.get("id")) != allowed
+                               and f"@{chat.get('username') or ''}".lower() != allowed.lower()):
+                # nut bam tu chat khac (bot bi them vao nhom la): khong cho xac nhan su kien
+                telegram("answerCallbackQuery", token, callback_query_id=cq["id"], text="Không có quyền")
+                return
             m = re.fullmatch(r"ack:(\d+):(binh_thuong|su_co)", str(cq.get("data") or ""))
             who = (cq.get("from") or {}).get("first_name") or (cq.get("from") or {}).get("username") or "Telegram"
             if not m or not database.get_event(int(m.group(1))):

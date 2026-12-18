@@ -59,8 +59,9 @@ def _without_baseline(entries, t):
             "examples": locked[:10], "baseline": False}
 
 
-def check(sources, thresholds=None):
-    """Quet nguon, so voi moc. Tra ve (bao_cao, entries). Nem anomaly.AnomalyDetected neu bat thuong."""
+def check(sources, thresholds=None, force=False):
+    """Quet nguon, so voi moc. Tra ve (bao_cao, entries). Nem anomaly.AnomalyDetected neu bat thuong
+    (force: quan tri da xac nhan thay doi la co chu dich - van chep, moc moi duoc luu sau lan chep nay)."""
     t = dict(anomaly.DEFAULT, **(thresholds or {}))
     entries = _scan(sources)
     base = load_baseline(sources)
@@ -69,6 +70,6 @@ def check(sources, thresholds=None):
     else:
         report = anomaly.assess(entries, base, FileCache(base.get("tree", [])), t)
         report["baseline"] = True
-    if report["alarm"]:
+    if report["alarm"] and not force:
         raise anomaly.AnomalyDetected(report)
     return report, entries
