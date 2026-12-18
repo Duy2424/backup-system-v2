@@ -144,25 +144,6 @@ def create_app(start_scheduler=False):
 
     register_blueprints(app)
 
-    # --- kho v2: trang thai + viec cho agent
-    @app.get("/api/ui/kho")
-    @ui_auth()
-    def ui_kho():
-        return jsonify({"kho": monitor.kho_stats(force=request.args.get("refresh") == "1"),
-                        "dedup": monitor.dedup(database.list_backups(g.user["id"], 300)), "rpo_hours": config.RPO_HOURS})
-
-    @app.post("/api/ui/kho/verify")
-    @ui_auth()
-    def ui_kho_verify():
-        d = _json_obj()
-        return _new_job("verify", {"sample": _int(d.get("sample") or 20, 20, 1, 500)}, _target_agent(d))
-
-    @app.post("/api/ui/kho/check")
-    @ui_auth()
-    def ui_kho_check():
-        d = _json_obj()
-        return _new_job("check", {"full": bool(d.get("full"))}, _target_agent(d))
-
     # --- lich
     def _own_schedule(sid):
         s = scheduler.get_schedule(sid)
