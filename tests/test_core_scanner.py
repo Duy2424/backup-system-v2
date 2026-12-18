@@ -5,7 +5,7 @@ from core.scanner import FileCache, make_matcher, scan
 from tests.core_helpers import write
 
 
-def test_quet_loc_thu_muc_rong_va_thu_tu(tmp_path):
+def test_scan_filters_empty_dirs_and_order(tmp_path):
     r = tmp_path / "goc"
     write(r / "b.txt", b"b")
     write(r / "a" / "Báo cáo.docx", b"x")
@@ -20,14 +20,14 @@ def test_quet_loc_thu_muc_rong_va_thu_tu(tmp_path):
     assert "goc/contract.docx" not in got2
 
 
-def test_duong_dan_dai_hon_260(tmp_path):
+def test_paths_longer_than_260(tmp_path):
     deep = tmp_path / "goc" / "/".join(["thu_muc_rat_dai_" + str(i) for i in range(16)])
     write(deep / "f.txt", b"sau")
     files = [e for e in scan([str(tmp_path / "goc")]) if e.type == "file"]
     assert len(files) == 1 and len(files[0].abs) > 260 and files[0].size == 3
 
 
-def test_cache_theo_size_va_mtime(tmp_path):
+def test_cache_by_size_and_mtime(tmp_path):
     r = tmp_path / "g"
     write(r / "f.txt", b"abc")
     e = next(x for x in scan([str(r)]) if x.type == "file")

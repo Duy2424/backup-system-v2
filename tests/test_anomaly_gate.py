@@ -34,14 +34,14 @@ def test_entropy():
     assert entropy("Báo cáo doanh thu tháng".encode() * 100) < 5
 
 
-def test_thay_doi_binh_thuong_khong_bao_dong(setup):
+def test_normal_changes_raise_no_alarm(setup):
     repo, root, _ = setup
     dataset.mutate(root, 5, seed=61, round_no=1)
     res = repo.backup([str(root)])
     assert res["anomaly"]["alarm"] is False and res["anomaly"]["changed"] > 0
 
 
-def test_ransomware_ma_hoa_file_bi_chan_truoc_khi_gui(setup):
+def test_ransomware_encryption_blocked_before_upload(setup):
     repo, root, tmp = setup
     files = text_files(root)
     rng = random.Random(1)
@@ -56,14 +56,14 @@ def test_ransomware_ma_hoa_file_bi_chan_truoc_khi_gui(setup):
     assert repo.backup([str(root)], force=True)["anomaly"]["alarm"]  # --force van chay (co danh dau)
 
 
-def test_file_moi_bi_sua_bao_dong_ngay(setup):
+def test_modified_canary_alarms_immediately(setup):
     repo, root, tmp = setup
     (root / "~bks_canary_dung_sua.txt").write_bytes(b"da bi ma hoa")
     with pytest.raises(AnomalyDetected, match="file mồi"):
         repo.backup([str(root)])
 
 
-def test_duoi_file_ransomware(setup):
+def test_ransomware_file_extensions(setup):
     repo, root, _ = setup
     for p in text_files(root):
         p.rename(p.with_name(p.name + ".locked"))
@@ -71,7 +71,7 @@ def test_duoi_file_ransomware(setup):
         repo.backup([str(root)])
 
 
-def test_khoi_phuc_thu_ok_va_phat_hien_pack_hong(setup):
+def test_restore_test_passes_and_detects_damaged_pack(setup):
     repo, root, tmp = setup
     rep = repo.verify_restore(sample=10, seed=3, workdir=tmp)
     assert rep["result"] == "OK" and rep["ok"] == rep["checked"] == 10

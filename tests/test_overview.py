@@ -37,7 +37,7 @@ def v2_backup(uid, host, hours_ago, files=100, nbytes=50_000_000, uploaded=40_00
 
 
 # --- rpo
-def test_rpo_xanh_vang_do():
+def test_rpo_green_yellow_red():
     now = datetime(2026, 11, 14, 10, 0).astimezone()
     at = lambda h: (now - timedelta(hours=h)).isoformat()  # noqa: E731
     assert monitor.rpo_status(None, now, 24)["status"] == "do"
@@ -51,7 +51,7 @@ def test_rpo_xanh_vang_do():
     assert "Chưa có" in monitor.rpo_status(None, now)["message"]
 
 
-def test_ti_le_khu_trung_lap():
+def test_dedup_ratio():
     st = lambda b, u: json.dumps({"engine": "v2", "bytes": b, "bytes_uploaded": u})  # noqa: E731
     backups = [{"status": "completed", "stats": st(500, 500), "size": 500},
                {"status": "completed", "stats": st(500, 40), "size": 40},
@@ -65,7 +65,7 @@ def test_ti_le_khu_trung_lap():
 
 
 # --- kho
-def test_kho_stats_doc_thu_muc(tmp_path, monkeypatch):
+def test_kho_stats_from_directory(tmp_path, monkeypatch):
     repo = new_repo(tmp_path / "kho")
     write(tmp_path / "d" / "a.bin", os.urandom(20_000))
     repo.backup([str(tmp_path / "d")])
@@ -75,14 +75,14 @@ def test_kho_stats_doc_thu_muc(tmp_path, monkeypatch):
     assert k["packs"] == 1 and k["snapshots"] == 1 and k["bytes_on_disk"] > 20_000 and k["disk"]["free"] > 0
 
 
-def test_kho_stats_url_khong_ket_noi(monkeypatch):
+def test_kho_stats_unreachable_url(monkeypatch):
     monkeypatch.setattr(config, "KHO_DIR", "")
     monkeypatch.setattr(config, "KHO_URL", "http://127.0.0.1:9")
     k = monitor.kho_stats(force=True)
     assert k["source"] == "url" and k["reachable"] is False and "error" in k
 
 
-def test_kho_stats_qua_api_kho_that(tmp_path, monkeypatch):
+def test_kho_stats_via_real_kho_api(tmp_path, monkeypatch):
     import threading
     from werkzeug.serving import make_server
     from kho.app import create_app
@@ -98,7 +98,7 @@ def test_kho_stats_qua_api_kho_that(tmp_path, monkeypatch):
 
 
 # --- API tong quan + su kien
-def test_tong_quan_co_rpo_may_snapshot_dedup_su_kien(env, monkeypatch):
+def test_overview_has_rpo_machines_snapshots_dedup_events(env, monkeypatch):
     monkeypatch.setattr(config, "KHO_DIR", "")
     monkeypatch.setattr(config, "KHO_URL", "")
     uid = env.admin["id"]
@@ -133,7 +133,7 @@ def test_tong_quan_co_rpo_may_snapshot_dedup_su_kien(env, monkeypatch):
     assert s.post(f"{env.url}/api/ui/events/99999/ack", json={"verdict": "su_co"}).status_code == 404
 
 
-def test_tong_quan_chua_co_gi_thi_rpo_do(env, monkeypatch):
+def test_empty_overview_rpo_is_red(env, monkeypatch):
     monkeypatch.setattr(config, "KHO_URL", "")
     s = login(env)
     v2 = s.get(f"{env.url}/api/ui/overview").json()["v2"]
@@ -143,7 +143,7 @@ def test_tong_quan_chua_co_gi_thi_rpo_do(env, monkeypatch):
 
 
 # --- job verify / check qua web, agent chay v2
-def test_khoi_phuc_thu_va_kiem_tra_kho_tu_web(env, tmp_path, monkeypatch):
+def test_restore_test_and_repo_check_from_web(env, tmp_path, monkeypatch):
     import agent.agent as A
     from server import notify
     monkeypatch.setattr(notify, "SYNC", True)
@@ -191,7 +191,7 @@ def test_khoi_phuc_thu_va_kiem_tra_kho_tu_web(env, tmp_path, monkeypatch):
     assert ev["kind"] == "kho" and ev["level"] == "err" and database.count_open_alerts(uid) == 1
 
 
-def test_lich_khoi_phuc_thu_hang_tuan(env):
+def test_weekly_restore_test_schedule(env):
     s = login(env)
     r = s.post(f"{env.url}/api/ui/schedules", json={"name": "Khôi phục thử CN", "schedule_type": "weekly",
                                                    "time_of_day": "03:00", "day_of_week": 6, "job_type": "verify"})
@@ -209,7 +209,7 @@ def test_lich_khoi_phuc_thu_hang_tuan(env):
     assert r.json()["schedule"]["job_type"] == "backup"
 
 
-def test_lich_moi_n_gio_khong_troi_theo_vong_quet(env):
+def test_every_n_hours_schedule_does_not_drift(env):
     """Vong quet 30 giay toi tre vai chuc giay: moc ke tiep van tinh tu moc da hen, khong troi dan."""
     sid = scheduler.create_schedule(env.admin["id"], "Moi 4 gio", "hourly", 4, "02:00", 0, ["C:/x"], ["files"])
     due = datetime(2026, 12, 1, 8, 0, 0)

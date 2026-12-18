@@ -7,7 +7,7 @@ from agent import netplan, winexec
 
 
 @pytest.fixture(autouse=True)
-def khong_chay_lenh_that(monkeypatch):
+def no_real_commands(monkeypatch):
     def boom(*a, **k):
         raise AssertionError(f"Lenh that bi goi trong test: {a}")
     monkeypatch.setattr(subprocess, "run", boom)
@@ -38,7 +38,7 @@ MAY_MOI = {
 }
 
 
-def test_ghep_theo_mac_roi_ten_roi_chi_dinh():
+def test_match_by_mac_then_name_then_explicit():
     m = netplan.match_adapters(MAY_CU["adapters"], MAY_MOI["adapters"])
     assert [(b["name"], c and c["name"], how) for b, c, how in m] == [
         ("Ethernet0", None, None), ("LAN Kho", "Ethernet 2", "MAC")]
@@ -46,7 +46,7 @@ def test_ghep_theo_mac_roi_ten_roi_chi_dinh():
     assert m2[0][1]["name"] == "Ethernet 3" and m2[0][2] == "chỉ định"
 
 
-def test_ke_hoach_dung_ten_card_moi_va_khong_cham_vao_may():
+def test_plan_uses_new_adapter_names_and_touches_nothing():
     steps, warns = netplan.build_plan(MAY_CU, MAY_MOI, {"Ethernet0": "Ethernet 3"})
     kinds = [s.kind for s in steps]
     assert kinds[:2] == ["adapter", "adapter"] and "firewall" in kinds and "route" in kinds and "shares" in kinds
@@ -63,13 +63,13 @@ def test_ke_hoach_dung_ten_card_moi_va_khong_cham_vao_may():
     assert "ghép theo chỉ định" in text and "ghép theo MAC" in text
 
 
-def test_card_khong_ghep_duoc_bao_canh_bao_va_loc_thanh_phan():
+def test_unmatched_adapter_warns_and_filters_components():
     steps, warns = netplan.build_plan(MAY_CU, MAY_MOI, only=["ipv4"])
     assert {s.kind for s in steps} == {"adapter"} and len(steps) == 1
     assert warns and "Ethernet0" in warns[0] and "--map" in warns[0]
 
 
-def test_gia_tri_doc_hai_bi_chan():
+def test_malicious_values_are_blocked():
     xau = {"adapters": [card('X" & del C:\\*', "00-0C-29-AA-BB-02", "10.0.0.5")]}
     steps, _ = netplan.build_plan(xau, {"adapters": [card("Ethernet 2", "00-0C-29-AA-BB-02", "10.0.0.6")]})
     # ten card dung ten moi (an toan); gia tri doc hai o IP thi bi safe_arg chan khi xem truoc

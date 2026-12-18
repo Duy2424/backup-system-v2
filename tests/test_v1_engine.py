@@ -30,7 +30,7 @@ def tree_hashes(root):
 # --- ma hoa
 
 @pytest.mark.parametrize("size", [0, 1, eu.SEG_SIZE - 1, eu.SEG_SIZE, eu.SEG_SIZE + 1, 3 * eu.SEG_SIZE + 7])
-def test_bkp2_khu_hoi(tmp_path, size):
+def test_bkp2_roundtrip(tmp_path, size):
     src, enc, dec = tmp_path / "a", tmp_path / "a.bkup", tmp_path / "a.out"
     src.write_bytes(os.urandom(size))
     eu.encrypt_file(src, enc, "khoa-thu")
@@ -39,7 +39,7 @@ def test_bkp2_khu_hoi(tmp_path, size):
     assert dec.read_bytes() == src.read_bytes()
 
 
-def test_bkp2_sua_1_byte_cat_cut_sai_khoa_deu_bi_tu_choi(tmp_path):
+def test_bkp2_rejects_flipped_byte_truncation_and_wrong_key(tmp_path):
     src, enc = tmp_path / "a", tmp_path / "a.bkup"
     src.write_bytes(os.urandom(3 * eu.SEG_SIZE + 100))
     eu.encrypt_file(src, enc, "k")
@@ -57,7 +57,7 @@ def test_bkp2_sua_1_byte_cat_cut_sai_khoa_deu_bi_tu_choi(tmp_path):
         eu.decrypt_file(enc, tmp_path / "x", "khoa-sai")
 
 
-def test_doc_duoc_dinh_dang_cu_cbc(tmp_path):
+def test_reads_legacy_cbc_format(tmp_path):
     src, enc, dec = tmp_path / "a", tmp_path / "a.bkup", tmp_path / "b"
     src.write_bytes(os.urandom(2 * eu.SEG_SIZE + 33))
     eu.encrypt_file_legacy(src, enc, "k")
@@ -68,7 +68,7 @@ def test_doc_duoc_dinh_dang_cu_cbc(tmp_path):
 
 # --- loc file
 
-def test_bo_loc_khong_con_khop_chuoi_con(tmp_path):
+def test_filters_no_longer_match_substrings(tmp_path):
     for rel in ["contract.docx", "backup.txt", "answer.txt", "Thumbs.db", "~$baocao.docx", "x.tmp",
                 "__pycache__/a.pyc", "Temp/b.txt", "ok/Báo cáo.docx", ".git/HEAD", "AppData/Local/Temp/c.txt",
                 "AppData/Local/Packages/p.dat", "KhoHang/Packages/don.xlsx"]:
@@ -111,7 +111,7 @@ def long_hashes(root):
     return out
 
 
-def test_backup_restore_qua_http(env):
+def test_backup_restore_over_http(env):
     from agent import backup_logic, restore_logic
     u = agent_user(env)  # file .bkup gui / tai bang khoa rieng cua may (nhu job["_user"] agent nhan duoc)
     data = env.tmp / "du_lieu"
@@ -150,7 +150,7 @@ def test_backup_restore_qua_http(env):
     assert not os.listdir(config.RESTORE_TEMP_DIR)
 
 
-def test_file_backup_bi_sua_thi_khong_khoi_phuc(env):
+def test_tampered_backup_file_is_not_restored(env):
     from agent import backup_logic, restore_logic
     u = agent_user(env)
     data = env.tmp / "d"
@@ -167,7 +167,7 @@ def test_file_backup_bi_sua_thi_khong_khoi_phuc(env):
     assert (data / "a.bin").read_bytes() == b"hien tai"  # khong ghi du lieu sai
 
 
-def test_khoi_phuc_ban_backup_cu_cua_v1(env, tmp_path):
+def test_restores_old_v1_backups(env, tmp_path):
     from agent import restore_logic
     u = agent_user(env)
     src = tmp_path / "goc"
@@ -192,7 +192,7 @@ def test_khoi_phuc_ban_backup_cu_cua_v1(env, tmp_path):
     assert (out / "goc" / "a.txt").read_text() == "du lieu v1"
 
 
-def test_huy_giua_chung_khong_de_lai_file_do_dang(env):
+def test_cancel_midway_leaves_no_partial_files(env):
     from agent import backup_logic
     u = agent_user(env)
     data = env.tmp / "d"
@@ -226,7 +226,7 @@ def login(client, user="admin", pw="admin-pass-123"):
 FILES_JOB = {"components": ["files"], "paths": ["C:/Data"], "dest": "E:/Backup"}  # file: bat buoc nguon + noi luu
 
 
-def test_dang_nhap_csrf_va_header_bao_mat(env):
+def test_login_csrf_and_security_headers(env):
     c = env.app.test_client()
     assert login(c, pw="sai").status_code == 401
     r = login(c)
@@ -242,14 +242,14 @@ def test_dang_nhap_csrf_va_header_bao_mat(env):
     assert r2.status_code == 409 and r2.get_json()["error"] == "duplicate"
 
 
-def test_khoa_ip_sau_5_lan_sai(env):
+def test_ip_locked_after_5_failures(env):
     c = env.app.test_client()
     for _ in range(5):
         login(c, pw="sai")
     assert login(c).status_code == 429
 
 
-def test_mat_khau_kieu_cu_van_dang_nhap_va_tu_nang_cap(env):
+def test_legacy_password_hash_logs_in_and_upgrades(env):
     import hashlib as hl
     legacy = "abc$" + hl.sha256(b"abcmatkhau-cu").hexdigest()
     uid = database.create_user("cu", "tam-thoi-123")
@@ -259,7 +259,7 @@ def test_mat_khau_kieu_cu_van_dang_nhap_va_tu_nang_cap(env):
     assert database.get_user_by_id(uid)["password"].startswith("scrypt$")
 
 
-def test_agent_chi_lay_duoc_job_cua_minh(env):
+def test_agent_only_gets_its_own_jobs(env):
     c = env.app.test_client()
     b_id = database.create_user("user_khac", "mat-khau-khac-123")
     b = database.get_user_by_id(b_id)
@@ -282,7 +282,7 @@ def test_agent_chi_lay_duoc_job_cua_minh(env):
         assert r.status_code == 401 and r.get_json()["error"] == "agent_unauthorized"
 
 
-def test_kho_chi_cho_them(env):
+def test_kho_is_append_only(env):
     c = env.app.test_client()
     h, _ = enroll(env.url, env.admin, "MAY-KHO")
     assert c.put("/api/storage/backups/a.bkup", data=b"abc", headers={"X-Auth-Token": env.admin["token"]}).status_code == 401
@@ -294,7 +294,7 @@ def test_kho_chi_cho_them(env):
     assert c.get("/api/storage/backups/a.bkup", headers=h).data == b"abc"
 
 
-def test_lich_tinh_moc_ke_tiep():
+def test_schedule_next_run():
     from server.scheduler import compute_next_run
     now = datetime(2026, 10, 14, 10, 0)  # thu Tu
     assert compute_next_run("daily", 24, "02:00", 0, now) == datetime(2026, 10, 15, 2, 0)
@@ -303,7 +303,7 @@ def test_lich_tinh_moc_ke_tiep():
     assert compute_next_run("hourly", 6, None, 0, now) == datetime(2026, 10, 14, 16, 0)
 
 
-def test_bo_dem_dang_nhap_sai_khong_phinh_mai():
+def test_login_failure_tracker_is_bounded():
     from server.server import LoginLimiter
     lim = LoginLimiter(max_fails=2, lock_seconds=60)
     lim.MAX_TRACKED = 100

@@ -5,7 +5,7 @@ import requests
 
 from server import monitor, notify
 from shared import database
-from tests.test_tuan4_tong_quan import login, v2_backup
+from tests.test_overview import login, v2_backup
 
 
 @pytest.fixture()
@@ -27,7 +27,7 @@ def fake_tg(env, monkeypatch):
     return calls
 
 
-def test_dinh_dang_tin_va_nut():
+def test_message_format_and_buttons():
     ev = {"id": 7, "level": "err", "title": "Sao lưu <THẤT BẠI>", "message": "Lỗi & dừng", "created_at": "2026-11-14T10:05:00+07:00",
           "ack": None}
     t = notify.format_event(ev)
@@ -38,7 +38,7 @@ def test_dinh_dang_tin_va_nut():
     assert [b["callback_data"] for b in kb] == ["ack:7:binh_thuong", "ack:7:su_co"]
 
 
-def test_notify_ghi_su_kien_va_gui_telegram(fake_tg, env):
+def test_notify_records_event_and_sends_telegram(fake_tg, env):
     uid = env.admin["id"]
     ev = notify.notify("backup", "Sao lưu THẤT BẠI · PC", "Lỗi đọc file", "err", uid)
     assert database.get_event(ev["id"])["telegram_msg_id"] == 101
@@ -58,7 +58,7 @@ def test_notify_ghi_su_kien_va_gui_telegram(fake_tg, env):
     assert len(fake_tg) == n + 1 and "tắt" in notify.last_error()
 
 
-def test_bam_nut_tren_telegram_xac_nhan_su_kien(fake_tg, env):
+def test_telegram_button_acknowledges_event(fake_tg, env):
     uid = env.admin["id"]
     ev = notify.notify("anomaly", "CỔNG CHẶN BẤT THƯỜNG", "80% file đổi", "err", uid)
     poller = notify.TelegramPoller()
@@ -83,7 +83,7 @@ def test_bam_nut_tren_telegram_xac_nhan_su_kien(fake_tg, env):
     assert database.get_setting("telegram_chat_id") == "555"  # khong tu dong doi chat id
 
 
-def test_xac_nhan_tren_web_sua_tin_telegram(fake_tg, env):
+def test_web_acknowledge_edits_telegram_message(fake_tg, env):
     uid = env.admin["id"]
     ev = notify.notify("rpo", "RPO ĐỎ", "quá hạn", "err", uid)
     s = login(env)
@@ -93,7 +93,7 @@ def test_xac_nhan_tren_web_sua_tin_telegram(fake_tg, env):
     assert "Đã xác nhận: <b>Bình thường</b> (admin" in fake_tg[-1][2]["text"]
 
 
-def test_su_kien_tu_job(env):
+def test_events_from_jobs(env):
     uid = env.admin["id"]
     ev = notify.job_finished({"job_type": "backup", "status": "completed", "message": "Sao lưu v2 xong: 10 file"}, "PC", uid)
     assert (ev["kind"], ev["level"], ev["title"]) == ("backup", "ok", "Sao lưu xong · PC")
@@ -108,7 +108,7 @@ def test_su_kien_tu_job(env):
     assert ev["kind"] == "restore" and ev["level"] == "ok"
 
 
-def test_webhook_notify_tu_cli(env):
+def test_notify_webhook_from_cli(env):
     uid, tok = env.admin["id"], env.admin["token"]
     rep = {"type": "verify", "result": "OK", "snapshot": "ab12" * 16, "snapshot_time": "2026-11-14T02:00:00", "host": "PC",
            "checked": 30, "ok": 30, "failed": [], "bytes": 52_428_800, "seconds": 3.4}
@@ -131,7 +131,7 @@ def test_webhook_notify_tu_cli(env):
     assert database.count_open_alerts(uid) == 2
 
 
-def test_cai_dat_telegram_tren_web(fake_tg, env):
+def test_telegram_settings_on_web(fake_tg, env):
     database.set_setting("telegram_token", None)
     database.set_setting("telegram_chat_id", None)
     s = login(env)
@@ -152,7 +152,7 @@ def test_cai_dat_telegram_tren_web(fake_tg, env):
     assert u.get(f"{env.url}/api/ui/settings/telegram").status_code == 403
 
 
-def test_rpo_monitor_bao_khi_doi_mau(fake_tg, env):
+def test_rpo_monitor_alerts_on_color_change(fake_tg, env):
     uid = env.admin["id"]
     mon = monitor.RpoMonitor(notify.notify, interval=9999)
     mon.tick()  # chua co ban nao -> do

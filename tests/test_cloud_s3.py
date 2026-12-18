@@ -61,7 +61,7 @@ def _kho_files(kho):
     return out
 
 
-def test_cau_hinh_kiem_tra_va_niem_phong_secret(env):
+def test_settings_validation_and_sealed_secret(env):
     with pytest.raises(cloud.CloudError, match="bucket"):
         cloud.save_settings({"bucket": "Ten_Sai!"}, SECRET)
     with pytest.raises(cloud.CloudError, match="Endpoint"):
@@ -85,7 +85,7 @@ def test_cau_hinh_kiem_tra_va_niem_phong_secret(env):
     assert database.get_setting("cloud_secret") == sealed
 
 
-def test_tao_bucket_object_lock_day_chi_them_va_bo_qua_file_da_co(s3, monkeypatch):
+def test_object_lock_bucket_append_only_push_skips_existing(s3, monkeypatch):
     t = cloud.create_bucket(SECRET)
     assert t["ok"] and t["object_lock"]["enabled"] and t["versioning"] == "Enabled"
     with pytest.raises(cloud.CloudError) as e:
@@ -122,7 +122,7 @@ def test_tao_bucket_object_lock_day_chi_them_va_bo_qua_file_da_co(s3, monkeypatc
     assert cloud.summary()["last"]["status"] == "ok"
 
 
-def test_kiem_tra_bao_thieu_file(s3):
+def test_verify_reports_missing_files(s3):
     cloud.create_bucket(SECRET)
     assert cloud.sync(SECRET)["status"] == "ok"
     v = cloud.verify(SECRET)
@@ -134,7 +134,7 @@ def test_kiem_tra_bao_thieu_file(s3):
     assert any(m.startswith("snapshots/") for m in v2["missing"])
 
 
-def test_thu_xoa_ban_dang_khoa_bi_tu_choi(s3):
+def test_deleting_locked_version_is_refused(s3):
     cloud.create_bucket(SECRET)
     r = cloud.test_delete(SECRET)
     assert r["ok"], r
@@ -149,7 +149,7 @@ def test_thu_xoa_ban_dang_khoa_bi_tu_choi(s3):
     assert e.value.code == "probe_failed"
 
 
-def test_dung_lai_kho_tu_cloud_kiem_sha256(s3):
+def test_rebuild_repo_from_cloud_checks_sha256(s3):
     cloud.create_bucket(SECRET)
     assert cloud.sync(SECRET)["status"] == "ok"
     dr = s3.tmp / "kho-tu-cloud"
@@ -179,7 +179,7 @@ def test_dung_lai_kho_tu_cloud_kiem_sha256(s3):
         cloud.start_restore(SECRET, str(s3.kho / "con"))
 
 
-def test_lich_hang_ngay_chay_mot_lan_moi_ngay(s3, monkeypatch):
+def test_daily_schedule_runs_once_per_day(s3, monkeypatch):
     cloud.create_bucket(SECRET)
     started = []
     monkeypatch.setattr(cloud, "sync", lambda secret, by: (started.append(by), cloud._set(running=False)))
@@ -193,7 +193,7 @@ def test_lich_hang_ngay_chay_mot_lan_moi_ngay(s3, monkeypatch):
     assert started == ["lịch", "lịch"]
 
 
-def test_api_cloud_chi_admin_va_khong_lo_secret(s3):
+def test_cloud_api_admin_only_and_never_leaks_secret(s3):
     env = s3.env
     s = requests.Session()
     s.headers["X-CSRF-Token"] = s.post(f"{env.url}/api/ui/login",
@@ -216,7 +216,7 @@ def test_api_cloud_chi_admin_va_khong_lo_secret(s3):
     assert u.post(f"{env.url}/api/ui/cloud/sync").status_code == 403
 
 
-def test_dung_lai_kho_khong_ghi_ra_ngoai_thu_muc_dich(s3):
+def test_rebuild_never_writes_outside_target_dir(s3):
     """Bucket bi chiem / dung chung: ten object co '..' hoac '\' khong duoc ghi file ra ngoai thu muc dich."""
     cloud.create_bucket(SECRET)
     assert cloud.sync(SECRET)["status"] == "ok"

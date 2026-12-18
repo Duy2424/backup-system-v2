@@ -25,7 +25,7 @@ def _tree(root):
 
 
 # --- agent: liet ke thu muc
-def test_agent_liet_ke_kem_ngay_sua_va_gioi_han_so_file(tmp_path, monkeypatch):
+def test_agent_lists_with_modified_time_and_file_limit(tmp_path, monkeypatch):
     kt = _tree(tmp_path / "DuLieu") / "KeToan"
     d = fb.list_directory(str(kt))
     assert d["current"] == os.path.normpath(str(kt)) and d["more_files"] == 0
@@ -42,7 +42,7 @@ def test_agent_liet_ke_kem_ngay_sua_va_gioi_han_so_file(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="thuoc tinh an / he thong cua Windows")
-def test_agent_an_muc_vua_an_vua_he_thong_va_viet_hoa_o_dia(tmp_path):
+def test_agent_hides_hidden_system_items_and_uppercases_drives(tmp_path):
     import ctypes
     k32 = ctypes.windll.kernel32
     root = tmp_path / "O"
@@ -64,7 +64,7 @@ def test_agent_an_muc_vua_an_vua_he_thong_va_viet_hoa_o_dia(tmp_path):
 
 
 # --- app desktop: ham thuan
-def test_app_duong_dan_tim_khong_dau_va_sap_xep():
+def test_app_paths_accentless_search_and_sorting():
     pytest.importorskip("PySide6")
     from desktop import picker as P
     assert P.crumbs_of("C:\\Users\\Duy") == [("C:\\", "C:\\"), ("Users", "C:\\Users"), ("Duy", "C:\\Users\\Duy")]
@@ -90,7 +90,7 @@ def test_app_duong_dan_tim_khong_dau_va_sap_xep():
 
 # --- app desktop: hop chon voi may tram that
 @pytest.fixture()
-def may_tram(env):
+def workstation(env):
     """May da dang ky, dang mo kenh dieu khien: app duyet o dia cua no qua server (khong mo cong nao tren may)."""
     from agent.control import ControlChannel
     from desktop.api import Api
@@ -107,7 +107,7 @@ def may_tram(env):
     ch.stop()
 
 
-def test_app_desktop_hop_chon_kieu_explorer(env, tmp_path, may_tram):
+def test_desktop_explorer_style_picker(env, tmp_path, workstation):
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QSettings, Qt, QThreadPool
@@ -119,7 +119,7 @@ def test_app_desktop_hop_chon_kieu_explorer(env, tmp_path, may_tram):
     app.setApplicationName("Backup Console Test")
     from desktop import picker as P
 
-    api, aid = may_tram
+    api, aid = workstation
     root = _tree(tmp_path / "DuLieu")
     p = lambda *parts: os.path.normpath(os.path.join(str(root), *parts))  # noqa: E731
 
@@ -217,7 +217,7 @@ def test_app_desktop_hop_chon_kieu_explorer(env, tmp_path, may_tram):
         dlg.close()
 
 
-def test_app_desktop_ten_dai_xuong_hai_dong():
+def test_desktop_long_names_wrap_to_two_lines():
     """Luoi bieu tuong: ten dai khong dau cach van xuong dong (Qt mac dinh chi ngat o khoang trang -> cat con 1 dong)."""
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

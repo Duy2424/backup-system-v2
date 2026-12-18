@@ -24,7 +24,7 @@ def login(env, username="admin", password="admin-pass-123"):
 
 # --- file_copy
 
-def test_sao_chep_folder_van_la_folder_file_van_la_file(tmp_path):
+def test_copy_keeps_folders_as_folders_files_as_files(tmp_path):
     from agent import file_copy
     src = tmp_path / "TaiLieu"
     write(src / "a.txt", "A")
@@ -54,7 +54,7 @@ def test_sao_chep_folder_van_la_folder_file_van_la_file(tmp_path):
     assert any(n.startswith("baocao_") and n.endswith(".xlsx") for n in names)
 
 
-def test_sao_chep_dung_ten_file_chi_dinh_va_chan_dich_trong_nguon(tmp_path):
+def test_copy_to_named_file_and_refuse_dest_inside_source(tmp_path):
     from agent import file_copy
     one = tmp_path / "baocao.docx"
     write(one, "noi dung")
@@ -69,7 +69,7 @@ def test_sao_chep_dung_ten_file_chi_dinh_va_chan_dich_trong_nguon(tmp_path):
         file_copy.copy_to_destination([str(src)], str(tmp_path), "replace")  # dich trung chinh nguon
 
 
-def test_huy_giua_chung_ban_cu_con_nguyen(tmp_path):
+def test_cancel_midway_keeps_old_copy_intact(tmp_path):
     from agent import file_copy
     src = tmp_path / "Data"
     for i in range(5):
@@ -89,7 +89,7 @@ def test_huy_giua_chung_ban_cu_con_nguyen(tmp_path):
     assert os.listdir(dest) == ["Data"]
 
 
-def test_khoi_phuc_tu_ban_sao(tmp_path):
+def test_restore_from_copy(tmp_path):
     from agent import file_copy
     src = tmp_path / "Data"
     write(src / "a.txt", "A")
@@ -110,7 +110,7 @@ def test_khoi_phuc_tu_ban_sao(tmp_path):
 
 # --- web + agent
 
-def test_web_sao_luu_kieu_sao_chep_va_khoi_phuc(env, tmp_path):
+def test_web_copy_backup_and_restore(env, tmp_path):
     import agent.agent as A
     s = login(env)
     src = tmp_path / "Data"
@@ -140,7 +140,7 @@ def test_web_sao_luu_kieu_sao_chep_va_khoi_phuc(env, tmp_path):
     assert (src / "hop dong.docx").read_bytes() == b"D" * 5000
 
 
-def test_profile_mang_them_xoa_chup_ap(env, monkeypatch):
+def test_network_profiles_add_delete_capture_apply(env, monkeypatch):
     import agent.agent as A
     from agent import system_state, winexec
     s = login(env)
@@ -205,7 +205,7 @@ def test_profile_mang_them_xoa_chup_ap(env, monkeypatch):
     assert [p["name"] for p in s.get(f"{env.url}/api/ui/net/profiles").json()["profiles"]] == ["Văn phòng"]
 
 
-def test_router_windows_ke_hoach_va_so_sanh():
+def test_windows_router_plan_and_diff():
     from agent import netplan, router_win
     b = {"components": ["router", "proxy"],
          "router": {"forwarding": [{"alias": "LAN", "family": "ipv4", "forwarding": "Enabled"}], "ip_enable_router": 1,
@@ -236,7 +236,7 @@ def test_router_windows_ke_hoach_va_so_sanh():
     assert not any("calc" in x for st in steps for x in st.commands)
 
 
-def test_router_mikrotik_qua_web_va_agent(env, monkeypatch):
+def test_mikrotik_router_via_web_and_agent(env, monkeypatch):
     import agent.agent as A
     from tests.fake_mikrotik import FakeMikroTikServer
     s = login(env)
@@ -306,7 +306,7 @@ def test_router_mikrotik_qua_web_va_agent(env, monkeypatch):
     assert s.get(f"{env.url}/api/ui/net/routers").json()["routers"] == []
 
 
-def test_lich_mang_theo_noi_luu(env, tmp_path):
+def test_network_schedule_follows_destination(env, tmp_path):
     from server import scheduler
     s = login(env)
     r = s.post(f"{env.url}/api/ui/schedules", json={"name": "Đêm", "schedule_type": "daily", "time_of_day": "02:00",

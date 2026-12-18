@@ -16,7 +16,7 @@ import requests
 
 from shared import config, database
 from tests.agent_helpers import make_code
-from tests.test_nhieu_may import login
+from tests.test_multi_machine import login
 
 
 def enroll_raw(env, code, host="MAY-X", uid=None):
@@ -24,7 +24,7 @@ def enroll_raw(env, code, host="MAY-X", uid=None):
                          json={"agent_uid": uid or str(uuid.uuid4()), "hostname": host, "version": "test"}, timeout=10)
 
 
-def test_tao_ma_tra_ve_1_lan_csdl_chi_giu_hash(env):
+def test_code_shown_once_db_keeps_only_hash(env):
     s = login(env)
     r = s.post(f"{env.url}/api/ui/enroll-tokens", json={"hours": 48, "uses": 2, "note": "Phòng kế toán",
                                                          "server_url": "http://100.64.1.2:5000"})
@@ -50,7 +50,7 @@ def test_tao_ma_tra_ve_1_lan_csdl_chi_giu_hash(env):
     assert requests.post(f"{env.url}/api/ui/enroll-tokens", json={}).status_code == 401
 
 
-def test_ma_1_lan_chi_dang_ky_duoc_1_may(env):
+def test_single_use_code_enrolls_one_machine(env):
     code = make_code(env.admin)
     r = enroll_raw(env, code, "MAY-1")
     assert r.status_code == 201, r.text
@@ -64,7 +64,7 @@ def test_ma_1_lan_chi_dang_ky_duoc_1_may(env):
     assert ev and ev[0]["title"] == "Máy MAY-1 đã đăng ký" and f"#{t['id']}" in ev[0]["message"]
 
 
-def test_ma_nhieu_may_dang_ky_dong_thoi_khong_vuot_so_luot(env):
+def test_multi_use_code_concurrent_enrollment_respects_limit(env):
     code = make_code(env.admin, uses=3)
     codes = []
 
@@ -80,7 +80,7 @@ def test_ma_nhieu_may_dang_ky_dong_thoi_khong_vuot_so_luot(env):
     assert database.list_enroll_tokens(env.admin["id"])[0]["uses"] == 3
 
 
-def test_ma_het_han_thu_hoi_va_quyen_thu_hoi(env):
+def test_expired_revoked_codes_and_revoke_permission(env):
     s = login(env)
     old = make_code(env.admin)
     with database.get_db() as c:
@@ -104,7 +104,7 @@ def test_ma_het_han_thu_hoi_va_quyen_thu_hoi(env):
     assert s.delete(f"{env.url}/api/ui/enroll-tokens/{other['token']['id']}").ok
 
 
-def test_doan_ma_sai_nhieu_lan_bi_chan_ip(env):
+def test_repeated_wrong_codes_block_ip(env):
     good = make_code(env.admin)
     for _ in range(10):
         assert enroll_raw(env, "dk_" + uuid.uuid4().hex).status_code == 401
@@ -112,7 +112,7 @@ def test_doan_ma_sai_nhieu_lan_bi_chan_ip(env):
     assert r.status_code == 429 and r.json()["error"] == "rate_limited"
 
 
-def test_xoa_ma_khoi_cau_hinh_ghi_tai_cho_giu_nguyen_cac_dong_khac(env):
+def test_code_removed_from_config_in_place_other_lines_kept(env):
     from agent.identity import forget_enroll_code
     p = config.AGENT_CONFIG_FILE
     body = ("﻿SERVER_URL=http://100.64.1.2:5000\r\n# Mã đăng ký: dán vào đây\r\n  agent_token = dk_abc123 \r\n"
@@ -133,7 +133,7 @@ def test_xoa_ma_khoi_cau_hinh_ghi_tai_cho_giu_nguyen_cac_dong_khac(env):
     forget_enroll_code()  # khong co file: khong loi
 
 
-def test_khoi_dong_bo_token_tai_khoan_va_ma_da_dung_giu_ma_moi(env, tmp_path, monkeypatch):
+def test_startup_drops_account_token_and_used_code_keeps_new_code(env, tmp_path, monkeypatch):
     from agent.identity import Identity, code_fingerprint, current_enroll_code, scrub_enroll_code
     p = config.AGENT_CONFIG_FILE
     ident = Identity(str(tmp_path / "id.json"))
@@ -154,7 +154,7 @@ def test_khoi_dong_bo_token_tai_khoan_va_ma_da_dung_giu_ma_moi(env, tmp_path, mo
     assert current_enroll_code() == "dk_env"
 
 
-def test_agent_ma_bi_tu_choi_khong_gui_lai_loi_mang_thi_thu_lai(env, tmp_path, monkeypatch):
+def test_agent_does_not_retry_refused_code_but_retries_network_errors(env, tmp_path, monkeypatch):
     import agent.agent as A
     from agent.identity import EnrollError, Identity
     ident = Identity(str(tmp_path / "id.json"))

@@ -35,7 +35,7 @@ def work(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_lan_dau_du_lieu_sach_thi_cho_qua_va_luu_moc(work):
+def test_first_clean_run_passes_and_saves_baseline(work):
     src = work / "DuLieu"
     make_data(src)
     report, entries = copy_guard.check([str(src)])
@@ -44,7 +44,7 @@ def test_lan_dau_du_lieu_sach_thi_cho_qua_va_luu_moc(work):
     assert copy_guard.load_baseline([str(src)])["tree"]
 
 
-def test_chua_co_moc_nhung_nhieu_file_locked_thi_chan(work):
+def test_no_baseline_but_many_locked_files_blocks(work):
     src = work / "DuLieu"
     make_data(src)
     ransomware(src)
@@ -53,7 +53,7 @@ def test_chua_co_moc_nhung_nhieu_file_locked_thi_chan(work):
     assert "đuôi" in "; ".join(e.value.report["reasons"])
 
 
-def test_co_moc_sua_file_moi_thi_chan(work):
+def test_with_baseline_canary_change_blocks(work):
     src = work / "DuLieu"
     make_data(src)
     _, entries = copy_guard.check([str(src)])
@@ -64,7 +64,7 @@ def test_co_moc_sua_file_moi_thi_chan(work):
     assert any("file mồi" in r for r in e.value.report["reasons"])
 
 
-def test_co_moc_ma_hoa_hang_loat_khong_dung_file_moi_thi_chan(work):
+def test_with_baseline_mass_encryption_blocks_without_canary(work):
     src = work / "DuLieu"
     make_data(src)
     _, entries = copy_guard.check([str(src)])
@@ -74,7 +74,7 @@ def test_co_moc_ma_hoa_hang_loat_khong_dung_file_moi_thi_chan(work):
         copy_guard.check([str(src)])
 
 
-def test_sua_vai_file_binh_thuong_khong_bi_chan(work):
+def test_normal_edits_are_not_blocked(work):
     src = work / "DuLieu"
     make_data(src)
     _, entries = copy_guard.check([str(src)])
@@ -85,7 +85,7 @@ def test_sua_vai_file_binh_thuong_khong_bi_chan(work):
     assert report["alarm"] is False and report["changed"] == 3
 
 
-def test_web_sao_luu_ngay_sau_ransomware_bi_chan_ban_sao_tot_con_nguyen(env, tmp_path):
+def test_web_backup_now_after_ransomware_blocked_good_copy_intact(env, tmp_path):
     import agent.agent as A
     s = requests.Session()
     r = s.post(f"{env.url}/api/ui/login", json={"username": "admin", "password": "admin-pass-123"})
@@ -111,7 +111,7 @@ def test_web_sao_luu_ngay_sau_ransomware_bi_chan_ban_sao_tot_con_nguyen(env, tmp
     assert any("CỔNG CHẶN BẤT THƯỜNG" in (e.get("title") or "") for e in ev.get("events", []))
 
 
-def test_chay_lai_va_bo_qua_cong_chan_co_ghi_nhat_ky(env, tmp_path):
+def test_retry_with_gate_bypass_is_logged(env, tmp_path):
     """Thay doi hang loat CO CHU DICH (doi duoi file hang loat): quan tri kiem tra roi bam "Bo qua cong chan lan nay".
     Chi tac vu sao luu that bai/bi huy moi chay lai duoc; viec bo qua duoc ghi su kien kem ten nguoi bam."""
     import agent.agent as A

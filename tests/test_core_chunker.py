@@ -14,7 +14,7 @@ def rand(n, seed=1):
 
 @pytest.mark.parametrize("size", [0, 1, 100, 2048, 70_000, 1_000_003])
 @pytest.mark.parametrize("read_size", [64 * 1024 + 1, 200_000, None])
-def test_stream_giong_cat_ca_file(size, read_size):
+def test_stream_matches_whole_file_cut(size, read_size):
     data = rand(size, size)
     ref = chunk_bytes(data, SMALL)
     got = list(iter_chunks(io.BytesIO(data), SMALL, read_size=read_size))
@@ -22,7 +22,7 @@ def test_stream_giong_cat_ca_file(size, read_size):
     assert b"".join(got) == data
 
 
-def test_tham_so_mac_dinh_tren_du_lieu_lon():
+def test_default_params_on_large_data():
     data = rand(24 * 1024 * 1024, 7)
     p = ChunkerParams()
     got = list(iter_chunks(io.BytesIO(data), p))  # read_size mac dinh 32 MiB > du lieu
@@ -33,18 +33,18 @@ def test_tham_so_mac_dinh_tren_du_lieu_lon():
 
 
 @pytest.mark.parametrize("hint", [None, 0, 1000, 333_333, 10 ** 9])
-def test_size_hint_sai_van_dung(hint):
+def test_wrong_size_hint_still_correct(hint):
     """size_hint chi de tranh cap phat bo dem lon; hint sai (file doi khi dang doc) khong lam sai ket qua."""
     data = rand(333_333, 9)
     assert list(iter_chunks(io.BytesIO(data), SMALL, read_size=100_000, size_hint=hint)) == chunk_bytes(data, SMALL)
 
 
-def test_file_rong_va_file_nho():
+def test_empty_and_tiny_files():
     assert list(iter_chunks(io.BytesIO(b""), SMALL)) == []
     assert list(iter_chunks(io.BytesIO(b"abc"), SMALL)) == [b"abc"]
 
 
-def test_chen_giua_file_chi_doi_vai_mau():
+def test_insert_in_middle_changes_few_chunks():
     data = rand(2_000_000, 3)
     a = chunk_bytes(data, SMALL)
     mid = len(data) // 2
@@ -53,6 +53,6 @@ def test_chen_giua_file_chi_doi_vai_mau():
     assert len(moi) <= 3 < len(b)  # FastCDC tu dong bo lai ngay sau cho chen
 
 
-def test_tham_so_sai():
+def test_invalid_params():
     with pytest.raises(ValueError):
         ChunkerParams(1024, 512, 4096)

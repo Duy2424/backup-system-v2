@@ -13,7 +13,7 @@ def snap(i, t, host="PC"):
     return {"id": f"{i:064x}", "time": t.isoformat(), "host": host, "sources": [r"D:\Data"]}
 
 
-def test_chon_ban_giu_kieu_restic():
+def test_select_keep_like_restic():
     base = datetime(2026, 10, 20, 23, 0)
     snaps = [snap(i, base - timedelta(hours=6 * i)) for i in range(40)]  # 6 gio/ban, ~10 ngay
     keep, forget = select_keep(snaps, {"hourly": 0, "daily": 3, "weekly": 0, "monthly": 0})
@@ -24,7 +24,7 @@ def test_chon_ban_giu_kieu_restic():
     assert "e" * 64 in keep2 and snaps[0]["id"] in keep2  # khong xoa ban hong; luon giu ban moi nhat
 
 
-def test_chay_thu_khong_doi_gi_roi_ap_dung(tmp_path):
+def test_dry_run_changes_nothing_then_apply(tmp_path):
     repo = new_repo(tmp_path / "kho", pack_target=512 * 1024)
     src = tmp_path / "Data"
     start = datetime(2026, 9, 1, 8, 0)
@@ -47,7 +47,7 @@ def test_chay_thu_khong_doi_gi_roi_ap_dung(tmp_path):
     assert not (tmp_path / "kho" / "locks" / "prune.lock").exists()
 
 
-def test_chep_lai_pack_dung_mot_phan(tmp_path):
+def test_repack_partially_used_packs(tmp_path):
     repo = new_repo(tmp_path / "kho")  # pack 16 MiB: ca 2 lan vao 1-2 pack
     src = tmp_path / "Data"
     write(src / "giu.bin", os.urandom(200_000))
@@ -64,7 +64,7 @@ def test_chep_lai_pack_dung_mot_phan(tmp_path):
     assert (tmp_path / "ra" / "Data" / "giu.bin").read_bytes() == (src / "giu.bin").read_bytes()
 
 
-def test_khong_don_qua_api(tmp_path):
+def test_no_prune_over_api(tmp_path):
     from core.repo_http import HttpRepo
     from core.repository import Repository
     r = Repository.__new__(Repository)
@@ -73,7 +73,7 @@ def test_khong_don_qua_api(tmp_path):
         plan_prune(r)
 
 
-def test_snapshot_khong_doc_duoc_chan_don_kho_khong_xoa_du_lieu_cua_no(tmp_path):
+def test_unreadable_snapshot_blocks_prune_and_keeps_its_data(tmp_path):
     """Agent da nang cap ghi snapshot dinh dang MOI hon; cong cu don kho ban cu khong doc duoc no. Snapshot do duoc
     giu - nhung neu khong biet no dung mau nao thi don kho se xoa / gom lai pack cua no = mat ban sao luu hop le."""
     from core import FORMAT_VERSION

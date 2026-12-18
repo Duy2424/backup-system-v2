@@ -6,7 +6,7 @@ import requests
 
 from server import monitor
 from shared import database
-from tests.test_nhieu_may import enroll, login, poll
+from tests.test_multi_machine import enroll, login, poll
 
 
 def _done(env, h, jid, payload):
@@ -15,7 +15,7 @@ def _done(env, h, jid, payload):
     return r.json()
 
 
-def test_sao_luu_file_kem_cau_hinh_ghi_ca_2_ban(env):
+def test_files_plus_config_job_records_both_backups(env):
     """1 job "file (chep ra noi luu) + cau hinh he thong" bao 2 lan: ban chep file roi snapshot cau hinh. Truoc khi
     sua, lan bao thu 2 bi coi la gui trung -> snapshot cau hinh khong co ban ghi, khong khoi phuc duoc tu app."""
     h, aid = enroll(env, "MAY-FILE-CAU-HINH")
@@ -43,7 +43,7 @@ def test_sao_luu_file_kem_cau_hinh_ghi_ca_2_ban(env):
     assert database.find_backup(other, copy_of_job=15)["filename"] == "copy_20260101_000000_15"
 
 
-def test_huy_job_vua_duoc_may_nhan_khong_ghi_de_trang_thai(env, monkeypatch):
+def test_cancel_just_claimed_job_does_not_overwrite_status(env, monkeypatch):
     """Bam Huy dung luc may nhan job: truoc day job dang chay bi ghi 'cancelled' (bao cao cua agent bi bo qua)."""
     _, aid = enroll(env, "MAY-HUY")
     uid = env.admin["id"]
@@ -66,7 +66,7 @@ def test_huy_job_vua_duoc_may_nhan_khong_ghi_de_trang_thai(env, monkeypatch):
     assert j["status"] == "running" and j["cancel_requested"] == 1  # agent se tu dung, bao 'cancelled' that
 
 
-def test_bao_that_bai_sau_khi_da_bao_xong_som(env):
+def test_failure_report_after_early_done_report(env):
     """Ap profile mang / khoi phuc doi IP: agent bao xong TRUOC (ket noi co the bi cat), buoc sau loi -> phai thanh
     that bai (truoc day app van hien 'Hoan tat' kem thong bao loi, khong canh bao)."""
     h, aid = enroll(env, "MAY-AP-PROFILE")
@@ -87,7 +87,7 @@ def test_bao_that_bai_sau_khi_da_bao_xong_som(env):
     assert database.get_job(jid)["status"] == "failed"
 
 
-def test_job_loi_khi_gan_du_lieu_tra_may_ve_ranh(env):
+def test_job_error_while_assigning_frees_machine(env):
     """Router bi xoa truoc khi may nhan job sao luu router: job that bai, may khong bi ghi la dang chay job do."""
     h, aid = enroll(env, "MAY-ROUTER")
     uid = env.admin["id"]
@@ -100,7 +100,7 @@ def test_job_loi_khi_gan_du_lieu_tra_may_ve_ranh(env):
     assert agents[aid]["current_job"] is None
 
 
-def test_kiem_tra_rpo_hai_luong_khong_bao_trung(env, monkeypatch):
+def test_rpo_check_from_two_threads_no_duplicate_alert(env, monkeypatch):
     sent = []
     gate = threading.Barrier(2)
     real = monitor.overview_v2
@@ -122,7 +122,7 @@ def test_kiem_tra_rpo_hai_luong_khong_bao_trung(env, monkeypatch):
     assert len(sent) == 1  # chua co ban sao luu nao -> doi mau 1 lan, 1 tin
 
 
-def test_khoa_ghi_het_han_chi_cho_1_lan_moi_giao_dich(env, monkeypatch):
+def test_write_lock_timeout_once_per_transaction(env, monkeypatch):
     monkeypatch.setattr(database, "WRITE_WAIT", 0.2)
     held, release = threading.Event(), threading.Event()
 

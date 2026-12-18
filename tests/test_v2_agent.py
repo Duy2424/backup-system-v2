@@ -7,7 +7,7 @@ from tests.agent_helpers import agent_api
 from tests.core_helpers import PASSWORD, file_hashes, new_repo, write
 
 
-def test_khoi_phuc_tai_cho_core(tmp_path):
+def test_core_in_place_restore(tmp_path):
     src = tmp_path / "Data"
     write(src / "a.txt", b"aaa")
     write(src / "con" / "b.bin", os.urandom(5000))
@@ -26,7 +26,7 @@ def test_khoi_phuc_tai_cho_core(tmp_path):
     assert file_hashes(src) == goc
 
 
-def test_job_web_chay_bang_v2(env, tmp_path, monkeypatch):
+def test_web_job_runs_on_v2(env, tmp_path, monkeypatch):
     import agent.agent as A
     from agent import system_state
     new_repo(tmp_path / "kho_v2")

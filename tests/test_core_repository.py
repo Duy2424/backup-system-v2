@@ -34,7 +34,7 @@ def dataset(tmp_path_factory):
 
 
 # --- 1
-def test_1_backup_restore_khop_100(tmp_path, dataset):
+def test_backup_restore_matches_exactly(tmp_path, dataset):
     repo = new_repo(tmp_path / "kho")
     res = repo.backup([str(dataset)])
     st = res["stats"]
@@ -50,7 +50,7 @@ def test_1_backup_restore_khop_100(tmp_path, dataset):
 
 # --- 2
 @pytest.mark.parametrize("vi_tri", ["dau", "giua", "index", "cuoi"])
-def test_2_sua_1_byte_trong_pack_bi_phat_hien(tmp_path, dataset, vi_tri):
+def test_one_byte_change_in_pack_is_detected(tmp_path, dataset, vi_tri):
     src = tmp_path / "kho"
     repo = new_repo(src, pack_target=2 * 1024 * 1024)  # nhieu pack nho
     sid = repo.backup([str(dataset)])["snapshot_id"]
@@ -76,7 +76,7 @@ def test_2_sua_1_byte_trong_pack_bi_phat_hien(tmp_path, dataset, vi_tri):
 
 
 # --- 3
-def test_3_backup_lai_khong_doi_gi_khong_sinh_mau_moi(tmp_path, dataset):
+def test_unchanged_rerun_creates_no_new_chunks(tmp_path, dataset):
     repo = new_repo(tmp_path / "kho")
     repo.backup([str(dataset)])
     s2 = repo.backup([str(dataset)])["stats"]
@@ -89,7 +89,7 @@ def test_3_backup_lai_khong_doi_gi_khong_sinh_mau_moi(tmp_path, dataset):
 
 # --- 4
 @pytest.mark.parametrize("kieu", ["ghi_de", "chen"])
-def test_4_sua_giua_file_lon_chi_vai_mau_moi(tmp_path, kieu):
+def test_edit_inside_large_file_adds_few_chunks(tmp_path, kieu):
     src = tmp_path / "src"
     big = src / "csdl.mdf"
     data = random.Random(4).randbytes(48 * 1024 * 1024)
@@ -113,7 +113,7 @@ def test_4_sua_giua_file_lon_chi_vai_mau_moi(tmp_path, kieu):
 
 
 # --- 5
-def test_5_sai_mat_khau_khong_mo_duoc_kho(tmp_path):
+def test_wrong_password_cannot_open_repo(tmp_path):
     new_repo(tmp_path / "kho")
     with pytest.raises(WrongPassword):
         Repository.open(LocalRepo(tmp_path / "kho"), PASSWORD + "x")
@@ -123,7 +123,7 @@ def test_5_sai_mat_khau_khong_mo_duoc_kho(tmp_path):
 
 
 # --- 6
-def test_6_file_rong_ten_tieng_viet_duong_dan_dai(tmp_path):
+def test_empty_files_vietnamese_names_long_paths(tmp_path):
     src = tmp_path / "Tài liệu"
     write(src / "rỗng.txt", b"")
     write(src / "0 byte.bin", b"")
@@ -147,7 +147,7 @@ def test_6_file_rong_ten_tieng_viet_duong_dan_dai(tmp_path):
     shutil.rmtree("\\\\?\\" + str(out) if os.name == "nt" else out)
 
 
-def test_snapshot_sai_cau_truc_khong_lam_hong_danh_sach(tmp_path):
+def test_malformed_snapshot_does_not_break_listing(tmp_path):
     """Snapshot da xac thuc nhung khung JSON sai (ban loi ghi ra): liet ke danh dau loi tung cai, van chon duoc ban tot."""
     src = tmp_path / "src"
     write(src / "a.txt", b"noi dung")
@@ -166,7 +166,7 @@ def test_snapshot_sai_cau_truc_khong_lam_hong_danh_sach(tmp_path):
             repo.restore(i, str(tmp_path / "out"))
 
 
-def test_key_file_rac_hoac_cua_kho_khac_khong_khoa_ca_kho(tmp_path, monkeypatch):
+def test_junk_or_foreign_key_file_does_not_lock_repo(tmp_path, monkeypatch):
     """Key file hong (hong dia, ban cu) va key file cua kho khac cung mat khau duoc thu TRUOC key that: van mo duoc."""
     repo = new_repo(tmp_path / "kho")
     keys_dir = tmp_path / "kho" / "keys"

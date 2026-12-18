@@ -38,7 +38,7 @@ def _want(rows):
     return [[str(i), c[1][0], c[1][1], c[2][1], c[2][2], c[3][1]] for i, c in rows]
 
 
-def test_bang_lam_moi_tung_phan_dung_nhu_ve_lai(qapp):
+def test_incremental_refresh_matches_full_redraw(qapp):
     t = Table(["#", "Tên", "Trạng thái", "Tiến độ"], stretch=1)
     rnd = random.Random(42)
     state = {i: 0 for i in range(1, 61)}
@@ -67,7 +67,7 @@ def test_bang_lam_moi_tung_phan_dung_nhu_ve_lai(qapp):
     assert t.fill(rows) == 0  # khong doi -> khong ve dong nao
 
 
-def test_o_ve_bang_delegate_va_o_widget_cu_van_chay(qapp):
+def test_delegate_cells_and_legacy_widget_cells_work(qapp):
     from PySide6.QtWidgets import QLabel, QStyleOptionViewItem
     t = Table(["#", "Trạng thái", "Tiến độ", "Khác"])
     t.resize(600, 300)
@@ -86,7 +86,7 @@ def test_o_ve_bang_delegate_va_o_widget_cu_van_chay(qapp):
     assert t.cellWidget(0, 3) is None and t.item(0, 1).data(CELL_ROLE) is None
 
 
-def test_ve_lai_bang_dang_hien_chi_do_cot_1_lan(qapp, monkeypatch):
+def test_redraw_of_visible_table_measures_columns_once(qapp, monkeypatch):
     """Cot ResizeToContents do lai sau MOI o -> bang 500 dong dang hien ve lai mat ~25 giay (loi tim ra khi do app
     voi 300 may / 5000 ban). Gio: tam khoa do rong cot khi cap nhat hang loat."""
     from desktop.widgets import CellDelegate
@@ -103,7 +103,7 @@ def test_ve_lai_bang_dang_hien_chi_do_cot_1_lan(qapp, monkeypatch):
     assert len(calls) < 3000, len(calls)  # truoc khi sua: ~250 000 lan
 
 
-def test_bang_giu_dong_dang_chon(qapp):
+def test_table_keeps_selected_row(qapp):
     t = Table(["#", "Tên", "Trạng thái", "Tiến độ"])
     rows = [_row(i, 0) for i in range(10, 0, -1)]
     t.fill(rows)
@@ -113,7 +113,7 @@ def test_bang_giu_dong_dang_chon(qapp):
     assert t.selected_id() == sel
 
 
-def test_bang_bao_doi_dong_chon_1_lan(qapp):
+def test_table_signals_selection_change_once(qapp):
     """Loi tim ra khi do app (300 may / 5000 ban): chen dong phia tren dong dang chon -> itemSelectionChanged moi
     lan chen, trang dung lai khung chi tiet 33 lan trong 1 lan lam moi (~200 ms dung hinh)."""
     t = Table(["#", "Tên", "Trạng thái", "Tiến độ"])
@@ -135,7 +135,7 @@ def test_bang_bao_doi_dong_chon_1_lan(qapp):
     assert len(seen) <= 3
 
 
-def test_o_loc_khong_dung_lai_khi_du_lieu_khong_doi(qapp):
+def test_filter_box_not_rebuilt_when_data_unchanged(qapp):
     cb = QComboBox()
     items = [("Tất cả máy", None), ("MÁY-A", 1), ("MÁY-B", 2)]
     assert fill_combo(cb, items) is True

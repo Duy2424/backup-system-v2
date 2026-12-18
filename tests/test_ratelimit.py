@@ -42,7 +42,7 @@ def test_parse_rate():
         parse_rate("nhanh")
 
 
-def test_toc_do_trung_binh_trong_10_phan_tram():
+def test_average_rate_within_10_percent():
     c = FakeClock(datetime(2026, 10, 14, 10, 0))  # thu Tu, gio hanh chinh
     lim = limiter(c, Schedule(GIO_HANH_CHINH))
     send(lim, 40 * MB)
@@ -51,14 +51,14 @@ def test_toc_do_trung_binh_trong_10_phan_tram():
     assert abs(rate - 2 * MB) / (2 * MB) <= 0.10
 
 
-def test_ngoai_gio_va_cuoi_tuan_khong_gioi_han():
+def test_off_hours_and_weekends_unlimited():
     for start in (datetime(2026, 10, 14, 18, 0), datetime(2026, 10, 18, 10, 0)):  # 18h thu Tu, Chu Nhat
         c = FakeClock(start)
         send(limiter(c, Schedule(GIO_HANH_CHINH)), 100 * MB)
         assert c.elapsed == 0
 
 
-def test_doi_muc_ngay_khi_qua_moc_gio():
+def test_switches_tier_at_hour_boundary():
     c = FakeClock(datetime(2026, 10, 14, 17, 29, 50))  # con 10 s nua het gio hanh chinh
     send(limiter(c, Schedule(GIO_HANH_CHINH)), 200 * MB)
     # 10 s dau ~20 MB o 2 MB/s, phan con lai khong gioi han -> xong ngay sau moc 17:30
@@ -68,7 +68,7 @@ def test_doi_muc_ngay_khi_qua_moc_gio():
     assert c2.elapsed == 0 or c2.now() >= datetime(2026, 10, 14, 8, 0)
 
 
-def test_toc_do_co_dinh_va_file_cau_hinh(tmp_path):
+def test_fixed_rate_and_config_file(tmp_path):
     c = FakeClock(datetime(2026, 10, 14, 10, 0))
     send(limiter(c, rate="1MB/s"), 5 * MB)
     assert 4.5 <= c.elapsed <= 5.5

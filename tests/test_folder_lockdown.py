@@ -46,7 +46,7 @@ def install_dir(tmp_path, name="cai"):
     return d
 
 
-def test_phat_hien_nguoi_dung_thuong_sua_duoc_thu_muc(tmp_path):
+def test_detects_folders_writable_by_regular_users(tmp_path):
     d = tmp_path / "x"
     d.mkdir()
     r = ps(f"Invoke-Acl '{d}' @('/grant', '*{USERS}:(OI)(CI)(M)')\n"
@@ -60,7 +60,7 @@ def test_phat_hien_nguoi_dung_thuong_sua_duoc_thu_muc(tmp_path):
     assert f"W {USERS}" not in r.stdout
 
 
-def test_icacls_loi_bao_ro_ma_thoat_va_thong_diep(tmp_path):
+def test_icacls_failure_reports_exit_code_and_message(tmp_path):
     """PowerShell 5.1 + Stop: stderr cua icacls khong duoc thanh NativeCommandError mat thong diep."""
     r = ps(f"try {{ Invoke-Acl '{tmp_path / 'khong-co.txt'}' @('/grant', '*{USERS}:(R)') }} "
            "catch { 'THROW ' + $_.Exception.Message }")
@@ -68,7 +68,7 @@ def test_icacls_loi_bao_ro_ma_thoat_va_thong_diep(tmp_path):
     assert "THROW icacls" in r.stdout and "that bai (ma " in r.stdout and "khong-co.txt" in r.stdout
 
 
-def test_khoa_print_only_dung_chinh_sach_va_thu_tu(tmp_path):
+def test_lockdown_print_only_policy_and_order(tmp_path):
     d = install_dir(tmp_path)
     before = sddl(d)
     r = ps(f"Lock-InstallDir -Dir '{d}' -ServiceSids @('{LOCAL_SERVICE}') -PrintOnly")
@@ -99,7 +99,7 @@ def test_khoa_print_only_dung_chinh_sach_va_thu_tu(tmp_path):
     assert sddl(d) == before  # -PrintOnly khong doi gi
 
 
-def test_agent_khong_phai_quan_tri_duoc_ghi_du_lieu_cua_no(tmp_path):
+def test_non_admin_agent_can_write_its_own_data(tmp_path):
     d = install_dir(tmp_path)
     sid = "S-1-5-21-1111111111-2222222222-3333333333-1001"
     r = ps(f"Lock-InstallDir -Dir '{d}' -DataSids @('{sid}') -PrintOnly")
@@ -110,7 +110,7 @@ def test_agent_khong_phai_quan_tri_duoc_ghi_du_lieu_cua_no(tmp_path):
     assert f"CMD icacls.exe {d}\\shared /grant *{USERS}:(OI)(CI)(RX) *{sid}:(OI)(CI)(RX)" in r.stdout
 
 
-def test_junction_trong_thu_muc_thi_dung_lai_truoc_khi_doi_quyen(tmp_path):
+def test_junction_inside_stops_before_changing_acl(tmp_path):
     """icacls /T di theo junction va doi quyen thu muc DICH (vd junction toi C:\\Windows) -> phai dung lai."""
     d = install_dir(tmp_path)
     target = tmp_path / "noi_khac"
@@ -131,7 +131,7 @@ def test_junction_trong_thu_muc_thi_dung_lai_truoc_khi_doi_quyen(tmp_path):
         os.rmdir(link)  # chi xoa junction, khong xoa thu muc dich
 
 
-def test_kho_nam_trong_thu_muc_chuong_trinh_bi_tu_choi(tmp_path):
+def test_repo_inside_program_folder_is_refused(tmp_path):
     d = install_dir(tmp_path)
     r = ps(f"Lock-InstallDir -Dir '{d}' -KhoDirs @('{d}\\kho-data') -PrintOnly")
     assert "LOI (chay that se dung lai): Kho" in r.stdout, r.stdout + r.stderr
@@ -141,7 +141,7 @@ def test_kho_nam_trong_thu_muc_chuong_trinh_bi_tu_choi(tmp_path):
     assert sddl(d) == before
 
 
-def test_tu_choi_khoa_goc_o_dia_thu_muc_he_thong_va_thu_muc_la(tmp_path):
+def test_refuses_drive_root_system_and_unknown_folders(tmp_path):
     for bad in (os.environ.get("SystemDrive", "C:") + "\\", os.environ["USERPROFILE"], os.environ["windir"]):
         r = ps(f"Lock-InstallDir -Dir '{bad}' -PrintOnly")
         assert r.returncode != 0 and "thu muc he thong / goc o dia" in r.stdout + r.stderr, bad
@@ -150,7 +150,7 @@ def test_tu_choi_khoa_goc_o_dia_thu_muc_he_thong_va_thu_muc_la(tmp_path):
     assert "CMD" not in r.stdout
 
 
-def test_python_cho_task_system(tmp_path):
+def test_python_for_system_task(tmp_path):
     cai = install_dir(tmp_path)
     # khong co python
     r = ps(f"Get-ServicePython -PythonExe '{tmp_path}\\khong\\python.exe' -InstallDir '{cai}'")
@@ -182,7 +182,7 @@ def test_python_cho_task_system(tmp_path):
         assert r.returncode == 0 and f"RET {real}" in r.stdout, r.stdout + r.stderr
 
 
-def test_windows_powershell_mo_tu_tien_trinh_con_cua_pwsh7(tmp_path):
+def test_windows_powershell_launched_from_pwsh7_child(tmp_path):
     """GitHub Actions chay pytest trong pwsh 7: powershell.exe con thua huong PSModulePath co thu muc module cua
     PowerShell 7 dung truoc -> Get-Acl nap nham Microsoft.PowerShell.Security cua PowerShell 7 ("could not be loaded")
     va ca 3 script cai hong. Gia lap: module trung ten khong nap duoc dat o dau PSModulePath."""

@@ -15,19 +15,19 @@ def run(*args, timeout=120):
                           encoding="utf-8", errors="replace")
 
 
-def test_moi_module_bien_dich_duoc():
+def test_every_module_compiles():
     for pkg in ("core", "kho", "server", "agent", "shared", "desktop"):
         assert compileall.compile_dir(str(ROOT / pkg), quiet=1, force=True), pkg
 
 
 @pytest.mark.parametrize("mod", ["core", "kho", "server"])
-def test_lenh_m_khoi_dong_duoc(mod):
+def test_python_m_entry_points_start(mod):
     r = run("-m", mod, "--help")
     assert r.returncode == 0, r.stderr
     assert "usage" in r.stdout.lower() or "usage" in r.stderr.lower()
 
 
-def test_core_init_backup_restore_bang_dong_lenh(tmp_path):
+def test_core_cli_init_backup_restore(tmp_path):
     kho, data, out = tmp_path / "kho", tmp_path / "data", tmp_path / "ra"
     data.mkdir()
     (data / "a.txt").write_text("xin chào", encoding="utf-8")
@@ -51,7 +51,7 @@ def _ps(script, *args):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="script PowerShell cho Windows")
-def test_cai_dat_agent_print_only():
+def test_install_agent_print_only():
     # mac dinh: SYSTEM luc may khoi dong (khong can ai dang nhap)
     r = _ps("agent/cai_dat_agent.ps1", "-PrintOnly")
     assert r.returncode == 0, r.stdout + r.stderr
@@ -80,7 +80,7 @@ def test_cai_dat_agent_print_only():
 
 
 @pytest.mark.skipif(os.name != "nt", reason="script PowerShell cho Windows")
-def test_cai_dat_server_print_only():
+def test_install_server_print_only():
     r = _ps("server/cai_dat_server.ps1", "-PrintOnly", "-PublicUrl", "http://may-chu.tailnet.ts.net:5000")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "TASK \\BackupSystem\\BackupServer [AtStartup SYSTEM" in r.stdout and "-B -m server" in r.stdout
@@ -109,7 +109,7 @@ def test_server_set_public_url(tmp_path):
     assert r.returncode != 0 and "loopback" in r.stderr
 
 
-def test_dong_goi_app_print_only():
+def test_build_app_print_only():
     """Script dong goi exe: in dung lenh PyInstaller cho app quan tri + agent (khong build that)."""
     if os.name != "nt":
         pytest.skip("script PowerShell cho Windows")

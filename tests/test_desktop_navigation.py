@@ -47,7 +47,7 @@ def _until(cond, timeout=10.0):
     return False
 
 
-def test_tac_vu_mo_dung_ban_sao_luu_cua_no(env, win):
+def test_job_opens_its_own_backup(env, win):
     uid = env.admin["id"]
     bids = []
     for i in range(30):
@@ -66,7 +66,7 @@ def test_tac_vu_mo_dung_ban_sao_luu_cua_no(env, win):
     assert win.stack.currentWidget() is backups
 
 
-def test_su_kien_o_tong_quan_mo_dung_su_kien(env, win):
+def test_overview_event_opens_that_event(env, win):
     uid = env.admin["id"]
     ids = [database.add_event("backup", f"Sao lưu #{i}", "", "ok", uid)["id"] for i in range(5)]
     win.navigate("events")

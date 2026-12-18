@@ -19,7 +19,7 @@ def build(keys, n=20):
     return pid, data, entries, chunks
 
 
-def test_ghi_doc_xac_minh():
+def test_write_read_verify():
     k = Keys.generate("r")
     pid, data, entries, chunks = build(k)
     assert pid == hashlib.sha256(data).hexdigest()
@@ -32,7 +32,7 @@ def test_ghi_doc_xac_minh():
 
 
 @pytest.mark.parametrize("where", ["header", "blob", "index", "idtable", "footer", "cuoi"])
-def test_sua_1_byte_bat_ky_deu_bi_phat_hien(where):
+def test_any_single_byte_change_is_detected(where):
     k = Keys.generate("r")
     pid, data, entries, _ = build(k)
     n = len(entries)
@@ -47,14 +47,14 @@ def test_sua_1_byte_bat_ky_deu_bi_phat_hien(where):
         packer.verify_pack(bytes(bad), hashlib.sha256(bad).hexdigest(), k)
 
 
-def test_sai_khoa_khong_doc_duoc_index():
+def test_wrong_key_cannot_read_index():
     k = Keys.generate("r")
     pid, data, _, _ = build(k)
     with pytest.raises(IntegrityError):
         packer.read_index(Keys.generate("r"), data)
 
 
-def test_dong_pack_theo_kich_thuoc_muc_tieu():
+def test_packs_close_at_target_size():
     k = Keys.generate("r")
     w = packer.PackWriter(k, target=10_000)
     blob = k.encrypt_chunk(k.chunk_id(os.urandom(4000)), os.urandom(4000))
