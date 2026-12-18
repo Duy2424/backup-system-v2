@@ -17,7 +17,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-RPC_METHODS = ("fs.quick", "fs.list", "sysinfo", "ping")
+RPC_METHODS = ("fs.quick", "fs.list", "sysinfo", "ping", "v2.ls")
 
 
 class AgentUnavailable(RuntimeError):

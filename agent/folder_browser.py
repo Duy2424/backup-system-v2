@@ -1,24 +1,19 @@
 """
-HTTP nho tren agent de web (qua server) duyet thu muc cua may agent.
+Duyet thu muc cua may agent cho app quan tri - goi qua kenh dieu khien nguoc (agent.control: fs.quick, fs.list).
 
-  GET /folders/quick, /folders/list?path=..., /folders/ping
-Bat buoc header X-Auth-Token. Mac dinh chi nghe 127.0.0.1; server o may khac thi dat BROWSER_HOST=0.0.0.0.
+Cong HTTP 5001 kieu cu (server goi vao agent, xac thuc bang token tai khoan) da bo: may tram khong mo cong nao va
+khong giu token tai khoan.
 """
-import hmac
-import json
 import logging
 import os
 import platform
 import string
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
-
-from shared import config
+from datetime import datetime
 
 log = logging.getLogger("agent.browser")
 IS_WINDOWS = platform.system() == "Windows"
 MAX_FILES = 200
+_HIDDEN_SYSTEM = 0x2 | 0x4  # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
 
 
 def get_drives():
@@ -42,6 +37,23 @@ def get_quick_picks():
     return picks
 
 
+def _protected(e):
+    """Windows: muc vua an vua he thong ($RECYCLE.BIN, System Volume Information, pagefile.sys, desktop.ini) - Explorer
+    luon an, khong ai chon de sao luu / luu vao. Muc chi an (AppData, ProgramData) van hien."""
+    if not IS_WINDOWS:
+        return False
+    attrs = getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0)  # Windows: co san, khong doc them dia
+    return attrs & _HIDDEN_SYSTEM == _HIDDEN_SYSTEM
+
+
+def _mtime(st):
+    """Ngay sua (gio dia phuong, ISO) cho cot "Ngay sua" cua hop chon thu muc; loi thi bo qua."""
+    try:
+        return datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def list_directory(path):
     if not path:
         if IS_WINDOWS:
@@ -49,17 +61,26 @@ def list_directory(path):
                     "folders": [{"name": d, "path": d, "is_drive": True} for d in get_drives()]}
         path = "/"
     path = os.path.normpath(path)
+    if IS_WINDOWS and path[1:2] == ":":
+        path = path[0].upper() + path[1:]  # go "d:/ketoan" -> hien "D:\ketoan" nhu Explorer
     if not os.path.isdir(path):
         return {"error": f"Không phải thư mục hoặc không tồn tại: {path}"}
-    folders, files = [], []
+    folders, files, more = [], [], 0
     try:
         with os.scandir(path) as it:
             for e in it:
                 try:
-                    if e.is_dir(follow_symlinks=False):
-                        folders.append({"name": e.name, "path": e.path, "is_drive": False})
-                    elif e.is_file(follow_symlinks=False) and len(files) < MAX_FILES:
-                        files.append({"name": e.name, "path": e.path, "size": e.stat().st_size})
+                    if _protected(e):
+                        continue
+                    if e.is_dir(follow_symlinks=False):  # Windows: stat cua DirEntry co san, khong ton them lan doc
+                        folders.append({"name": e.name, "path": e.path, "is_drive": False,
+                                        "mtime": _mtime(e.stat(follow_symlinks=False))})
+                    elif e.is_file(follow_symlinks=False):
+                        if len(files) >= MAX_FILES:
+                            more += 1
+                            continue
+                        st = e.stat(follow_symlinks=False)
+                        files.append({"name": e.name, "path": e.path, "size": st.st_size, "mtime": _mtime(st)})
                 except OSError:
                     continue
     except PermissionError:
@@ -71,51 +92,6 @@ def list_directory(path):
     parent = os.path.dirname(path.rstrip("\\/"))
     if IS_WINDOWS and len(path) <= 3:
         parent = ""
-    return {"current": path, "parent": parent if parent != path else None, "folders": folders, "files": files}
+    return {"current": path, "parent": parent if parent != path else None, "folders": folders, "files": files,
+            "more_files": more}  # so file khong gui (qua MAX_FILES) - hop chon bao "chi hien N file dau"
 
-
-class BrowserHandler(BaseHTTPRequestHandler):
-    server_version = "BackupAgentBrowser/1.5"
-
-    def _json(self, data, status=200):
-        body = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        token = self.headers.get("X-Auth-Token", "")
-        if not config.AGENT_TOKEN or not hmac.compare_digest(token, config.AGENT_TOKEN):
-            return self._json({"error": "unauthorized"}, 401)
-        u = urlparse(self.path)
-        try:
-            if u.path == "/folders/list":
-                return self._json(list_directory(parse_qs(u.query).get("path", [""])[0]))
-            if u.path == "/folders/quick":
-                return self._json({"quick_picks": get_quick_picks(), "drives": get_drives(),
-                                   "hostname": platform.node()})
-            if u.path == "/folders/ping":
-                return self._json({"ok": True, "hostname": platform.node()})
-            return self._json({"error": "not_found"}, 404)
-        except Exception as e:  # noqa: BLE001
-            log.exception("Loi folder browser")
-            return self._json({"error": str(e)}, 500)
-
-    def log_message(self, fmt, *args):
-        pass
-
-
-def start_browser_server(host=None, port=None):
-    """Chay trong thread nen. Tra ve server (hoac None neu khong mo duoc cong)."""
-    host, port = host or config.BROWSER_HOST, port or config.BROWSER_PORT
-    try:
-        httpd = ThreadingHTTPServer((host, port), BrowserHandler)
-    except OSError as e:
-        log.error("Khong mo duoc folder browser %s:%s - %s", host, port, e)
-        return None
-    threading.Thread(target=httpd.serve_forever, name="folder-browser", daemon=True).start()
-    log.info("Folder browser nghe %s:%s", host, port)
-    return httpd

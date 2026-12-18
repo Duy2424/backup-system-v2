@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFra
                                QRadioButton, QSplitter, QVBoxLayout)
 
 from desktop import fmt, tasks
+from desktop.browse import BrowseDialog
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
 from desktop.widgets import (Card, EmptyState, Table, button, confirm, fill_combo, hline, kv_grid, label,
@@ -335,13 +336,26 @@ class BackupsPage(Page):
         d = button("Chạy thử khôi phục", "eye", on_click=lambda: self.restore(dry=True))
         d.setEnabled(can)
         self.dl.addWidget(d)
+        if b.get("kind") == "v2":  # kho v2: xem ten file (agent giai ma danh sach) va tai ve tung file / thu muc
+            x = button("Xem file và tải từng file…", "search", on_click=self.browse,
+                       tip="Xem tên file trong bản này; nội dung chỉ được giải mã khi tải về máy nhận.")
+            x.setEnabled(can)
+            self.dl.addWidget(x)
         self.dl.addStretch(1)
 
     def restore(self, dry=False):
         b = self._current()
         if not b or b.get("status") != "completed":
             return
-        dlg = RestoreDialog(self, self.api, b, self.agents, dry)
+        self._done(RestoreDialog(self, self.api, b, self.agents, dry))
+
+    def browse(self):
+        b = self._current()
+        if not b or b.get("status") != "completed" or b.get("kind") != "v2":
+            return
+        self._done(BrowseDialog(self, self.api, b, self.agents))
+
+    def _done(self, dlg):
         if dlg.exec() and dlg.job:
             j = dlg.job
             toast(f"Đã tạo tác vụ #{j['id']}: {fmt.job_title(j)} trên {fmt.job_machine(j)}")

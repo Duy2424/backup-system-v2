@@ -5,7 +5,7 @@ Cau hinh chung cho server va agent. Uu tien: bien moi truong > agent/agent_confi
   BACKUP_SECRET_KEY                      khoa phien (khong dat thi tu sinh)
   BACKUP_ADMIN_PASSWORD                  mat khau admin luc khoi tao
   BACKUP_WORK_DIR / BACKUP_STORAGE_DIR / BACKUP_DB
-  BACKUP_SERVER_URL / BACKUP_AGENT_TOKEN (agent)
+  BACKUP_SERVER_URL / BACKUP_AGENT_TOKEN (agent; AGENT_TOKEN = MA DANG KY may, khong phai token tai khoan)
 """
 import os
 import platform
@@ -78,22 +78,26 @@ CONNECTION_LIMIT = int(_env("BACKUP_CONNECTION_LIMIT", "480" if sys.platform == 
 AGENT_CONFIG_FILE = os.path.join(BASE_DIR, "agent", "agent_config.txt")
 _agent_cfg = _read_kv(AGENT_CONFIG_FILE)
 SERVER_URL = _env("BACKUP_SERVER_URL", _agent_cfg.get("SERVER_URL", "http://127.0.0.1:5000")).rstrip("/")
-# Token TAI KHOAN chi dung de dang ky may lan dau; sau do agent dung khoa rieng (AGENT_IDENTITY_FILE)
+# MA DANG KY may (dk_..., tao o app quan tri: May tram > Them may; dung 1 lan, co han). Chi dung de dang ky lan dau:
+# dang ky xong agent tu xoa ma khoi agent_config.txt va tu do chi dung khoa rieng cua may (AGENT_IDENTITY_FILE).
 AGENT_TOKEN = _env("BACKUP_AGENT_TOKEN", _agent_cfg.get("AGENT_TOKEN", ""))
+ENROLL_PREFIX = "dk_"  # moi ma dang ky deu bat dau bang day; token tai khoan thi khong
 AGENT_POLL_INTERVAL = float(_env("BACKUP_POLL_INTERVAL", _agent_cfg.get("POLL_INTERVAL", "3")))
 # long-poll: server giu ket noi toi da N giay cho toi khi co viec (0 = hoi kieu cu moi POLL_INTERVAL giay)
 AGENT_LONG_POLL = float(_env("BACKUP_LONG_POLL", _agent_cfg.get("LONG_POLL", "20")))
 AGENT_IDENTITY_FILE = _env("BACKUP_AGENT_IDENTITY", _agent_cfg.get("IDENTITY_FILE", "")) or None  # None -> INSTANCE_DIR
 # Ten hien thi cua may tren server (mac dinh = ten may Windows)
 AGENT_NAME = _env("BACKUP_AGENT_NAME", _agent_cfg.get("AGENT_NAME", ""))
-# Bat cong trinh duyet thu muc kieu cu (server goi vao agent). Mac dinh TAT: dung kenh dieu khien nguoc.
-BROWSER_LEGACY = _env("BACKUP_BROWSER_LEGACY", _agent_cfg.get("BROWSER_LEGACY", "0")) == "1"
 # HTTPS toi server: file CA (PEM) de tin chung chi tu ky; "0" = khong kiem tra (chi de thu)
 SERVER_CA = _env("BACKUP_SERVER_CA", _agent_cfg.get("SERVER_CA", ""))
-# Folder browser cua agent (server goi vao de web UI duyet thu muc may agent).
-# 127.0.0.1 khi agent va server cung may (khuyen nghi); 0.0.0.0 neu server o may khac.
-BROWSER_HOST = _env("BACKUP_BROWSER_HOST", _agent_cfg.get("BROWSER_HOST", "127.0.0.1"))
-BROWSER_PORT = int(_env("BACKUP_BROWSER_PORT", _agent_cfg.get("BROWSER_PORT", "5001")))
+# (Cong duyet thu muc kieu cu 5001 - BROWSER_LEGACY/BROWSER_HOST/BROWSER_PORT - da bo: app duyet thu muc qua kenh
+# dieu khien nguoc do agent tu mo ra, may tram khong mo cong nao.)
+
+
+def read_agent_config():
+    """Doc lai agent_config.txt ngay luc goi (agent dung de nhan ma dang ky moi khong can khoi dong lai)."""
+    return _read_kv(AGENT_CONFIG_FILE)
+
 
 # ===== AGENT: dong co v2 (chia mau + khu trung lap + AES-GCM) =====
 # ENGINE=v2 trong agent_config.txt -> job sao luu/khoi phuc tren web chay bang core/ (kho v2).

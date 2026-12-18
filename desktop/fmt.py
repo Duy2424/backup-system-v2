@@ -159,6 +159,8 @@ def seconds_between(a, b=None):
 def job_title(j):
     t, p = j.get("type"), j.get("params") or {}
     if t == "restore":
+        if p.get("include_count"):  # tai ve tung file / thu muc chon tu ban v2
+            return f"{'Chạy thử tải về' if p.get('dry_run') else 'Tải về'} {fmt_int(p['include_count'])} mục"
         return "Chạy thử khôi phục" if p.get("dry_run") else "Khôi phục"
     if t == "verify":
         return "Khôi phục thử theo lịch" if p.get("schedule_id") else "Khôi phục thử"

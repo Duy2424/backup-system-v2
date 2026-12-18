@@ -3,6 +3,7 @@ import os
 
 
 from shared import config, database
+from tests.agent_helpers import agent_api
 from tests.core_helpers import PASSWORD, file_hashes, new_repo, write
 
 
@@ -42,7 +43,7 @@ def test_job_web_chay_bang_v2(env, tmp_path, monkeypatch):
     write(data / "ghi chú.txt", "nội dung".encode())
     goc = file_hashes(data)
     uid = env.admin["id"]
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"])
+    api = agent_api(env)
 
     jid = database.create_job(uid, "backup", {"components": ["files", "ipv4"], "paths": [str(data)]})
     A.run_job(api, api.poll())

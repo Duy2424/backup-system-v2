@@ -1,5 +1,6 @@
 """
-Kenh dieu khien cua agent: tra loi yeu cau cua app quan tri (duyet thu muc, thong tin may).
+Kenh dieu khien cua agent: tra loi yeu cau cua app quan tri (duyet thu muc, thong tin may, xem danh sach file trong
+ban sao luu kho v2).
 Ket noi do agent mo ra -> khong can mo cong nao tren may agent.
 
 Server moi (tra "rpc": true): luc may RANH, long-poll nhan viec mang luon yeu cau dieu khien -> moi may chi giu
@@ -117,6 +118,10 @@ def handle(method, params):
         return folder_browser.list_directory(str((params or {}).get("path") or ""))
     if method == "sysinfo":
         return sysinfo()
+    if method == "v2.ls":
+        # xem trong ban sao luu kho v2 co file gi: chi giai ma danh sach ten, khong doc noi dung file
+        from agent.agent import v2_engine
+        return v2_engine().browse(params)
     raise ValueError(f"Không hỗ trợ yêu cầu {method}")
 
 

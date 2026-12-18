@@ -35,6 +35,52 @@ PACK_CACHE = 8
 _ATTR_MASK = 0x1 | 0x2 | 0x4 | 0x20 | 0x2000  # READONLY HIDDEN SYSTEM ARCHIVE NOT_CONTENT_INDEXED
 
 
+def _clean_path(p):
+    """Duong dan trong snapshot: dau '/', bo '/' o dau va cuoi ("" = goc)."""
+    return str(p or "").replace("\\", "/").strip("/")
+
+
+def _norm_paths(include):
+    """include: None | chuoi | danh sach chuoi -> tuple duong dan (khong trung, giu thu tu)."""
+    if include is None or include == "":
+        return ()
+    items = [include] if isinstance(include, str) else list(include)
+    out = [_clean_path(p) for p in items]
+    if not all(out):
+        raise ValueError("Mục cần khôi phục không được rỗng")
+    return tuple(dict.fromkeys(out))
+
+
+def _under_any(path, prefixes):
+    """path la mot trong `prefixes` (set) hoac nam ben trong mot muc do. O(do sau), khong O(so muc)."""
+    while True:
+        if path in prefixes:
+            return True
+        i = path.rfind("/")
+        if i < 0:
+            return False
+        path = path[:i]
+
+
+def common_parent(paths):
+    """Thu muc cha chung sau nhat cua cac muc ("" = goc). Tai ve cac muc chon trong mot thu muc -> giu cau truc tu
+    thu muc do: chon DuLieu/KeToan/a.xlsx + DuLieu/KeToan/HopDong -> base DuLieu/KeToan."""
+    parents = [p.rpartition("/")[0].split("/") if "/" in p else [] for p in _norm_paths(paths)]
+    out = []
+    for seg in zip(*parents):
+        if any(s != seg[0] for s in seg):
+            break
+        out.append(seg[0])
+    return "/".join(out)
+
+
+def _iso_ns(ns):
+    try:
+        return datetime.fromtimestamp(ns / 1e9).astimezone().isoformat(timespec="seconds") if ns else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def now_iso():
     # mili giay: 2 snapshot trong cung 1 giay van sap xep dung (latest)
     return datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -327,10 +373,17 @@ class Repository:
             tree = [e for e in tree if e["path"] == p or e["path"].startswith(p + "/")]
         return [{k: e.get(k) for k in ("path", "type", "size", "mtime_ns", "sha256")} for e in tree]
 
+    def index(self, snapshot_id):
+        """Danh muc de duyet snapshot (ten / kich thuoc / ngay sua, khong co danh sach mau) - xem SnapshotIndex."""
+        return SnapshotIndex(self.load_snapshot(snapshot_id), snapshot_id)
+
     def restore(self, snapshot_id, target=None, include=None, progress=None, partial=None,
-                in_place=False, delete_extra=False, dry_run=False):
+                in_place=False, delete_extra=False, dry_run=False, base=None):
         """
         target    : khoi phuc ra thu muc nay (<target>/<ten goc>/...).
+        include   : chi khoi phuc cac muc nay - mot duong dan trong snapshot (vd "DuLieu/KeToan") hoac danh sach.
+        base      : (chi voi target) bo phan dau `base` khi ghi: base="DuLieu/KeToan" thi "DuLieu/KeToan/a.xlsx" ghi
+                    thanh <target>/a.xlsx - tai ve cac muc chon trong app ma khong keo theo ca cay thu muc goc.
         in_place  : khoi phuc VE VI TRI CU (thu muc nguon ghi trong snapshot); file khong doi
                     (cung size + mtime, hoac cung SHA-256) duoc bo qua.
         delete_extra (chi in_place): xoa file hien co ma snapshot khong co - mac dinh TAT.
@@ -340,13 +393,26 @@ class Repository:
         t0 = time.perf_counter()
         if not in_place and not target:
             raise ValueError("Cần target hoặc in_place=True")
+        incs = _norm_paths(include)
+        inc_set = set(incs)
+        base = _clean_path(base)
+        if base and in_place:
+            raise ValueError("base chỉ dùng khi khôi phục ra thư mục khác (target)")
         snap = self.load_snapshot(snapshot_id)
         tree = snap["tree"]
-        if include:
-            inc = include.strip("/").replace("\\", "/")
-            tree = [e for e in tree if e["path"] == inc or e["path"].startswith(inc + "/")]
-            if not tree:
-                raise NotFound(f"Snapshot không có '{include}'")
+        if incs:
+            tree = [e for e in tree if _under_any(e["path"], inc_set)]
+            present = {e["path"] for e in tree}  # thu muc cha luon co muc rieng (scan ghi thu muc truoc noi dung)
+            missing = [p for p in incs if p not in present]
+            if missing:
+                more = f" (và {len(missing) - 1} mục khác)" if len(missing) > 1 else ""
+                raise NotFound(f"Snapshot không có '{missing[0]}'{more}")
+        if base:  # kiem tra truoc khi ghi bat ky gi
+            out = next((e["path"] for e in tree if not (e["path"].startswith(base + "/")
+                                                        or (e["path"] == base and e["type"] == "dir"))), None)
+            if out is not None:
+                raise ValueError(f"'{out}' không nằm trong thư mục '{base}'")
+        base_parts = base.split("/") if base else []
         roots = {r["name"]: r["source"] for r in snap["roots"]}
         target = os.path.abspath(target) if target else None
 
@@ -358,7 +424,7 @@ class Repository:
                 if parts[0] not in roots:
                     raise IntegrityError(f"Không rõ thư mục gốc của {path!r}")
                 return os.path.join(roots[parts[0]], *parts[1:])
-            return os.path.join(target, *parts)
+            return os.path.join(target, *parts[len(base_parts):])
 
         def unchanged(dest, e):
             try:
@@ -385,7 +451,7 @@ class Repository:
         lost = [h for h in ids if h not in loc]
         if lost:
             raise IntegrityError(f"Kho thiếu {len(lost)} mẩu mà snapshot cần (vd {lost[0][:12]})")
-        cache = _RangeFetcher(self) if (partial if partial is not None else bool(include)) else _PackCache(self)
+        cache = _RangeFetcher(self) if (partial if partial is not None else bool(incs)) else _PackCache(self)
         prog = _Progress(progress, sum(e["size"] for e in todo))
 
         if not dry_run:
@@ -425,14 +491,18 @@ class Repository:
             st["bytes"] += size
         if in_place and delete_extra:
             wanted = {e["path"] for e in files}
-            scope = [r for n, r in roots.items() if not include or include.strip("/").split("/")[0] == n]
-            for cur in scan(scope, make_matcher()):
-                in_scope = not include or cur.path == include.strip("/") or cur.path.startswith(include.strip("/") + "/")
-                if cur.type == "file" and in_scope and cur.path not in wanted:
-                    st["deleted"] += 1
-                    if not dry_run:
-                        _make_writable(cur.abs)
-                        os.remove(long_path(cur.abs))
+            tops = {p.split("/")[0] for p in incs}
+            for name, source in roots.items():
+                if incs and name not in tops:
+                    continue
+                # quet tung goc rieng: scan dat ten goc theo ten thu muc, con snapshot co the la "Data~2" (trung ten)
+                for cur in scan([source], make_matcher()):
+                    rel = name + cur.path[len(cur.path.split("/")[0]):]
+                    if cur.type == "file" and (not incs or _under_any(rel, inc_set)) and rel not in wanted:
+                        st["deleted"] += 1
+                        if not dry_run:
+                            _make_writable(cur.abs)
+                            os.remove(long_path(cur.abs))
         if not dry_run:
             for e in reversed(tree):  # mtime thu muc dat sau cung (ghi file lam doi mtime)
                 if e["type"] == "dir":
@@ -514,6 +584,74 @@ class Repository:
             except (IntegrityError, RepoError, ValueError) as ex:
                 errors.append(str(ex) if s["id"][:12] in str(ex) else f"snapshot {s['id'][:12]}: {ex}")
         return {"packs": len(packs), "chunks": len(index), "snapshots": len(snaps), "errors": errors}
+
+
+class SnapshotIndex:
+    """
+    Danh muc de DUYET mot snapshot: chi giu ten, loai, kich thuoc, ngay sua cua tung muc (bo danh sach mau va SHA-256),
+    tra loi tung thu muc mot (co phan trang) va tim theo ten. Mo danh muc can khoa cua kho (snapshot ma hoa ca ten
+    file) nhung khong doc mau du lieu nao: app biet trong ban sao luu co file gi, noi dung chi giai ma khi tai ve.
+    """
+
+    def __init__(self, snap, sid=None):
+        self.sid, self.time, self.host = sid, snap.get("time"), snap.get("host")
+        self.roots = [{"name": r["name"], "source": r.get("source")} for r in snap.get("roots", [])]
+        self.entries = []  # (path, name, type, size, mtime_ns) theo thu tu trong snapshot
+        self._kids = {}  # thu muc cha ("" = goc) -> [chi so trong self.entries]
+        self._dirs = {"": [0, 0]}  # thu muc -> [so file, tong byte] cua ca cay con
+        for e in snap.get("tree", []):
+            path = e["path"]
+            parent, _, name = path.rpartition("/")
+            typ = e.get("type") or "file"
+            size = int(e.get("size") or 0) if typ == "file" else 0
+            self._kids.setdefault(parent, []).append(len(self.entries))
+            self.entries.append((path, name, typ, size, int(e.get("mtime_ns") or 0)))
+            if typ == "dir":
+                self._dirs.setdefault(path, [0, 0])
+            elif typ == "file":
+                d = parent
+                while True:
+                    acc = self._dirs.setdefault(d, [0, 0])
+                    acc[0] += 1
+                    acc[1] += size
+                    if not d:
+                        break
+                    d = d.rpartition("/")[0]
+        ent = self.entries
+        for kids in self._kids.values():  # thu muc truoc, roi ten A-Z (khong phan biet hoa thuong)
+            kids.sort(key=lambda i: (ent[i][2] != "dir", ent[i][1].casefold(), ent[i][1]))
+
+    def _item(self, i):
+        path, name, typ, size, mtime_ns = self.entries[i]
+        d = {"name": name, "path": path, "type": typ, "size": size, "mtime": _iso_ns(mtime_ns)}
+        if typ == "dir":
+            d["files"], d["size"] = self._dirs.get(path, (0, 0))
+        return d
+
+    def _dir(self, path):
+        path = _clean_path(path)
+        if path not in self._dirs:
+            raise NotFound(f"Bản sao lưu không có thư mục '{path}'")
+        return path
+
+    def stats(self, path=""):
+        files, size = self._dirs.get(_clean_path(path), (0, 0))
+        return {"files": files, "size": size}
+
+    def children(self, path="", offset=0, limit=500):
+        """Cac muc ngay trong thu muc `path` ("" = goc)."""
+        path = self._dir(path)
+        kids = self._kids.get(path, [])
+        return {"path": path, "entries": [self._item(i) for i in kids[offset:offset + limit]], "total": len(kids),
+                "offset": offset, "limit": limit, **self.stats(path)}
+
+    def search(self, text, path="", offset=0, limit=500):
+        """Tim theo ten (khong phan biet hoa thuong) trong ca cay con cua `path`."""
+        path = self._dir(path)
+        needle, pre = text.casefold(), (path + "/" if path else "")
+        hits = [i for i, e in enumerate(self.entries) if needle in e[1].casefold() and e[0].startswith(pre)]
+        return {"path": path, "query": text, "entries": [self._item(i) for i in hits[offset:offset + limit]],
+                "total": len(hits), "offset": offset, "limit": limit, **self.stats(path)}
 
 
 class _PackCache:

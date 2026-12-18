@@ -31,9 +31,11 @@ Giao diện web cũ (`http://<server>:5000`) vẫn chạy được, nhưng công
                            kho v2 :8080 ──── đẩy hằng ngày, chỉ thêm ────► S3 + Object Lock (COMPLIANCE, N ngày)
 ```
 
-**1. Giao việc theo từng máy.** Mỗi agent tự đăng ký lần đầu bằng token tài khoản và nhận một **khoá riêng của máy**
-(server chỉ giữ SHA-256 của khoá). Quản trị viên khoá hoặc gỡ một máy mà các máy khác không bị ảnh hưởng. Mỗi tác vụ
-ghi rõ máy đích; agent giữ một kết nối long-poll nên việc xuống máy gần như tức thì. Agent không mở cổng nào: app duyệt
+**1. Giao việc theo từng máy.** Mỗi agent đăng ký một lần bằng **mã đăng ký** do quản trị viên tạo (có hạn, dùng cho
+số máy định trước) và nhận một **khoá riêng của máy**; server chỉ giữ SHA-256 của mã và của khoá. Đăng ký xong agent
+tự xoá mã khỏi cấu hình. Máy trạm không giữ token tài khoản, nên lộ một máy không mở được cả tài khoản. Quản trị viên
+khoá hoặc gỡ một máy mà các máy khác không bị ảnh hưởng; gỡ máy là thu hồi khoá, máy đó không tự đăng ký lại được,
+muốn thêm lại phải có mã mới. Mỗi tác vụ ghi rõ máy đích; agent giữ một kết nối long-poll nên việc xuống máy gần như tức thì. Agent không mở cổng nào: app duyệt
 thư mục hay xem thông tin máy trạm qua **kênh điều khiển ngược** (server → agent), chạy được qua NAT và Tailscale.
 
 **2. Sao lưu file.** Agent chép nguyên file và thư mục ra nơi người dùng chọn. Trước khi chép, cổng chặn so danh sách
@@ -57,6 +59,39 @@ không có gì bị ghi đè, và web hiện thông báo đỏ "CỔNG CHẶN B�
 **5. Khôi phục.** Luôn có nút Chạy thử để xem trước sẽ thêm, ghi đè, xoá bao nhiêu file. Agent chỉ ghi file thiếu hoặc
 khác; file thừa (ví dụ file `.locked` do ransomware tạo) chỉ bị xoá khi người dùng tick. Với bản cấu hình, có thể tick
 "Áp dụng lại cấu hình mạng và hệ thống".
+
+**Xem file và tải từng file (bản kho v2, cả web lẫn app).** Kho và cloud vẫn mã hoá cả tên lẫn nội dung, nhưng người
+dùng vẫn biết trong bản có gì:
+
+- Server không giữ mật khẩu kho, nên danh sách do một agent đang trực tuyến có mật khẩu kho đọc. Agent mở snapshot và
+  chỉ trả về tên, dung lượng, ngày sửa; không đọc mẩu dữ liệu nào.
+- Người dùng duyệt thư mục, tìm theo tên, đánh dấu file hoặc thư mục, rồi chọn máy nhận và thư mục đích.
+- Agent máy nhận chỉ tải các mẩu (đã mã hoá) của đúng những mục đó, giải mã tại máy rồi ghi ra thư mục đích. Cấu trúc
+  được giữ, tính từ thư mục chung của các mục đã chọn.
+- Nội dung không bao giờ được giải mã trên server, trong kho hay trên cloud. Tên file chỉ đi qua server lúc xem để tới
+  app, server không lưu lại.
+- Mỗi lần tải ghi nhật ký: ai tải những mục nào, về máy nào, thư mục nào.
+
+Giới hạn:
+
+- Cần ít nhất một agent có mật khẩu kho đang trực tuyến để xem danh sách. Máy nhận cũng phải là agent có mật khẩu kho,
+  như khi khôi phục v2 bình thường.
+- File trùng tên ở thư mục đích bị ghi đè.
+- Bản `.bkup` cũ và bản sao chép file không dùng tính năng này. Bản sao chép vốn là file thường, không mã hoá.
+
+**Hộp chọn thư mục / file trên máy trạm (nút "Chọn…", cả web lẫn app).** Trông và dùng như cửa sổ Open của Windows:
+
+- Nút lùi, tiến, lên (Alt+←, Alt+→, Alt+↑). Lên thư mục cha thì thư mục vừa rời được chọn sẵn.
+- Thanh địa chỉ bấm được từng cấp. Bấm vào chỗ trống (hoặc Ctrl+L) để gõ đường dẫn.
+- Ô tìm trong thư mục đang xem, không cần gõ dấu ("hop dong" khớp "Hợp đồng").
+- Khung trái có lối tắt (Desktop, Documents...) và các ổ đĩa. Xem dạng biểu tượng lớn hoặc chi tiết (ngày sửa, loại,
+  kích thước, bấm tiêu đề cột để sắp xếp).
+- Đường dẫn có sẵn là một file hoặc chưa tồn tại thì hộp mở thư mục cha gần nhất và giữ nguyên chữ đã gõ.
+
+Đây không phải hộp Open thật của Windows. Hộp Open thật chỉ thấy ổ đĩa của máy đang mở app, còn thư mục cần chọn nằm trên
+máy trạm. Muốn xem ổ máy khác bằng Explorer thì phải mở chia sẻ ổ (SMB, cổng 445) kèm tài khoản admin, trái với thiết kế
+máy trạm không mở cổng nào. Ở đây agent đọc danh sách qua kênh điều khiển, ẩn mục vừa ẩn vừa hệ thống (`$RECYCLE.BIN`,
+`System Volume Information`) như Explorer, và gửi tối đa 200 file mỗi thư mục.
 
 **6. Kho chỉ cho thêm.** API kho trả 405 cho DELETE, PATCH, MOVE; PUT trùng ID thì bỏ qua. Pack được kiểm tra SHA-256
 khi kho nhận và khi khôi phục, nên sửa 1 byte trong kho cũng bị phát hiện.
@@ -99,18 +134,37 @@ sang. Đặt `NO_PAUSE=1` để hai file không dừng chờ phím khi gọi t�
    `100.64.0.0/10` (thêm `-AllowLan` để mở cho mạng LAN). `-PublicUrl` là địa chỉ máy trạm dùng để tới server;
    script từ chối `localhost` / `127.0.0.1`. Kho chạy kèm theo `kho\start_kho.bat` (chỉ nghe 127.0.0.1, agent đi
    qua server). Mật khẩu admin lần đầu nằm ở `instance\admin_password.txt`.
+
+   Task chạy bằng SYSTEM nạp mã Python từ thư mục cài đặt, nên thư mục mà người dùng thường ghi được là đường leo
+   thang lên SYSTEM. Vì vậy trước khi đăng ký task, script **khoá quyền thư mục cài đặt**
+   (`deploy\common\khoa_thu_muc.ps1`): chủ sở hữu là Administrators, chỉ SYSTEM + Administrators sửa được; người
+   dùng thường chỉ đọc mã nguồn và `.venv`; CSDL, `instance\`, `storage\`, `work\` chỉ admin. Script dừng lại nếu
+   trong thư mục có junction/symlink, hoặc nếu Python gốc mà `.venv` dùng bị người dùng thường sửa được. Nên đặt mã
+   nguồn ở thư mục riêng (vd `C:\BackupSystem`, không trong thư mục cá nhân hay OneDrive) và tạo `.venv` bằng Python
+   cài cho mọi người dùng (`C:\Program Files`). Sau khi khoá, cập nhật mã (`git pull`) phải chạy từ PowerShell quyền
+   Administrator.
 3. **App quản trị** trên máy của quản trị viên: `desktop\start_console.bat` (hoặc `BackupConsole.exe`), nhập địa chỉ
    server, đăng nhập. Muốn dùng HTTPS với chứng chỉ riêng của công ty thì tick "CA tự ký" và chọn file CA.
-4. **Thêm máy trạm.** Trong app: Máy trạm → Thêm máy. Hộp thoại gợi ý địa chỉ server (ưu tiên Tailscale, cảnh báo nếu là
-   loopback) và sinh sẵn cấu hình. Trên máy trạm (Administrator):
+4. **Thêm máy trạm.** Trong app: Máy trạm → Thêm máy → chọn hạn dùng và số máy → **Tạo mã đăng ký**. Hộp thoại gợi ý
+   địa chỉ server (ưu tiên Tailscale, cảnh báo nếu là loopback) và sinh sẵn cấu hình cùng lệnh cài. Mã (`dk_…`) chỉ hiện
+   một lần; danh sách mã đã tạo cho biết mã nào còn dùng được và có nút thu hồi. Chép thư mục chương trình kèm cả
+   `deploy\` (cần `deploy\common\`) sang máy trạm, rồi chạy (Administrator):
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy\agent\cai_dat_agent.ps1 -ServerUrl http://may-chu.tailnet-abc.ts.net:5000 -Token <token>
+   powershell -ExecutionPolicy Bypass -File deploy\agent\cai_dat_agent.ps1 -ServerUrl http://may-chu.tailnet-abc.ts.net:5000 -Token dk_...
    ```
 
-   Agent chạy nền bằng SYSTEM khi máy khởi động (không cần ai đăng nhập), tự đăng ký và hiện trong app sau vài giây.
-   File mật khẩu kho (`V2_PASSWORD_FILE`) được khoá quyền chỉ SYSTEM + Administrators đọc.
-5. **Cloud.** Trong app: Cloud bất biến → nhập endpoint S3, bucket, access key → Tạo bucket (bật Object Lock) → chọn
+   Agent chạy nền bằng SYSTEM khi máy khởi động (không cần ai đăng nhập), đăng ký bằng mã, tự xoá mã khỏi
+   `agent\agent_config.txt` rồi hiện trong app sau vài giây. Mã hết hạn, đã dùng hết lượt hoặc bị thu hồi thì bị từ
+   chối; agent đọc lại `agent_config.txt` mỗi phút nên dán mã mới vào là dùng được ngay, không cần khởi động lại.
+   Script khoá quyền thư mục agent giống máy chủ; `agent_config.txt` và file mật khẩu kho (`V2_PASSWORD_FILE`) chỉ
+   SYSTEM + Administrators đọc.
+5. **Nâng cấp từ bản dùng token tài khoản.** Agent không còn nhận token tài khoản (cả để đăng ký lẫn để gọi API).
+   Máy đã có khoá riêng (`instance\agent_identity.json`) chạy tiếp bình thường; máy chưa có khoá cần mã đăng ký mới.
+   Token tài khoản còn sót trong `agent_config.txt` được agent tự xoá. Token tài khoản giờ chỉ dùng cho webhook
+   `/api/notify` (app: Cài đặt → Token webhook); vì token cũ từng nằm trên mọi máy trạm, hãy bấm tạo token mới. Chạy
+   lại `cai_dat_server.ps1`, `cai_dat_agent.ps1` và `cai_dat_kho.ps1` trên các máy đã cài để khoá quyền thư mục.
+6. **Cloud.** Trong app: Cloud bất biến → nhập endpoint S3, bucket, access key → Tạo bucket (bật Object Lock) → chọn
    COMPLIANCE và số ngày giữ → bật đẩy hằng ngày → Thử xoá bản đang khoá để kiểm chứng. Demo không cần tài khoản cloud:
    chạy MinIO trên một máy trong tailnet (`minio server D:\minio-data`), endpoint `http://<IP Tailscale>:9000`, tick
    Path-style.
@@ -299,12 +353,20 @@ GitHub Actions (`.github/workflows/ci.yml`) chạy toàn bộ test trên Windows
 (hoặc bấm chạy tay ở tab Actions) thì đóng gói thêm hai file `.exe` và đính kèm vào lần chạy.
 
 `tests\test_nhieu_may.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
-kênh điều khiển, khoá / gỡ máy, nâng cấp từ agent cũ, kho qua server. `tests\test_chiu_tai.py` kiểm tra các cơ chế chịu
+kênh điều khiển, khoá / gỡ máy (gỡ rồi không tự đăng ký lại), token tài khoản bị từ chối, kho qua server.
+`tests\test_ma_dang_ky.py` kiểm tra mã đăng ký: dùng một lần, nhiều máy đăng ký cùng lúc không vượt số lượt, hết hạn,
+thu hồi, chặn dò mã, agent tự xoá mã khỏi cấu hình. `tests\test_khoa_thu_muc.py` kiểm tra hàm khoá quyền thư mục cài
+đặt (phát hiện thư mục người dùng thường ghi được, dừng lại khi có junction, Python gốc không an toàn). `tests\test_chiu_tai.py` kiểm tra các cơ chế chịu
 tải: vượt ngưỡng long-poll, đánh thức đúng máy, báo sao lưu xong gửi trùng, phân trang, agent gửi lại, Telegram gộp
 tin. `tests\test_ra_soat_dong_thoi.py` giữ các lỗi tìm ra khi rà soát (huỷ job đúng lúc máy nhận, báo lỗi sau khi đã báo xong,
 RPO báo trùng, job vừa sao lưu file vừa cấu hình). `tests\test_desktop_bang.py` kiểm tra bảng của app làm mới từng phần
 luôn khớp với vẽ lại từ đầu; `tests\test_desktop_dieu_huong.py` chạy app thật với server: từ tác vụ mở đúng bản sao lưu
-của nó, từ Tổng quan mở đúng sự kiện. `tests\test_cloud_s3.py` chạy trên S3 giả lập
+của nó, từ Tổng quan mở đúng sự kiện. `tests\test_xem_tai_file.py` kiểm tra xem file và tải từng file trong bản kho v2:
+danh mục theo thư mục, tìm theo tên, phân trang, agent giữ danh mục trong bộ nhớ đệm và dùng kho riêng. Test này cũng
+kiểm tra tải nhiều mục giữ đúng cấu trúc và từ chối yêu cầu sai (đường dẫn `..`, bản `.bkup`, người dùng khác). Nó
+cũng chạy hộp thoại của app desktop với agent thật. `tests\test_chon_thu_muc.py` kiểm tra hộp chọn thư mục: agent
+liệt kê kèm ngày sửa, giới hạn số file, ẩn mục hệ thống; app desktop lùi / lên chọn sẵn thư mục vừa rời, tìm không dấu,
+sắp xếp thư mục trước, đường dẫn ban đầu là file hoặc chưa tồn tại. `tests\test_cloud_s3.py` chạy trên S3 giả lập
 (moto, cần `requirements-dev.txt`): Object Lock, chỉ đẩy phần mới, thử xoá bị từ chối, khôi phục thảm hoạ từ cloud.
 
 ## Cấu trúc thư mục
@@ -316,7 +378,8 @@ agent/         vòng nhận việc, chép file, cổng chặn, cấu hình Windo
 kho/           API kho v2 chỉ cho thêm
 core/          chia mẩu, mã hoá, pack, kho, cổng chặn bất thường, CLI (python -m core)
 shared/        cấu hình, CSDL SQLite, mã hoá file .bkup
-deploy/        cài server / agent (SYSTEM, tường lửa), đóng gói .exe, cài kho (Caddy mTLS, NTFS chặn xoá), script demo
+deploy/        cài server / agent (SYSTEM, tường lửa, khoá quyền thư mục cài đặt - common/), đóng gói .exe, cài kho
+               (Caddy mTLS, NTFS chặn xoá), script demo
 scripts/       sao lưu và kiểm tra SQL Server
 bench/         đo đạc và diễn tập sự cố
 test-scripts/  .bat đổi / kiểm tra cấu hình mạng

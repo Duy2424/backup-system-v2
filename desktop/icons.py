@@ -1,6 +1,8 @@
 """Bo icon net (stroke 1.8, 24x24) - cung bo voi giao dien web (templates/app.html) + vai icon rieng cua app."""
+import re
+
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from desktop import theme
@@ -36,6 +38,9 @@ PATHS = {
     "stop": '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>',
     "chev": '<path d="m9 6 6 6-6 6"/>',
     "up": '<path d="M12 19V5"/><path d="m6 11 6-6 6 6"/>',
+    "back": '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
+    "forward": '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+    "grid": '<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/>',
     "loader": '<path d="M12 3a9 9 0 1 0 9 9"/>',
     "network": '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2h12v2"/>',
     "bell": '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
@@ -92,6 +97,98 @@ def icon(name, color=None, size=18, active_color=None):
     if active_color:
         ic.addPixmap(pixmap(name, active_color, size), QIcon.Normal, QIcon.On)
         ic.addPixmap(pixmap(name, active_color, size), QIcon.Active, QIcon.Off)
+    return ic
+
+
+# --- bieu tuong co mau kieu Explorer cho hop chon thu muc (desktop/picker.py): cung hinh voi ban web
+# (server/static/js/picker.js), luoi 48x48, mau ghi thang trong hinh. {page}: nen trang giay, doi theo giao dien toi.
+_PAGE = ('<path d="M12 5h17l10 10v27a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" fill="{page}" stroke="#9aa5b4" '
+         'stroke-width="1.5" stroke-linejoin="round"/>'
+         '<path d="M29 5v8a2 2 0 0 0 2 2h8" fill="#e7ebf0" stroke="#9aa5b4" stroke-width="1.5" stroke-linejoin="round"/>')
+_LINES = '<path d="M16 23h16M16 28h16M16 33h11" fill="none" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>'
+_SCREEN = ('<rect x="5" y="8" width="38" height="26" rx="3" fill="#5b6778"/>'
+           '<rect x="8" y="11" width="32" height="20" rx="1.5" fill="{c}"/>'
+           '<path d="M24 34v5M17 40h14" fill="none" stroke="#5b6778" stroke-width="3" stroke-linecap="round"/>')
+SHELL = {
+    "folder": '<path fill="#dc9d16" d="M5 11.5A2.5 2.5 0 0 1 7.5 9h9.3a2.5 2.5 0 0 1 1.8.7l2.9 2.8h19A2.5 2.5 0 0 1 43 15v4H5z"/>'
+              '<path fill="#ffc83d" d="M5 18.5A2.5 2.5 0 0 1 7.5 16h33a2.5 2.5 0 0 1 2.5 2.5v18a2.5 2.5 0 0 1-2.5 2.5h-33'
+              'A2.5 2.5 0 0 1 5 36.5z"/>',
+    "drive": '<path d="M9.5 21 13 12.2a2.5 2.5 0 0 1 2.3-1.6h17.4a2.5 2.5 0 0 1 2.3 1.6L38.5 21z" fill="#eef1f5" '
+             'stroke="#8792a2" stroke-width="1.5" stroke-linejoin="round"/>'
+             '<rect x="6" y="20.5" width="36" height="15" rx="3" fill="#d4dae2" stroke="#8792a2" stroke-width="1.5"/>'
+             '<path d="M11 28h15" fill="none" stroke="#8792a2" stroke-width="2.4" stroke-linecap="round"/>'
+             '<circle cx="36" cy="28" r="2" fill="#22a95c"/>',
+    "pc": _SCREEN.replace("{c}", "#3ba7f0"),
+    "desktop": _SCREEN.replace("{c}", "#1fa8a0"),
+    "doc": _PAGE + _LINES.replace("{c}", "#2f6fd1"),
+    "file": _PAGE + _LINES.replace("{c}", "#c4cbd5"),
+    "download": '<circle cx="24" cy="24" r="18" fill="#1a8fe3"/><path d="M24 14v18M16.5 25l7.5 7.5 7.5-7.5" fill="none" '
+                'stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>',
+    "image": '<rect x="5" y="9" width="38" height="30" rx="3" fill="#2b9e8f"/><circle cx="16" cy="19" r="4" fill="#ffe58a"/>'
+             '<path d="M5 34 16 23l8 8 6-6 13 13v.2a2.8 2.8 0 0 1-2.8 2.8H7.8A2.8 2.8 0 0 1 5 36.2z" fill="#bff0e6"/>',
+    "user": '<circle cx="24" cy="16" r="8" fill="#6b6fe8"/><path d="M8 42a16 16 0 0 1 32 0z" fill="#6b6fe8"/>',
+    "users": '<circle cx="31" cy="15" r="6.5" fill="#a5a8f3"/><path d="M22 39a13 13 0 0 1 22-9.4V39z" fill="#a5a8f3"/>'
+             '<circle cx="18" cy="17" r="7.5" fill="#6b6fe8"/><path d="M3 42a15 15 0 0 1 30 0z" fill="#6b6fe8"/>',
+}
+# mau nhan duoi file (giong icon Office / PDF tren Windows) - cung bang mau voi ban web
+_EXT_COLORS = [(re.compile(rf"(?:{rx})"), col) for rx, col in (
+    (r"xlsx?|xlsm|xlsb|csv|ods", "#1d6f42"), (r"docx?|rtf|odt", "#2b579a"), (r"pptx?|odp", "#c43e1c"), (r"pdf", "#d93025"),
+    (r"zip|rar|7z|tar|gz|bkup|iso", "#a16207"), (r"jpe?g|png|gif|bmp|webp|svg|heic|tiff?", "#7c3aed"),
+    (r"mp4|mkv|avi|mov|wmv", "#be185d"), (r"mp3|wav|flac|m4a", "#db2777"), (r"exe|msi|bat|cmd|ps1|dll", "#334155"),
+    (r"sql|bak|mdf|ldf|db|sqlite|accdb", "#0f766e"), (r"txt|log|md|ini|cfg|conf|json|xml|ya?ml", "#64748b"))]
+
+
+def ext_color(ext):
+    """Mau nhan cho duoi file (chu thuong, khong dau cham); None = file thuong, khong co nhan."""
+    return next((col for rx, col in _EXT_COLORS if rx.fullmatch(ext or "")), None)
+
+
+def shell_pixmap(kind, size=48, ext="", ratio=2.0):
+    """Bieu tuong co mau: folder / drive / pc / desktop / doc / file / download / image / user / users.
+    ext (chi voi kind="file"): ve them nhan mau co chu XLSX, PDF... Chu ve bang QPainter, khong chen ten file vao SVG."""
+    col = ext_color(ext) if kind == "file" and ext else None
+    tag = ext.upper()[:4] if col else ""
+    dark = theme.current.name == "dark"
+    key = ("shell", kind, tag, size, ratio, dark)
+    pm = _cache.get(key)
+    if pm is None:
+        body = SHELL.get(kind, SHELL["file"]).replace("{page}", "#e9edf2" if dark else "#ffffff")
+        r = QSvgRenderer(QByteArray(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">{body}</svg>'.encode()))
+        px = int(size * ratio)
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        r.render(p, QRectF(0, 0, px, px))
+        if tag:
+            k = px / 48
+            box = QRectF(6 * k, 25.5 * k, 27 * k, 12 * k)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(col))
+            p.drawRoundedRect(box, 2 * k, 2 * k)
+            if size >= 32:  # icon nho (danh sach chi tiet): chi dai mau, chu qua nho khong doc duoc
+                f = QFont()
+                f.setFamilies(theme.FONT_FAMILIES)
+                f.setBold(True)
+                f.setPixelSize(max(1, round(8.5 * k)))
+                p.setFont(f)
+                p.setPen(QColor("#ffffff"))
+                p.drawText(box, Qt.AlignCenter, tag)
+        p.end()
+        pm.setDevicePixelRatio(ratio)
+        _cache[key] = pm
+    return pm
+
+
+def shell_icon(kind, size=48, ext=""):
+    key = ("shell-icon", kind, ext if kind == "file" and ext_color(ext) else "", size, theme.current.name)
+    ic = _cache.get(key)
+    if ic is None:
+        ic = _cache[key] = QIcon()
+        pm = shell_pixmap(kind, size, ext)
+        for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected):  # muc dang chon: giu nguyen mau, khong phu mau xam
+            ic.addPixmap(pm, mode)
     return ic
 
 
