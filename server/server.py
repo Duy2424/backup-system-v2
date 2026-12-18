@@ -10,7 +10,6 @@ Chay: python -m server
 """
 import base64
 import hashlib
-import hmac
 import json
 import logging
 import os
@@ -20,11 +19,9 @@ import re
 import secrets
 import shutil
 import sys
-import threading
 import time
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
-from functools import wraps
+from datetime import datetime, timedelta
 from urllib.parse import quote
 
 if __package__ in (None, ""):
@@ -37,23 +34,21 @@ from shared import config, database  # noqa: E402
 from shared.fsacl import restrict_to_owner  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from server import agenthub, cloud, monitor, netinfo, netstore, notify, scheduler  # noqa: E402
+from server.routes.common import (  # noqa: E402
+    FILENAME_RE, ApiError, LoginLimiter, Runtime, _agent_id, _agent_names, _body, _components, _copy_options, _float,
+    _int, _json_obj, _new_job, _obj, _open_sockets, _pick, _strs, _target_agent, _touch_agent, agent_auth, ui_auth,
+    user_dir)
+from server.routes.serializers import (  # noqa: E402
+    _loads, agent_config_text, agent_out, backup_kind, backup_out, enroll_token_out, event_out, job_out, schedule_out,
+    ts, user_out)
 
 log = logging.getLogger("server")
 
-FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.bkup$")
-WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 JOB_STATUSES = {"running", "completed", "failed", "cancelled"}
 TERMINAL = {"completed", "failed", "cancelled"}
 STREAM_BUF = 1024 * 1024
-TOUCH_EVERY = 15      # giay: ghi lai last_seen cua may toi da 1 lan / khoang nay neu khong co gi doi (online = 45 giay)
 RESCAN = 5.0          # giay: long-poll nhan viec quet lai CSDL it nhat 1 lan / khoang nay
 BUSY_RETRY = (2, 6)   # giay: het cho long-poll -> agent quay lai sau ngau nhien trong khoang nay (khong don cuc)
-
-
-class ApiError(Exception):
-    def __init__(self, status, message, code=None):
-        super().__init__(message)
-        self.status, self.message, self.code = status, message, code or "error"
 
 
 # --- tien ich
@@ -76,222 +71,6 @@ def _secret_key():
     return key
 
 
-def ts(v):
-    """Chuan hoa moc thoi gian ve ISO 8601 co mui gio (du lieu cu cua v1 lan lon UTC/gio may)."""
-    if not v:
-        return None
-    s = str(v)
-    try:
-        if "T" not in s:  # CURRENT_TIMESTAMP cua SQLite = UTC
-            return datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).isoformat()
-        d = datetime.fromisoformat(s)
-        return (d if d.tzinfo else d.astimezone()).isoformat(timespec="seconds")
-    except ValueError:
-        return s
-
-
-def _loads(v, default=None):
-    try:
-        return json.loads(v) if v else default
-    except (TypeError, ValueError):
-        return default
-
-
-def job_out(j, names=None):
-    """names: {agent_id: ten hien thi} de app biet job chay / da chay tren may nao."""
-    p = _loads(j.get("params"), {}) or {}
-    names = names or {}
-    params = {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
-                                "target_dir", "restore_system", "schedule_id", "dest", "copy_mode",
-                                "profile_id", "profile_name", "name", "router_id", "router_name",
-                                "router_backup_id", "mode", "binary", "sample", "full") if k in p}
-    if p.get("include"):  # tai ve tung muc: danh sach co the dai - chi gui 20 muc dau + tong so
-        params.update(include=p["include"][:20], include_count=len(p["include"]))
-    return {"id": j["id"], "type": j["job_type"], "status": j["status"], "progress": j.get("progress") or 0,
-            "message": j.get("message") or "", "backup_id": j.get("backup_id"),
-            "created_at": ts(j.get("created_at")), "started_at": ts(j.get("started_at")),
-            "completed_at": ts(j.get("completed_at")), "updated_at": ts(j.get("updated_at")),
-            "cancel_requested": bool(j.get("cancel_requested")),
-            "agent_id": j.get("agent_id"), "agent_name": names.get(j.get("agent_id")),
-            "claimed_by": j.get("claimed_by"), "claimed_by_name": names.get(j.get("claimed_by")),
-            "params": params, "result": j.get("result") or None}
-
-
-def backup_kind(filename):
-    return "copy" if filename.startswith("copy_") else "v2" if filename.startswith("v2-") else "bkup"
-
-
-def backup_out(b):
-    ss = _loads(b.get("snapshot_summary"), {}) or {}
-    return {"id": b["id"], "filename": b["filename"], "size": b.get("size") or 0, "status": b["status"],
-            "created_at": ts(b.get("created_at")), "backup_type": b.get("backup_type"),
-            "components": ss.get("components") or [], "files": ss.get("total_files"),
-            "source_bytes": ss.get("total_size"), "paths": _loads(b.get("paths"), []) or [],
-            "stats": _loads(b.get("stats"), {}) or {}, "kind": backup_kind(b["filename"]),
-            "copy": ss.get("copy"), "host": b.get("host"), "agent_id": b.get("agent_id")}
-
-
-def schedule_out(s, names=None):
-    p = scheduler.job_params(s)
-    return {"id": s["id"], "name": s["name"], "schedule_type": s["schedule_type"],
-            "interval_hours": s.get("interval_hours"), "time_of_day": s.get("time_of_day"),
-            "day_of_week": s.get("day_of_week"), "enabled": bool(s.get("enabled")),
-            "paths": p.get("paths") or [], "components": p.get("components") or list(config.BACKUP_COMPONENTS),
-            "last_run": ts(s.get("last_run")), "next_run": ts(s.get("next_run")),
-            "job_type": s.get("job_type") or "backup", "dest": p.get("dest"), "copy_mode": p.get("copy_mode"),
-            "agent_id": s.get("agent_id"), "agent_name": (names or {}).get(s.get("agent_id"))}
-
-
-def agent_out(a, hub=None):
-    online = False
-    try:
-        seen = datetime.fromisoformat(a["last_seen"])
-        online = (datetime.now(seen.tzinfo) - seen).total_seconds() < config.AGENT_ONLINE_SECONDS
-    except (TypeError, ValueError, KeyError):
-        pass
-    connected = bool(hub and hub.is_connected(a["id"]))
-    info = _loads(a.get("info"), {}) or {}
-    return {"id": a["id"], "hostname": a["hostname"], "name": database.agent_label(a),
-            "display_name": a.get("display_name"), "ip": a.get("ip"), "version": a.get("version"),
-            "platform": a.get("platform"), "last_seen": ts(a.get("last_seen")), "online": online or connected,
-            "connected": connected, "current_job": a.get("current_job"), "disabled": bool(a.get("disabled")),
-            "enrolled": bool(a.get("agent_uid")), "enrolled_at": ts(a.get("enrolled_at")),
-            "engine": info.get("engine"), "elevated": info.get("elevated"), "os": info.get("os"),
-            "uid": (a.get("agent_uid") or "")[:8] or None, "enroll_token_id": a.get("enroll_token_id")}
-
-
-def user_out(u, with_token=False):
-    """with_token: kem token tai khoan - chi con dung cho webhook /api/notify (script bao ket qua), KHONG cho agent."""
-    out = {"id": u["id"], "username": u["username"], "role": u["role"], "created_at": ts(u.get("created_at"))}
-    if with_token:
-        out["token"] = u["token"]
-    return out
-
-
-def enroll_token_out(t):
-    """Ma dang ky (khong bao gio kem ma: ma chi tra ve 1 lan luc tao)."""
-    return {"id": t["id"], "note": t.get("note"), "max_uses": t["max_uses"], "uses": t["uses"],
-            "created_by": t.get("created_by"), "created_at": ts(t.get("created_at")),
-            "expires_at": ts(t.get("expires_at")), "last_used_at": ts(t.get("last_used_at")),
-            "revoked_at": ts(t.get("revoked_at")), "status": database.enroll_token_status(t)}
-
-
-def agent_config_text(server_url, code, token=None):
-    """Noi dung agent_config.txt cho may moi (ASCII nhu file mau)."""
-    note = ""
-    if token:
-        note = (f"# Ma dang ky dung duoc {token['max_uses']} may, het han {token['expires_at']}. Agent dang ky xong "
-                f"tu xoa ma khoi file nay\n# va chi giu khoa rieng cua may (instance\\agent_identity.json).\n")
-    return (f"SERVER_URL={server_url}\nAGENT_TOKEN={code}\n{note}"
-            f"ENGINE=v2\nV2_REPO=server\nV2_PASSWORD_FILE=C:\\backup-secrets\\kho.txt\n")
-
-
-def event_out(e):
-    return {"id": e["id"], "level": e["level"], "kind": e["kind"], "title": e["title"], "message": e.get("message") or "",
-            "created_at": ts(e.get("created_at")), "ack": e.get("ack"), "ack_by": e.get("ack_by"),
-            "ack_at": ts(e.get("ack_at")), "telegram": bool(e.get("telegram_msg_id")), "data": _loads(e.get("data"), None)}
-
-
-def _body():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        raise ApiError(400, "Dữ liệu gửi lên không hợp lệ (cần JSON)", "bad_json")
-    return data
-
-
-def _json_obj():
-    """Body JSON tuy chon: khong co / khong doc duoc -> {}; JSON hop le nhung khong phai object -> 400 (khong 500)."""
-    data = request.get_json(silent=True)
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise ApiError(400, "Dữ liệu gửi lên phải là JSON object", "bad_json")
-    return data
-
-
-def _int(value, default, lo, hi):
-    """So nguyen tu query/JSON; sai kieu -> 400 thay vi loi 500."""
-    try:
-        return max(lo, min(int(value if value not in (None, "") else default), hi))
-    except (TypeError, ValueError):
-        raise ApiError(400, "Giá trị số không hợp lệ", "bad_number") from None
-
-
-def _components(value):
-    comps = _pick(value, config.BACKUP_COMPONENTS)
-    if not comps:
-        raise ApiError(400, "Chọn ít nhất một thành phần", "no_components")
-    return comps
-
-
-def _pick(value, allowed):
-    """Danh sach ten chon trong `allowed` (JSON tu client): sai kieu -> rong; giu thu tu, bo trung."""
-    if not isinstance(value, (list, tuple)):
-        return []
-    return list(dict.fromkeys(c for c in value if isinstance(c, str) and c in allowed))
-
-
-def _obj(value):
-    """Doi tuong JSON con do agent gui: sai kieu -> {} (ban sao luu van duoc ghi nhan)."""
-    return value if isinstance(value, dict) else {}
-
-
-def _strs(value, limit=1000, maxlen=4096):
-    """Danh sach chuoi do agent gui (duong dan, thanh phan): bo phan tu sai kieu."""
-    return [v[:maxlen] for v in value[:limit] if isinstance(v, str)] if isinstance(value, list) else []
-
-
-def _paths(value):
-    if value in (None, "", []):
-        return None
-    if isinstance(value, str):
-        value = [value]
-    if not isinstance(value, list) or len(value) > 20 or not all(isinstance(p, str) and 0 < len(p) < 1024
-                                                                   for p in value):
-        raise ApiError(400, "Danh sách thư mục không hợp lệ", "bad_paths")
-    return [p.strip() for p in value]
-
-
-_DEST_RE = re.compile(r"^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|/)")  # C:\..., \\may\share..., /...
-
-
-def _copy_options(data, comps):
-    """Thanh phan "files":
-      storage="kho"  -> dong goi vao kho tap trung (v2: ma hoa + khu trung lap; day len cloud bat bien duoc), chi can nguon.
-      mac dinh (copy) -> chep nguyen file ra noi luu (bat buoc) + che do khi da co ban cu."""
-    if "files" not in comps:
-        return {}
-    if data.get("storage") == "kho":
-        paths = _paths(data.get("paths"))
-        if not paths:
-            raise ApiError(400, "Chọn ít nhất một thư mục nguồn để đưa vào kho", "no_paths")
-        return {"paths": paths}
-    dest = data.get("dest")
-    if not isinstance(dest, str) or not dest.strip():
-        raise ApiError(400, "Chọn nơi lưu bản sao lưu file (thư mục, hoặc tên file nếu chỉ chép 1 file)", "no_dest")
-    dest = dest.strip()
-    if len(dest) > 1024 or not _DEST_RE.match(dest) or any(c in dest for c in '<>|?*"'):
-        raise ApiError(400, "Nơi lưu phải là đường dẫn đầy đủ, vd E:\\Backup", "bad_dest")
-    mode = data.get("copy_mode") or "replace"
-    if mode not in config.COPY_MODES:
-        raise ApiError(400, "Chọn: thay thế bản cũ hoặc lưu thành bản mới", "bad_mode")
-    paths = _paths(data.get("paths"))
-    if not paths:
-        raise ApiError(400, "Chọn ít nhất một file hoặc thư mục nguồn", "no_paths")
-    return {"paths": paths, "dest": dest, "copy_mode": mode}
-
-
-def _reject_duplicate(user_id, job_type, params, agent_id=None):
-    """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay (tren cung may)."""
-    # loc theo may ngay trong SQL: hang nghin job dang cho tren tram may khong bi doc + giai JSON moi lan tao job
-    with database.get_db() as conn:
-        rows = conn.execute("SELECT params FROM jobs WHERE user_id=? AND job_type=? AND agent_id IS ? "
-                            "AND status IN ('pending','running')", (user_id, job_type, agent_id)).fetchall()
-    for r in rows:
-        if (_loads(r["params"], {}) or {}) == params:
-            raise ApiError(409, "Tác vụ giống hệt đang chờ hoặc đang chạy", "duplicate")
-
-
 def longpoll_limit():
     """So long-poll dong thoi toi da; vuot -> agent duoc tra loi ngay (van nhan job / yeu cau dang cho neu co) kem
     'thu lai sau N giay' (503 + Retry-After) - may do thanh hoi ngan, khong giu socket.
@@ -299,51 +78,6 @@ def longpoll_limit():
     Windows (480 ket noi): 240 - do tai 300 may giu 300 long-poll thi cac yeu cau ngan het cho, bi tu choi ket noi."""
     threads = config.SERVER_THREADS - max(config.LONGPOLL_RESERVE, config.SERVER_THREADS // 8)
     return max(1, min(threads, config.CONNECTION_LIMIT // 2))
-
-
-def _agent_names(user_id, agents=None):
-    return {a["id"]: database.agent_label(a) for a in (agents if agents is not None else database.list_agents(user_id))}
-
-
-def _float(v, default, lo, hi):
-    try:
-        return max(lo, min(float(v if v not in (None, "") else default), hi))
-    except (TypeError, ValueError):
-        return default
-
-
-def user_dir(user_id):
-    d = os.path.join(config.STORAGE_DIR, f"user_{int(user_id)}")
-    os.makedirs(d, exist_ok=True)
-    return d
-
-
-class LoginLimiter:
-    """Sai mat khau 5 lan -> khoa IP 60 giay."""
-    MAX_TRACKED = 10_000  # quet tu rat nhieu IP: khong de bang dem phinh mai trong bo nho
-
-    def __init__(self, max_fails=5, lock_seconds=60):
-        self.max_fails, self.lock_seconds = max_fails, lock_seconds
-        self.state, self.lock = {}, threading.Lock()
-
-    def blocked(self, ip):
-        with self.lock:
-            fails, until = self.state.get(ip, (0, 0))
-            return max(0, int(until - time.time()))
-
-    def fail(self, ip):
-        with self.lock:
-            if len(self.state) >= self.MAX_TRACKED:  # bo cac IP khong con bi khoa (giu cac IP dang bi khoa)
-                now = time.time()
-                self.state = {k: v for k, v in self.state.items() if v[1] > now}
-            fails, _ = self.state.get(ip, (0, 0))
-            fails += 1
-            until = time.time() + self.lock_seconds if fails >= self.max_fails else 0
-            self.state[ip] = (0 if until else fails, until)
-
-    def ok(self, ip):
-        with self.lock:
-            self.state.pop(ip, None)
 
 
 # --- app
@@ -357,8 +91,6 @@ def create_app(start_scheduler=False):
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12), MAX_CONTENT_LENGTH=None,
         SEND_FILE_MAX_AGE_DEFAULT=0)
     app.json.ensure_ascii = False
-    limiter = LoginLimiter()
-    enroll_limiter = LoginLimiter(max_fails=10, lock_seconds=300)
     wake = agenthub.Wakeups()  # danh thuc DUNG may dang cho (job moi / yeu cau dieu khien)
     hub = agenthub.AgentHub(connected_ttl=config.AGENT_ONLINE_SECONDS, wakeups=wake)
     signal = agenthub.JobSignal(wake)
@@ -366,8 +98,11 @@ def create_app(start_scheduler=False):
     # long-poll dong thoi toi da (so luong - phan de danh cho app quan tri); vuot -> agent thu lai sau
     gate = agenthub.LongPollGate(longpoll_limit())
     app.config["hub"], app.config["job_signal"], app.config["longpoll_gate"] = hub, signal, gate
-    touched = {}  # agent_id -> (monotonic, ip, chu ky lan ghi day du) - bot ghi last_seen lap lai vao CSDL
-    touched_lock = threading.Lock()
+    runtime = Runtime(hub, wake, signal, gate, limiter=LoginLimiter(),
+                      enroll_limiter=LoginLimiter(max_fails=10, lock_seconds=300))
+    app.extensions["backup_server"] = runtime
+    limiter, enroll_limiter = runtime.limiter, runtime.enroll_limiter
+    touched, touched_lock = runtime.touched, runtime.touched_lock
 
     created_pw = database.init_db()
     if created_pw and config.ADMIN_PASSWORD and created_pw == config.ADMIN_PASSWORD:
@@ -408,87 +143,6 @@ def create_app(start_scheduler=False):
         if request.path.startswith("/api/"):
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
-
-    # --- xac thuc UI
-    def ui_auth(admin=False):
-        def deco(f):
-            @wraps(f)
-            def wrapper(*a, **kw):
-                uid = session.get("uid")
-                user = database.get_user_by_id(uid) if uid else None
-                if not user or session.get("pw") != user["password"][-16:]:
-                    session.clear()
-                    raise ApiError(401, "Phiên đăng nhập đã hết, hãy đăng nhập lại", "unauthorized")
-                if request.method in WRITE_METHODS:
-                    sent = request.headers.get("X-CSRF-Token", "")
-                    if not hmac.compare_digest(sent, session.get("csrf", "")):
-                        raise ApiError(403, "Thiếu hoặc sai mã CSRF, hãy tải lại trang", "csrf")
-                if admin and user["role"] != "admin":
-                    raise ApiError(403, "Chỉ quản trị viên được làm việc này", "forbidden")
-                g.user = user
-                return f(*a, **kw)
-            return wrapper
-        return deco
-
-    def agent_auth(f):
-        """Chi may da dang ky: X-Agent-Id + X-Agent-Key (khoa rieng tung may; khoa / go may la thu hoi ngay).
-        Token tai khoan (X-Auth-Token) KHONG con dung cho agent: lo token mot may tram khong mo duoc ca tai khoan."""
-        @wraps(f)
-        def wrapper(*a, **kw):
-            h = request.headers
-            uid_h, key_h = h.get("X-Agent-Id", ""), h.get("X-Agent-Key", "")
-            g.agent = None
-            ag = database.authenticate_agent(uid_h, key_h) if uid_h and key_h else None
-            if not ag:
-                if uid_h and key_h:
-                    msg = ("Khoá máy không hợp lệ hoặc máy đã bị gỡ khỏi hệ thống - muốn dùng lại cần mã đăng ký mới "
-                           "(app quản trị > Máy trạm > Thêm máy)")
-                elif h.get("X-Auth-Token"):
-                    msg = ("Token tài khoản không còn dùng cho agent - đăng ký máy bằng mã đăng ký "
-                           "(app quản trị > Máy trạm > Thêm máy)")
-                else:
-                    msg = "Thiếu khoá máy - agent phải đăng ký bằng mã đăng ký trước"
-                raise ApiError(401, msg, "agent_unauthorized")
-            if ag.get("disabled"):
-                raise ApiError(403, "Máy này đã bị khoá trên server", "agent_disabled")
-            user = database.get_user_by_id(ag["user_id"])
-            if not user:
-                raise ApiError(401, "Tài khoản của máy không còn", "agent_unauthorized")
-            g.agent_user, g.agent = user, ag
-            return f(*a, **kw)
-        return wrapper
-
-    def _agent_info():
-        h = request.headers
-        info = {}
-        if h.get("X-Agent-Engine"):
-            info["engine"] = h.get("X-Agent-Engine", "")[:10]
-        if h.get("X-Agent-Elevated"):
-            info["elevated"] = h.get("X-Agent-Elevated") == "1"
-        if h.get("X-Agent-OS"):
-            info["os"] = h.get("X-Agent-OS", "")[:120]
-        return info or None
-
-    def _touch_agent(current_job=..., seen_only=False):
-        """Cap nhat 'lan cuoi thay' cua may dang goi va tra ve id ban ghi agent cua no."""
-        h = request.headers
-        aid, ip = g.agent["id"], request.remote_addr
-        kw = {"version": h.get("X-Agent-Version", "")[:20] or None, "platform": h.get("X-Agent-Platform", "")[:120] or None,
-              "info": _agent_info(), "current_job": current_job}
-        sig = None if seen_only else repr(sorted(kw.items(), key=lambda x: x[0]))
-        now = time.monotonic()
-        with touched_lock:
-            last = touched.get(aid)
-            fresh = last and now - last[0] < TOUCH_EVERY and last[1] == ip and (seen_only or last[2] == sig)
-        if not fresh:
-            database.touch_agent_row(aid, ip=ip, seen_only=seen_only, **({} if seen_only else kw))
-            with touched_lock:
-                touched[aid] = (now, ip, sig if sig is not None else (last[2] if last else None))
-        return aid
-
-    def _agent_id():
-        """Id ban ghi agent cua may dang goi (khong doi current_job)."""
-        return g.agent["id"]
 
     # --- trang
     @app.get("/")
@@ -589,31 +243,6 @@ def create_app(start_scheduler=False):
         rows = database.list_backups(uid, limit, offset=offset, status=status, agent=agent)
         return jsonify({"backups": [backup_out(b) for b in rows], "total": database.count_backups(uid, status, agent),
                         "limit": limit, "offset": offset})
-
-    def _target_agent(data, default=None):
-        """May se chay job. Khong chon: dung `default`; tai khoan chi co 1 may thi giao cho may do;
-        con lai None (may nao nhan truoc - cach cu). Chon may cua nguoi khac / may bi khoa -> loi."""
-        v = data.get("agent_id") if isinstance(data, dict) else None
-        if v in (None, "", 0, "0"):
-            if default:
-                a = database.get_agent(default)
-                if a and a["user_id"] == g.user["id"] and not a.get("disabled"):
-                    return default
-            agents = [a for a in database.list_agents(g.user["id"]) if not a.get("disabled")]
-            return agents[0]["id"] if len(agents) == 1 else None
-        aid = _int(v, 0, 0, 2 ** 31)
-        a = database.get_agent(aid)
-        if not a or a["user_id"] != g.user["id"]:
-            raise ApiError(404, "Không tìm thấy máy đã chọn", "no_agent")
-        if a.get("disabled"):
-            raise ApiError(409, f"Máy {database.agent_label(a)} đang bị khoá", "agent_disabled")
-        return aid
-
-    def _new_job(job_type, params, agent_id=None, backup_id=None, check_dup=True):
-        if check_dup:
-            _reject_duplicate(g.user["id"], job_type, params, agent_id)
-        jid = database.create_job(g.user["id"], job_type, params, backup_id=backup_id, agent_id=agent_id)
-        return jsonify({"job": job_out(database.get_job(jid), _agent_names(g.user["id"]))}), 201
 
     @app.post("/api/ui/backups")
     @ui_auth()
@@ -1418,10 +1047,6 @@ def create_app(start_scheduler=False):
         return jsonify({"agent_id": aid, "agent_key": key, "disabled": bool(a.get("disabled")),
                         "name": database.agent_label(a), "server": platform.node()}), 201
 
-    def _open_sockets():
-        f = app.config.get("open_sockets")  # chi co khi chay waitress (main); test / server khac: khong biet
-        return f() if f else 0
-
     def _conn_stats():
         """Chan doan suc chua: ket noi dang co yeu cau / keep-alive dang ranh, va ranh bao lau."""
         m = app.config.get("socket_map")
@@ -1625,7 +1250,7 @@ def create_app(start_scheduler=False):
         monitor.invalidate_kho()
         monitor.request_check(uid, notify.notify)
 
-    done_locks = [threading.Lock() for _ in range(64)]  # cung 1 job: lan gui lai cho lan dau xong roi moi kiem tra
+    done_locks = runtime.done_locks
 
     @app.post("/api/jobs/<int:job_id>/backup_done")
     @agent_auth
@@ -1835,7 +1460,7 @@ def create_app(start_scheduler=False):
     # --- proxy kho v2 cho agent o may khac: chi 1 cong (server), xac thuc bang khoa may, kho van chi nghe 127.0.0.1
     kho_paths = re.compile(r"^(chunks/(missing|locate)|packs/[0-9a-f]{64}|packs|snapshots(/[0-9a-f]{64})?|config|"
                            r"keys(/[0-9a-f]{64})?|health|stats)$")
-    kho_http = requests.Session()
+    kho_http = runtime.kho_http
 
     @app.route("/api/kho/<path:sub>", methods=["GET", "HEAD", "PUT", "POST"])
     @agent_auth
