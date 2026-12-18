@@ -315,7 +315,8 @@ sắp xếp thư mục trước, đường dẫn ban đầu là file hoặc chư
 
 ```
 desktop/       app quản trị Backup Console (PySide6): app.py khởi động, mainwindow.py, pages/ từng màn hình
-server/        API (server.py), agenthub (long-poll, kênh điều khiển), cloud.py (S3 Object Lock), lịch, RPO, thông báo
+server/        API: server.py lắp app, routes/ chứa route theo nhóm chức năng (Flask blueprint); agenthub (long-poll,
+               kênh điều khiển), cloud.py (S3 Object Lock), lịch, RPO, thông báo
 agent/         vòng nhận việc, chép file, cổng chặn, cấu hình Windows, router
 kho/           API kho v2 chỉ cho thêm
 core/          chia mẩu, mã hoá, pack, kho, cổng chặn bất thường, CLI (python -m core)
