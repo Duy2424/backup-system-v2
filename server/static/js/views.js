@@ -4,6 +4,7 @@ import {
   field, fmtBytes, fmtDate, fmtDuration, fmtInt, fmtRelative, h, icon, jobTitle, secondsBetween, skeletonRows,
   statusPill, store, toast,
 } from "./lib.js";
+import { browseBackup } from "./browse.js";
 import { pickFile, pickFolder } from "./picker.js";
 import { renderSettingsExtras } from "./views_v2.js";
 
@@ -336,7 +337,12 @@ export function backupsView(ctx, param) {
           h("div", { class: "chips" }, b.components.map((c) => h("span", { class: "chip", text: compLabel(c) })))),
         b.paths && b.paths.length ? h("div", { style: { marginTop: "16px" } },
           h("div", { class: "label", style: { marginBottom: "6px" } }, "Thư mục nguồn"),
-          h("ul", { class: "path-list" }, b.paths.map((p) => h("li", {}, icon("folder", "ico-sm"), h("code", { text: p, title: p }))))) : null),
+          h("ul", { class: "path-list" }, b.paths.map((p) => h("li", {}, icon("folder", "ico-sm"), h("code", { text: p, title: p }))))) : null,
+        b.kind === "v2" ? h("div", { style: { marginTop: "16px" } },
+          h("button", { class: "btn", type: "button", onclick: () => browseBackup(ctx, b) }, icon("search", "ico-sm"),
+            "Xem file và tải từng file…"),
+          h("p", { class: "subtle", style: { marginTop: "6px" },
+            text: "Xem tên file trong bản này; nội dung chỉ được giải mã khi tải về máy nhận." })) : null),
       restoreBox(b))));
   }
 
@@ -600,13 +606,13 @@ export function usersView(ctx) {
     } catch (ex) { err.replaceChildren(icon("alert", "ico-sm"), ex.message); err.hidden = false; } finally { busy(addBtn, false); }
   } }, h("div", { class: "panel-head" }, h("h2", { text: "Thêm người dùng" })),
     h("div", { class: "panel-body" }, h("div", { class: "input-row" }, uname, pw, role, addBtn), err));
-  const el = h("div", { class: "view" }, pageHead("Người dùng", "Mỗi người dùng có token riêng cho agent và chỉ thấy bản sao lưu của mình."),
+  const el = h("div", { class: "view" }, pageHead("Người dùng", "Mỗi người dùng chỉ thấy máy trạm và bản sao lưu của mình; token riêng chỉ dùng cho webhook /api/notify."),
     form, h("section", { class: "panel" }, body));
 
   function render(users) {
     const me = ctx.state.session.user.id;
     body.replaceChildren(h("div", { class: "table-wrap" }, h("table", { class: "table" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Tên đăng nhập"), h("th", {}, "Vai trò"), h("th", {}, "Token agent"), h("th", {}, "Ngày tạo"),
+      h("thead", {}, h("tr", {}, h("th", {}, "Tên đăng nhập"), h("th", {}, "Vai trò"), h("th", {}, "Token webhook"), h("th", {}, "Ngày tạo"),
         h("th", { class: "actions" }, h("span", { class: "sr-only" }, "Thao tác")))),
       h("tbody", {}, users.map((u) => {
         const sel = h("select", { class: "input", style: { height: "32px", width: "auto" }, "aria-label": `Vai trò của ${u.username}` },
@@ -622,7 +628,7 @@ export function usersView(ctx) {
         pwBtn.addEventListener("click", () => setPasswordDialog(u));
         const tokBtn = h("button", { class: "btn btn-sm", type: "button" }, icon("refresh", "ico-sm"), "Token mới");
         tokBtn.addEventListener("click", async () => {
-          if (!await confirmDialog({ title: "Tạo token mới?", message: `Agent đang dùng token cũ của ${u.username} sẽ mất kết nối cho tới khi cập nhật agent_config.txt.`, confirmLabel: "Tạo token mới", danger: true })) return;
+          if (!await confirmDialog({ title: "Tạo token mới?", message: `Script / webhook dùng token cũ của ${u.username} phải cập nhật token mới. Máy trạm (khoá riêng) không bị ảnh hưởng.`, confirmLabel: "Tạo token mới", danger: true })) return;
           try { await api(`/api/ui/users/${u.id}/token`, { method: "POST" }); toast("Đã tạo token mới"); load(); } catch (e) { toast(e.message, "err"); }
         });
         const del = h("button", { class: "btn btn-sm btn-ghost btn-icon", type: "button", disabled: u.id === me, "aria-label": `Xoá ${u.username}` }, icon("trash", "ico-sm"));
@@ -704,25 +710,46 @@ export function settingsView(ctx) {
     try {
       const { user } = await api("/api/ui/me");
       let shown = false;
-      const tok = h("input", { class: "input", type: "password", readonly: true, value: user.token, "aria-label": "Token agent" });
+      // ma dang ky may: tao moi lan them may (dung 1 lan / N lan, co han); may tram khong bao gio nhan token tai khoan
+      const hours = h("select", { class: "input", style: { width: "auto" }, "aria-label": "Hiệu lực của mã" },
+        [["1", "1 giờ"], ["24", "24 giờ"], ["72", "3 ngày"], ["168", "7 ngày"]].map(([v, t]) =>
+          h("option", { value: v, text: t, selected: v === "24" })));
+      const uses = h("input", { class: "input", type: "number", min: "1", max: "500", value: "1", style: { width: "90px" },
+        "aria-label": "Số máy dùng được mã" });
+      const gen = h("button", { class: "btn btn-primary", type: "button" }, icon("key"), "Tạo mã đăng ký");
+      const out = h("div", {});
+      gen.addEventListener("click", async () => {
+        busy(gen, true);
+        try {
+          const d = await api("/api/ui/enroll-tokens", { method: "POST", body: { hours: Number(hours.value), uses: Number(uses.value) || 1 } });
+          const copyCfg = h("button", { class: "btn btn-sm", type: "button" }, icon("copy", "ico-sm"), "Chép cấu hình");
+          copyCfg.addEventListener("click", async () => toast(await copyText(d.config_text) ? "Đã chép cấu hình" : "Không chép được - hãy chọn và chép tay", "info"));
+          const copyCmd = h("button", { class: "btn btn-sm", type: "button" }, icon("copy", "ico-sm"), "Chép lệnh cài đặt");
+          copyCmd.addEventListener("click", async () => toast(await copyText(d.install_cmd) ? "Đã chép lệnh cài đặt" : "Không chép được - hãy chọn và chép tay", "info"));
+          out.replaceChildren(
+            h("p", { class: "subtle", style: { marginTop: "12px" }, text: `Mã #${d.token.id} · dùng cho ${d.token.max_uses} máy · hết hạn ${fmtDate(d.token.expires_at)}. Mã chỉ hiện MỘT lần.` }),
+            h("pre", { class: "snippet", text: d.config_text }),
+            h("pre", { class: "snippet", text: d.install_cmd }),
+            h("div", { class: "btn-row", style: { marginTop: "12px" } }, copyCfg, copyCmd));
+        } catch (e) { toast(e.message, "err"); } finally { busy(gen, false); }
+      });
+      const tok = h("input", { class: "input", type: "password", readonly: true, value: user.token, "aria-label": "Token webhook" });
       const eye = h("button", { class: "btn btn-icon", type: "button", "aria-label": "Hiện token" }, icon("eye"));
       eye.addEventListener("click", () => { shown = !shown; tok.type = shown ? "text" : "password"; });
-      const snippet = `SERVER_URL=${location.origin}\nAGENT_TOKEN=${user.token}`;
       const copyTok = h("button", { class: "btn", type: "button" }, icon("copy"), "Chép");
       copyTok.addEventListener("click", async () => toast(await copyText(user.token) ? "Đã chép token" : "Trình duyệt chặn chép tự động - bấm hiện rồi chép tay", "info"));
-      const copySnip = h("button", { class: "btn btn-sm", type: "button" }, icon("copy", "ico-sm"), "Chép cấu hình");
-      copySnip.addEventListener("click", async () => toast(await copyText(snippet) ? "Đã chép cấu hình" : "Không chép được - hãy chọn và chép tay", "info"));
       const rotate = h("button", { class: "btn btn-danger", type: "button" }, icon("refresh"), "Tạo token mới");
       rotate.addEventListener("click", async () => {
-        if (!await confirmDialog({ title: "Tạo token mới?", message: "Agent đang chạy sẽ mất kết nối cho tới khi bạn sửa agent_config.txt và khởi động lại agent.", confirmLabel: "Tạo token mới", danger: true })) return;
+        if (!await confirmDialog({ title: "Tạo token mới?", message: "Script / webhook gửi vào /api/notify phải cập nhật token mới. Máy trạm (khoá riêng của máy) không bị ảnh hưởng.", confirmLabel: "Tạo token mới", danger: true })) return;
         try { await api("/api/ui/me/token", { method: "POST" }); toast("Đã tạo token mới"); loadAgent(); } catch (e) { toast(e.message, "err"); }
       });
       const agents = (ctx.state.overview && ctx.state.overview.agents) || [];
       agentBody.replaceChildren(
-        h("p", { class: "muted", text: "Trên PC chạy agent, mở agent\\agent_config.txt và dán hai dòng dưới đây, rồi chạy agent\\start_agent.bat." }),
-        h("pre", { class: "snippet", text: `SERVER_URL=${location.origin}\nAGENT_TOKEN=••••••••••••` }),
-        h("div", { class: "btn-row", style: { marginTop: "12px" } }, copySnip),
-        h("div", { class: "field", style: { marginTop: "20px" } }, h("label", { text: "Token của bạn" }),
+        h("p", { class: "muted", text: "Thêm máy: tạo mã đăng ký (có hạn, dùng cho số máy định trước), dán cấu hình vào agent\\agent_config.txt trên máy trạm rồi chạy deploy\\agent\\cai_dat_agent.ps1 bằng PowerShell quyền Administrator. Agent đăng ký xong tự xoá mã và dùng khoá riêng của máy; gỡ máy là thu hồi khoá." }),
+        h("div", { class: "input-row", style: { marginTop: "12px", alignItems: "center" } },
+          h("span", { class: "subtle", text: "Hiệu lực" }), hours, h("span", { class: "subtle", text: "Số máy" }), uses, gen),
+        out,
+        h("div", { class: "field", style: { marginTop: "20px" } }, h("label", { text: "Token webhook (chỉ cho /api/notify - không dùng cho máy trạm)" }),
           h("div", { class: "token-box" }, tok, eye, copyTok, rotate)),
         h("div", { style: { marginTop: "20px" } }, h("div", { class: "label", style: { marginBottom: "6px" } }, "Agent đã từng kết nối"),
           agents.length ? h("ul", { class: "list panel" }, agents.map((a) => h("li", { class: "list-item" },

@@ -7,11 +7,11 @@ import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from shared import config
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -311,6 +311,22 @@ def init_db(admin_password=None):
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_router_backups ON router_backups(router_id, id);
+        -- ma dang ky may tram: dung 1 lan (hoac N lan), co han; CSDL chi giu SHA-256 cua ma
+        CREATE TABLE IF NOT EXISTS enroll_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            note TEXT,
+            max_uses INTEGER NOT NULL DEFAULT 1,
+            uses INTEGER NOT NULL DEFAULT 0,
+            created_by TEXT,
+            created_at TIMESTAMP,
+            expires_at TIMESTAMP NOT NULL,
+            revoked_at TIMESTAMP,
+            last_used_at TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_enroll_tokens_user ON enroll_tokens(user_id, id);
         """)
         # --- migration tu CSDL v1 ---
         if "cancel_requested" not in _columns(conn, "jobs"):
@@ -346,7 +362,7 @@ def init_db(admin_password=None):
                          "last_seen) SELECT id, user_id, hostname, ip, version, platform, browser_port, current_job, "
                          "last_seen FROM agents_v4")
             conn.execute("DROP TABLE agents_v4")
-        # agent cu (chua dang ky, chi co token tai khoan) van nhan dien theo ten may
+        # ban ghi may cua ban cu (chua dang ky, agent_uid NULL): may dang ky cung ten se nhan lai ban ghi do
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_legacy ON agents(user_id, hostname) "
                      "WHERE agent_uid IS NULL")
         for table, col in (("jobs", "agent_id"), ("jobs", "claimed_by"), ("schedules", "agent_id"),
@@ -366,6 +382,9 @@ def init_db(admin_password=None):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_done_host ON backups(user_id, host, id) "
                      "WHERE status='completed' AND agent_id IS NULL")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_user_file ON backups(user_id, filename)")
+        # --- v8: may dang ky bang ma dang ky (khong con token tai khoan tren may tram) - ghi lai ma nao da dung
+        if "enroll_token_id" not in _columns(conn, "agents"):
+            conn.execute("ALTER TABLE agents ADD COLUMN enroll_token_id INTEGER")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -724,23 +743,6 @@ def cancel_job(job_id):
 
 # --- agents
 
-def touch_agent(user_id, hostname, ip, version=None, platform=None, browser_port=None, current_job=None):
-    """Agent kieu cu (chi co token tai khoan, chua dang ky): nhan dien theo ten may. Tra ve id ban ghi."""
-    with get_db() as conn:
-        conn.execute("""
-            INSERT INTO agents (user_id, hostname, ip, version, platform, browser_port, current_job, last_seen)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, hostname) WHERE agent_uid IS NULL DO UPDATE SET
-                ip=excluded.ip, version=COALESCE(excluded.version, agents.version),
-                platform=COALESCE(excluded.platform, agents.platform),
-                browser_port=COALESCE(excluded.browser_port, agents.browser_port),
-                current_job=excluded.current_job, last_seen=excluded.last_seen
-        """, (user_id, hostname, ip, version, platform, browser_port, current_job, now_iso()))
-        row = conn.execute("SELECT id FROM agents WHERE user_id=? AND hostname=? AND agent_uid IS NULL",
-                           (user_id, hostname)).fetchone()
-        return row["id"] if row else None
-
-
 def hash_agent_key(key):
     return hashlib.sha256(str(key).encode("utf-8")).hexdigest()
 
@@ -749,32 +751,137 @@ class AgentConflict(ValueError):
     pass
 
 
-def enroll_agent(user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None):
-    """Dang ky (hoac dang ky lai) mot may. Tra ve (agent_id, agent_key) - khoa chi tra ve MOT lan, CSDL chi giu SHA-256.
-    May da bi khoa (disabled) dang ky lai van bi khoa."""
+def _enroll_in(conn, user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None, token_id=None):
+    """Phan chung cua dang ky may, chay trong giao dich cua nguoi goi. Tra ve (agent_id, agent_key)."""
     key = secrets.token_urlsafe(32)
     t = now_iso()
     info_s = json.dumps(info, ensure_ascii=False) if info is not None else None
+    row = _one(conn, "SELECT * FROM agents WHERE agent_uid=?", (agent_uid,))
+    if row and row["user_id"] != user_id:
+        raise AgentConflict("Máy này đã đăng ký với tài khoản khác")
+    if not row:
+        # ban ghi cua ban cu cung ten may (chua co agent_uid) -> nhan lai ban ghi do, giu lich su
+        row = _one(conn, "SELECT * FROM agents WHERE user_id=? AND hostname=? AND agent_uid IS NULL",
+                   (user_id, hostname))
+    if row:
+        conn.execute("UPDATE agents SET agent_uid=?, key_hash=?, hostname=?, platform=COALESCE(?, platform), "
+                     "version=COALESCE(?, version), ip=COALESCE(?, ip), enrolled_at=?, info=COALESCE(?, info), "
+                     "last_seen=?, enroll_token_id=COALESCE(?, enroll_token_id) WHERE id=?",
+                     (agent_uid, hash_agent_key(key), hostname, platform, version, ip, t, info_s, t, token_id,
+                      row["id"]))
+        return row["id"], key
+    cur = conn.execute(
+        "INSERT INTO agents (user_id, agent_uid, hostname, ip, version, platform, key_hash, enrolled_at, info, "
+        "last_seen, enroll_token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (user_id, agent_uid, hostname, ip, version, platform, hash_agent_key(key), t, info_s, t, token_id))
+    return cur.lastrowid, key
+
+
+def enroll_agent(user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None):
+    """Dang ky (hoac dang ky lai) mot may cho tai khoan `user_id` - dung noi bo / test; API dung enroll_with_code.
+    Tra ve (agent_id, agent_key) - khoa chi tra ve MOT lan, CSDL chi giu SHA-256. May dang bi khoa dang ky lai van bi khoa."""
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _one(conn, "SELECT * FROM agents WHERE agent_uid=?", (agent_uid,))
-        if row and row["user_id"] != user_id:
-            raise AgentConflict("Máy này đã đăng ký với tài khoản khác")
-        if not row:
-            # agent cu cung ten may (chay bang token truoc khi nang cap) -> nhan lai ban ghi do, giu lich su
-            row = _one(conn, "SELECT * FROM agents WHERE user_id=? AND hostname=? AND agent_uid IS NULL",
-                       (user_id, hostname))
-        if row:
-            conn.execute("UPDATE agents SET agent_uid=?, key_hash=?, hostname=?, platform=COALESCE(?, platform), "
-                         "version=COALESCE(?, version), ip=COALESCE(?, ip), enrolled_at=?, info=COALESCE(?, info), "
-                         "last_seen=? WHERE id=?",
-                         (agent_uid, hash_agent_key(key), hostname, platform, version, ip, t, info_s, t, row["id"]))
-            return row["id"], key
+        return _enroll_in(conn, user_id, agent_uid, hostname, platform, version, ip, info)
+
+
+# --- ma dang ky may tram
+# May tram KHONG BAO GIO giu token tai khoan: quan tri tao ma dang ky (1 lan hoac N lan, co han), agent dung ma do
+# dang ky 1 lan, nhan khoa rieng cua may roi tu xoa ma khoi agent_config.txt. Go may = khoa het hieu luc, agent khong
+# tu dang ky lai duoc (ma da dung het / het han) - muon them lai phai co ma moi.
+
+ENROLL_PREFIX = config.ENROLL_PREFIX
+ENROLL_MAX_HOURS = 24 * 30
+ENROLL_MAX_USES = 1000
+ENROLL_KEEP = 200  # moi tai khoan giu toi da chung nay ma gan nhat (ca ma da dung / het han, de xem lai)
+ENROLL_MESSAGES = {
+    "bad_code": "Mã đăng ký không đúng",
+    "expired": "Mã đăng ký đã hết hạn - tạo mã mới ở app quản trị (Máy trạm > Thêm máy)",
+    "used": "Mã đăng ký đã dùng hết lượt - tạo mã mới ở app quản trị (Máy trạm > Thêm máy)",
+    "revoked": "Mã đăng ký đã bị thu hồi - tạo mã mới ở app quản trị (Máy trạm > Thêm máy)",
+}
+
+
+class EnrollRefused(ValueError):
+    """Ma dang ky khong dung duoc. code: bad_code | expired | used | revoked."""
+
+    def __init__(self, code):
+        super().__init__(ENROLL_MESSAGES[code])
+        self.code = code
+
+
+def hash_enroll_code(code):
+    return hashlib.sha256(str(code).encode("utf-8")).hexdigest()
+
+
+def enroll_token_status(t, now=None):
+    """active | used | expired | revoked"""
+    if t.get("revoked_at"):
+        return "revoked"
+    if t["uses"] >= t["max_uses"]:
+        return "used"
+    try:
+        if datetime.fromisoformat(t["expires_at"]) <= (now or datetime.now().astimezone()):
+            return "expired"
+    except (TypeError, ValueError):
+        return "expired"
+    return "active"
+
+
+def create_enroll_token(user_id, hours=24, max_uses=1, note=None, created_by=None):
+    """Tao ma dang ky cho tai khoan `user_id`. Tra ve (ban ghi, ma) - ma chi tra ve MOT lan, CSDL chi giu SHA-256."""
+    hours = max(1, min(int(hours), ENROLL_MAX_HOURS))
+    max_uses = max(1, min(int(max_uses), ENROLL_MAX_USES))
+    code = ENROLL_PREFIX + secrets.token_urlsafe(24)
+    now = datetime.now().astimezone()
+    with get_db() as conn:
         cur = conn.execute(
-            "INSERT INTO agents (user_id, agent_uid, hostname, ip, version, platform, key_hash, enrolled_at, info, "
-            "last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (user_id, agent_uid, hostname, ip, version, platform, hash_agent_key(key), t, info_s, t))
-        return cur.lastrowid, key
+            "INSERT INTO enroll_tokens (user_id, token_hash, note, max_uses, created_by, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, hash_enroll_code(code), note, max_uses, created_by, now.isoformat(timespec="seconds"),
+             (now + timedelta(hours=hours)).isoformat(timespec="seconds")))
+        conn.execute("DELETE FROM enroll_tokens WHERE user_id=? AND id NOT IN "
+                     "(SELECT id FROM enroll_tokens WHERE user_id=? ORDER BY id DESC LIMIT ?)",
+                     (user_id, user_id, ENROLL_KEEP))
+        return _one(conn, "SELECT * FROM enroll_tokens WHERE id=?", (cur.lastrowid,)), code
+
+
+def get_enroll_token(token_id):
+    with get_db() as conn:
+        return _one(conn, "SELECT * FROM enroll_tokens WHERE id=?", (token_id,))
+
+
+def list_enroll_tokens(user_id, limit=50):
+    with get_db() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM enroll_tokens WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+
+def revoke_enroll_token(token_id):
+    with get_db() as conn:
+        conn.execute("UPDATE enroll_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now_iso(), token_id))
+
+
+def enroll_with_code(code, agent_uid, hostname, platform=None, version=None, ip=None, info=None):
+    """Dang ky may bang ma dang ky. Kiem tra ma, tru 1 luot va tao / cap nhat ban ghi may trong CUNG 1 giao dich:
+    nhieu may dung chung 1 ma cung luc khong vuot so luot; dang ky loi (vd AgentConflict) thi khong mat luot.
+    Tra ve (agent_id, agent_key, ban ghi ma). Ma khong dung duoc -> EnrollRefused."""
+    code = str(code or "").strip()
+    if not code.startswith(ENROLL_PREFIX):
+        raise EnrollRefused("bad_code")
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        t = _one(conn, "SELECT * FROM enroll_tokens WHERE token_hash=?", (hash_enroll_code(code),))
+        if not t:
+            raise EnrollRefused("bad_code")
+        status = enroll_token_status(t)
+        if status != "active":
+            raise EnrollRefused(status)
+        aid, key = _enroll_in(conn, t["user_id"], agent_uid, hostname, platform, version, ip, info, token_id=t["id"])
+        t["last_used_at"] = now_iso()
+        conn.execute("UPDATE enroll_tokens SET uses=uses+1, last_used_at=? WHERE id=?", (t["last_used_at"], t["id"]))
+        t["uses"] += 1
+        return aid, key, t
 
 
 def authenticate_agent(agent_uid, key):
@@ -827,7 +934,8 @@ def update_agent(agent_id, display_name=..., disabled=None):
 
 
 def delete_agent(agent_id):
-    """Go may khoi he thong: huy job dang cho cua no; ban sao luu da co van giu (agent_id chi con la so)."""
+    """Go may khoi he thong: khoa cua may het hieu luc ngay (agent khong tu dang ky lai - can ma dang ky moi), huy job
+    dang cho cua no, tat lich cua no; ban sao luu da co van giu (agent_id chi con la so)."""
     with get_db() as conn:
         conn.execute("UPDATE jobs SET status='cancelled', message='Máy đã bị gỡ khỏi hệ thống', completed_at=?, "
                      "updated_at=? WHERE agent_id=? AND status='pending'", (now_iso(), now_iso(), agent_id))

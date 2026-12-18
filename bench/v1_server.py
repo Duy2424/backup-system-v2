@@ -2,6 +2,8 @@
 Bat server o tien trinh rieng cho bench_v1 (DB va kho trong thu muc cua lan do, cong ngau nhien).
 
 Dem byte than request, ghi ra <workdir>/v1_requests.jsonl. Dong dau stdout la JSON: port, username, token...
+Ma nguon hien tai: kem "agent_headers" (khoa rieng cua 1 may BENCH da dang ky) - server khong nhan token tai khoan
+cho API cua agent nua.
 """
 import argparse
 import json
@@ -65,7 +67,12 @@ def _new_style(src, work):
     app = create_app()
     if not database.get_user_by_username("bench"):
         database.create_user("bench", "bench-user-pass")
-    return app, database.get_user_by_username("bench")
+    user = dict(database.get_user_by_username("bench"))
+    import uuid
+    uid = str(uuid.uuid4())
+    _aid, key = database.enroll_agent(user["id"], uid, "BENCH")
+    user["agent_headers"] = {"X-Agent-Id": uid, "X-Agent-Key": key}
+    return app, user
 
 
 def _old_style(src, work):
@@ -94,7 +101,8 @@ def main():
     from werkzeug.serving import make_server
     srv = make_server("127.0.0.1", args.port, CountingMiddleware(app, work / "v1_requests.jsonl"), threaded=True)
     print(json.dumps({"port": srv.port, "id": user["id"], "username": user["username"],
-                      "token": user["token"], "encryption_key": user["encryption_key"]}), flush=True)
+                      "token": user["token"], "encryption_key": user["encryption_key"],
+                      "agent_headers": user.get("agent_headers")}), flush=True)
     srv.serve_forever()
 
 

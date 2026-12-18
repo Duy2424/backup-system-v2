@@ -7,6 +7,7 @@ import pytest
 import requests
 
 from shared import config, database
+from tests.agent_helpers import agent_api
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "deploy", "demo"))
 
@@ -125,7 +126,7 @@ def test_web_sao_luu_kieu_sao_chep_va_khoi_phuc(env, tmp_path):
     r = s.post(f"{env.url}/api/ui/backups", json={"components": ["files"], "paths": [str(src)], "dest": str(dest),
                                                     "copy_mode": "new"})
     assert r.status_code == 201, r.text
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"])
+    api = agent_api(env)
     A.run_job(api, api.poll())
     job = database.get_job(r.json()["job"]["id"])
     assert job["status"] == "completed", job["message"]
@@ -146,7 +147,7 @@ def test_profile_mang_them_xoa_chup_ap(env, monkeypatch):
     import agent.agent as A
     from agent import system_state, winexec
     s = login(env)
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"])
+    api = agent_api(env)
 
     # nhap tay: kiem tra du lieu
     bad = s.post(f"{env.url}/api/ui/net/profiles", json={"mode": "manual", "name": "Lab",
@@ -242,7 +243,7 @@ def test_router_mikrotik_qua_web_va_agent(env, monkeypatch):
     import agent.agent as A
     from mikrotik_gia_lap import FakeMikroTikServer
     s = login(env)
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"])
+    api = agent_api(env)
     with FakeMikroTikServer() as fake:
         r = s.post(f"{env.url}/api/ui/net/routers", json={"name": "R1", "host": "127.0.0.1", "port": fake.port,
                                                            "username": "admin", "password": "admin123"})

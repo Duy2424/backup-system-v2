@@ -116,6 +116,16 @@ def test_cai_dat_kho_print_only_cam_xoa_dung_thu_muc():
     assert r"CMD icacls.exe D:\kho-test /deny *S-1-5-19:(DC)" in out
     assert "TASK \\BackupSystem\\BackupKho [AtStartup] NT AUTHORITY\\LOCAL SERVICE:" in out
     assert '-B -m kho --kho "D:\\kho-test" --host 127.0.0.1 --port 8081' in out
+    # LOCAL SERVICE chi DOC ma nguon (truoc day: doc CA thu muc chuong trinh, ke ca CSDL / instance\ cua server);
+    # khong ai ngoai SYSTEM / Administrators sua duoc ma ma dich vu nap
+    root = DEPLOY.parents[1]
+    assert (f"CMD icacls.exe {root} /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F "
+            f"*S-1-5-32-545:(RX) *S-1-5-19:(RX)") in out
+    assert f"CMD icacls.exe {root}\\kho /grant *S-1-5-32-545:(OI)(CI)(RX) *S-1-5-19:(OI)(CI)(RX)" in out
+    assert f"CMD icacls.exe {root} /grant" not in out
+    assert out.index("/setowner") < out.index("TASK \\BackupSystem\\BackupKho")
+    bad = ps("cai_dat_kho.ps1", "-KhoDir", str(root / "kho-data"), "-PrintOnly", check=False)
+    assert "LOI (chay that se dung lai): Kho" in bad.stdout  # kho trong thu muc chuong trinh: chay that se dung lai
     out2 = ps("cai_dat_kho.ps1", "-KhoDir", r"D:\kho-test", "-CaddyExe", r"D:\tools\caddy.exe", "-PrintOnly").stdout
     assert "BackupKhoCaddy [AtStartup]" in out2 and "run --config Caddyfile" in out2
     out3 = ps("cai_dat_kho.ps1", "-KhoDir", r"D:\kho-test", "-Uninstall", "-PrintOnly").stdout

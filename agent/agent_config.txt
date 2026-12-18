@@ -3,16 +3,18 @@
 # ============================================================
 #  Cach nhanh nhat: app quan tri (Backup Console) > May tram > "Them may" > "Chep cau hinh"
 #  roi dan de len cac dong duoi day. Hoac de script cai dat tu dien:
-#    deploy\agent\cai_dat_agent.ps1 -ServerUrl http://<ten/IP Tailscale cua server>:5000 -Token <token>
+#    deploy\agent\cai_dat_agent.ps1 -ServerUrl http://<ten/IP Tailscale cua server>:5000 -Token <ma dang ky>
 #
 #  SERVER_URL  : dia chi server MA MAY TRAM NAY TOI DUOC.
 #                Khac mang / khac chi nhanh: ten MagicDNS hoac IP 100.x cua Tailscale, vd
 #                  http://may-chu.tailnet-abc.ts.net:5000   hoac   http://100.101.102.103:5000
 #                Cung mang LAN: http://192.168.1.10:5000
 #                Chi dung http://127.0.0.1:5000 khi agent chay CUNG may voi server.
-#  AGENT_TOKEN : token tai khoan - chi dung de DANG KY LAN DAU. Agent nhan khoa rieng cua may
-#                (instance\agent_identity.json, chi SYSTEM/Administrators doc duoc); sau do co the xoa dong nay.
-#                Quan tri vien khoa / go tung may trong app ma khong anh huong may khac.
+#  AGENT_TOKEN : MA DANG KY may (dk_...) - tao o app quan tri: May tram > Them may. Co han (mac dinh 24 gio),
+#                dung cho so may dinh truoc (mac dinh 1). KHONG phai token tai khoan (agent tu choi token tai khoan).
+#                Dang ky xong agent nhan khoa rieng cua may (instance\agent_identity.json, chi SYSTEM/Administrators
+#                doc duoc) va TU XOA ma khoi dong nay. Quan tri khoa / go tung may trong app; go may = thu hoi khoa
+#                ngay, agent KHONG tu dang ky lai - muon them lai may can ma moi (agent tu doc lai file nay moi phut).
 #
 #  Tuy chon:
 #  AGENT_NAME   : ten hien trong app (mac dinh = ten may Windows), vd "Ke toan 01"
