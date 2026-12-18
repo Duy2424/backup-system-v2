@@ -71,3 +71,7 @@ instance/
 # Chung chi mTLS + log Caddy (sinh boi deploy/kho/make_certs.ps1)
 deploy/kho/certs/
 deploy/kho/logs/
+
+# Chi giu tren may, khong dua len repo
+tests/
+scripts/vss_test.ps1
