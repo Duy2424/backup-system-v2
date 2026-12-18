@@ -248,6 +248,16 @@ def job_finished(job, host=None, user_id=None):
     where = f" · {host}" if host else ""
     if st == "cancelled":
         return None
+    params = job.get("params")
+    if isinstance(params, str):
+        try:
+            params = json.loads(params or "{}")
+        except ValueError:
+            params = {}
+    params = params or {}
+    if jt == "restore" and params.get("include"):  # tai ve tung file / thu muc chon trong app
+        return notify("restore", ("Tải file về xong" if st == "completed" else "Tải file về THẤT BẠI") + where, msg,
+                      "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
     if jt == "backup":
         if st == "completed":
             return notify("backup", f"Sao lưu xong{where}", msg, "ok", user_id, buttons=False)
@@ -264,13 +274,6 @@ def job_finished(job, host=None, user_id=None):
         return notify("kho", ("Kiểm tra kho: toàn vẹn" if st == "completed" else "Kiểm tra kho: CÓ LỖI") + where, msg,
                       "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
     ok = st == "completed"
-    params = job.get("params")
-    if isinstance(params, str):
-        try:
-            params = json.loads(params or "{}")
-        except ValueError:
-            params = {}
-    params = params or {}
     if jt == "router_backup":
         return notify("router", f"Sao lưu router {params.get('router_name', '')}: " + ("xong" if ok else "THẤT BẠI"), msg,
                       "ok" if ok else "err", user_id, buttons=not ok)

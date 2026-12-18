@@ -19,7 +19,7 @@ import requests  # noqa: E402
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from shared.text import vn_int, vn_mb, vn_num  # noqa: E402
-from agent import backup_logic, copy_guard, file_copy, folder_browser, restore_logic  # noqa: E402
+from agent import backup_logic, copy_guard, file_copy, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
 log = logging.getLogger("agent")
@@ -27,6 +27,10 @@ log = logging.getLogger("agent")
 
 class AgentDisabled(RuntimeError):
     pass
+
+
+class AgentUnauthorized(PermissionError):
+    """Server khong nhan khoa cua may (may da bi go / chua dang ky). Agent KHONG tu dang ky lai bang ma cu."""
 
 
 RETRY_WAITS = (2, 4, 8, 15, 30, 30)  # giay cho giua cac lan gui lai ket qua quan trong
@@ -45,22 +49,21 @@ class ServerBusy(RuntimeError):
 
 
 class ServerApi:
-    def __init__(self, url, token, identity=None):
-        """identity: agent.identity.Identity (may da dang ky -> khoa rieng). None = token tai khoan (kieu cu)."""
+    AUTH_HEADERS = ("X-Agent-Id", "X-Agent-Key")
+
+    def __init__(self, url, identity=None):
+        """identity: agent.identity.Identity - moi yeu cau xac thuc bang khoa rieng cua may (chua dang ky: khong co)."""
         from agent.identity import is_elevated, os_name
         self.url = url.rstrip("/")
-        self.token, self.identity = token, identity
+        self.identity = identity
         self.s = requests.Session()
         self.s.headers.update({
-            "X-Agent-Host": config.AGENT_NAME or platform.node(),
             "X-Agent-Version": config.VERSION,
             "X-Agent-Platform": platform.platform(),
             "X-Agent-Engine": config.ENGINE,
             "X-Agent-Elevated": "1" if is_elevated() else "0",
             "X-Agent-OS": os_name().encode("ascii", "replace").decode(),
         })
-        if config.BROWSER_LEGACY:
-            self.s.headers["X-Agent-Browser-Port"] = str(config.BROWSER_PORT)
         if config.SERVER_CA:
             self.s.verify = False if config.SERVER_CA == "0" else config.SERVER_CA
         self.on_call = None              # agent.control.ControlChannel.dispatch (dat khi kenh dieu khien chay)
@@ -73,15 +76,13 @@ class ServerApi:
         self.apply_auth()
 
     def apply_auth(self):
-        for k in ("X-Agent-Id", "X-Agent-Key", "X-Auth-Token"):
+        for k in self.AUTH_HEADERS:
             self.s.headers.pop(k, None)
         if self.identity is not None and self.identity.enrolled:
             self.s.headers.update(self.identity.headers())
-        elif self.token:
-            self.s.headers["X-Auth-Token"] = self.token
 
     def auth_headers(self):
-        return {k: v for k, v in self.s.headers.items() if k in ("X-Agent-Id", "X-Agent-Key", "X-Auth-Token")}
+        return {k: v for k, v in self.s.headers.items() if k in self.AUTH_HEADERS}
 
     def poll(self, startup=False, wait=0.0):
         params = {"startup": int(startup), "wait": wait}
@@ -92,10 +93,10 @@ class ServerApi:
                        headers=CLOSE if self.rejected else None)
         if r.status_code == 401:
             try:
-                code = r.json().get("error")
+                msg = r.json().get("message")
             except ValueError:
-                code = None
-            raise PermissionError("agent_unauthorized" if code == "agent_unauthorized" else "AGENT_TOKEN không hợp lệ")
+                msg = None
+            raise AgentUnauthorized(msg or "Server không nhận khoá của máy")
         if r.status_code == 403:
             raise AgentDisabled("Máy này đã bị khoá trên server - mở khoá trong app quản trị (Máy trạm)")
         from agent.control import retry_after
@@ -309,11 +310,18 @@ def handle_restore(api, job):
     if not params.get("filename"):
         raise ValueError("Job khôi phục thiếu tên file")
     rep = Reporter(api, job["id"])
+    from agent.v2_engine import is_v2_name
+    if params.get("include") and not is_v2_name(params["filename"]):
+        raise ValueError("Chỉ tải từng file được với bản sao lưu kho v2")
     if params["filename"].startswith("copy_"):
         return _restore_copy(params, rep)
-    from agent.v2_engine import is_v2_name
     if is_v2_name(params["filename"]):
         r = v2_engine().restore(params["filename"], params, progress_cb=rep)
+        if r.get("selected"):
+            if r["dry_run"]:
+                return f"Chạy thử tải về: {vn_int(r['to_add_or_overwrite'])} file sẽ được ghi vào {r['target']}"
+            return (f"Tải về xong: {vn_int(r['files'])} file ({vn_mb(r['bytes'])}) từ {vn_int(r['selected'])} mục "
+                    f"đã chọn, vào {r['target']}")
         head = "Chạy thử" if r["dry_run"] else "Khôi phục v2 xong"
         return (f"{head}: ghi {vn_int(r['to_add_or_overwrite'])}, giữ nguyên {vn_int(r['unchanged'])}, "
                 f"xoá {vn_int(r['deleted'])}" + ("; đã áp cấu hình hệ thống" if r["system_applied"] else ""))
@@ -527,61 +535,93 @@ def run_job(api, job):
         api.update(jid, status="failed", message=f"Lỗi: {e}", completed=True)
 
 
+ENROLL_RECHECK = 60      # giay: chua co ma dang ky dung duoc -> doc lai agent_config.txt moi khoang nay
+ENROLL_WARN_EVERY = 600  # giay: nhac lai loi "can ma dang ky" toi da 1 lan / khoang nay (khong lam day log)
+
+
+def _wait(stop, seconds):
+    if stop is not None:
+        stop.wait(seconds)
+    else:
+        time.sleep(seconds)
+
+
+def try_enroll(api, identity, refused):
+    """Dang ky bang ma dang ky hien co (doc lai agent_config.txt moi lan). Khong bao gio dung lai ma da dung de dang ky
+    lan truoc - may bi go tren app thi khong tu quay lai - hay ma server da tu choi (`refused`: dau van tay cac ma do).
+    Dang ky xong: xoa ma khoi agent_config.txt. Tra ve True (da dang ky), False (khong co ma dung duoc / bi tu choi)
+    hoac None (loi tam thoi: mat mang, server ban - nen thu lai)."""
+    from agent.identity import EnrollError, code_fingerprint, current_enroll_code, forget_enroll_code
+    code = current_enroll_code()
+    fp = code_fingerprint(code) if code else None
+    if not code or fp == identity.enrolled_with or fp in refused:
+        return False
+    try:
+        identity.enroll(config.SERVER_URL, code, session=api.s, verify=api.s.verify)
+    except EnrollError as e:
+        if e.retry:
+            log.warning("Đăng ký máy lỗi tạm thời: %s", e)
+            return None
+        refused.add(fp)
+        log.error("Mã đăng ký bị từ chối: %s", e)
+        return False
+    api.apply_auth()
+    reset_v2()
+    forget_enroll_code()
+    return True
+
+
 def ensure_enrolled(api, identity, stop=None):
-    """Dang ky may neu chua co khoa. Server ban cu (khong co /api/agents/enroll) -> dung token kieu cu.
-    Loi mang -> thu lai, tang dan thoi gian cho."""
-    from agent.identity import EnrollError
+    """Dang ky may neu chua co khoa. Chua co ma dung duoc -> cho, doc lai agent_config.txt moi phut (quan tri dan ma
+    vao la chay, khong can khoi dong lai agent). Loi mang -> thu lai, tang dan thoi gian cho.
+    Tra ve True khi da dang ky; False neu `stop` duoc dat truoc do."""
     if identity.enrolled:
         return True
-    if not config.AGENT_TOKEN:
-        log.error("Máy chưa đăng ký và chưa có AGENT_TOKEN. Lấy cấu hình ở app quản trị: Máy trạm > Thêm máy, "
-                  "dán vào agent/agent_config.txt")
-        return False
-    backoff = 5
-    while not (stop and stop.is_set()):
-        try:
-            identity.enroll(config.SERVER_URL, config.AGENT_TOKEN, session=api.s, verify=api.s.verify)
-            api.apply_auth()
-            reset_v2()
+    refused, backoff, warned = set(), 5, None
+    while not (stop is not None and stop.is_set()):
+        ok = try_enroll(api, identity, refused)
+        if ok:
             return True
-        except EnrollError as e:
-            msg = str(e)
-            if "404" in msg or "Không tìm thấy" in msg:
-                log.warning("Server chưa hỗ trợ đăng ký máy - dùng token tài khoản (kiểu cũ)")
-                return True
-            log.error("Đăng ký máy lỗi: %s - thử lại sau %s giây", msg, backoff)
-        time.sleep(backoff)
-        backoff = min(backoff * 2, 120)
+        if ok is None:
+            _wait(stop, backoff)
+            backoff = min(backoff * 2, 120)
+            continue
+        if warned is None or time.monotonic() - warned >= ENROLL_WARN_EVERY:
+            log.error("Máy chưa đăng ký và chưa có mã đăng ký dùng được. Tạo mã ở app quản trị: Máy trạm > Thêm máy, "
+                      "rồi điền AGENT_TOKEN=<mã> vào %s (agent tự đọc lại mỗi phút).", config.AGENT_CONFIG_FILE)
+            warned = time.monotonic()
+        _wait(stop, ENROLL_RECHECK)
     return False
 
 
 def main_loop():
     global _api
     from agent.control import ControlChannel
-    from agent.identity import EnrollError, Identity
+    from agent.identity import EnrollError, Identity, scrub_enroll_code
     try:
         identity = Identity()
     except EnrollError as e:
         log.error("%s", e)
         sys.exit(2)
-    api = ServerApi(config.SERVER_URL, config.AGENT_TOKEN, identity)
+    scrub_enroll_code(identity)  # token tai khoan ban cu / ma da dung con trong agent_config.txt -> xoa
+    api = ServerApi(config.SERVER_URL, identity)
     _api = api
     if config.SERVER_URL.split("//", 1)[-1].startswith(("127.", "localhost")):
         log.info("SERVER_URL là %s: agent chỉ nói chuyện được với server CÙNG máy. Máy khác: dùng IP/tên Tailscale "
                  "của server (app quản trị > Máy trạm > Thêm máy).", config.SERVER_URL)
-    if not ensure_enrolled(api, identity):
-        sys.exit(2)
+    ensure_enrolled(api, identity)
     wait = max(0.0, config.AGENT_LONG_POLL)
     api.polling_jobs = wait > 0  # kenh dieu khien doi lan hoi viec dau tien de biet co can long-poll rieng khong
     ControlChannel(api).start()
     startup, backoff = True, config.AGENT_POLL_INTERVAL
+    refused, warned = set(), None
     log.info("Kết nối server %s (%s)", config.SERVER_URL,
              f"chờ việc tối đa {wait:g} giây/lần" if wait else f"hỏi việc mỗi {config.AGENT_POLL_INTERVAL:g} giây")
     while True:
         try:
             job = api.poll(startup=startup, wait=wait)
             if startup:
-                log.info("Đã kết nối server - máy %s", f"#{identity.agent_id}" if identity.enrolled else "(token)")
+                log.info("Đã kết nối server - máy #%s", identity.agent_id)
             startup, backoff = False, config.AGENT_POLL_INTERVAL
             if job:
                 api.busy.set()  # kenh dieu khien tu giu long-poll trong luc chay viec
@@ -592,16 +632,18 @@ def main_loop():
                 continue
             if wait:
                 continue  # long-poll da cho san, hoi lai ngay
-        except PermissionError as e:
-            if str(e) == "agent_unauthorized" and identity.enrolled:
-                log.warning("Server không nhận khoá của máy (máy đã bị gỡ?) - đăng ký lại")
-                identity.forget_key()
-                api.apply_auth()
-                if not ensure_enrolled(api, identity):
-                    sys.exit(2)
+        except AgentUnauthorized as e:
+            # khoa bi tu choi: may da bi go khoi he thong. KHONG tu dang ky lai bang ma cu (go may phai co hieu luc);
+            # chi dang ky lai khi quan tri dan MA MOI vao agent_config.txt.
+            if try_enroll(api, identity, refused):
+                startup = True
                 continue
-            log.error("%s - sửa agent_config.txt", e)
-            backoff = 30
+            if warned is None or time.monotonic() - warned >= ENROLL_WARN_EVERY:
+                log.error("Server từ chối khoá của máy: %s. Agent không tự đăng ký lại bằng mã cũ; muốn dùng tiếp, tạo "
+                          "mã đăng ký mới ở app quản trị (Máy trạm > Thêm máy) rồi điền AGENT_TOKEN=<mã> vào %s "
+                          "(agent tự đọc lại mỗi phút).", e, config.AGENT_CONFIG_FILE)
+                warned = time.monotonic()
+            backoff = ENROLL_RECHECK
         except AgentDisabled as e:
             log.error("%s", e)
             backoff = 60
@@ -619,8 +661,6 @@ def main():
     config.ensure_dirs()
     setup_logging("agent", config.LOGS_DIR)
     log.info("BACKUP AGENT %s - máy %s", config.VERSION, platform.node())
-    if config.BROWSER_LEGACY:  # kieu cu: server goi vao cong 5001 cua agent; mac dinh dung kenh dieu khien nguoc
-        folder_browser.start_browser_server()
     try:
         main_loop()
     except KeyboardInterrupt:

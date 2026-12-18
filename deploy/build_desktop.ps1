@@ -4,8 +4,9 @@
 
 .DESCRIPTION
     Ket qua: dist\BackupConsole\BackupConsole.exe  (chep ca thu muc sang may quan tri, khong can cai Python)
-             dist\BackupAgent\BackupAgent.exe      (-Agent; chep sang may tram, roi chay
-                 deploy\agent\cai_dat_agent.ps1 -Exe <duong dan BackupAgent.exe> -RepoDir <thu muc BackupAgent>)
+             dist\BackupAgent\BackupAgent.exe      (-Agent; chep CA thu muc sang may tram - gom ca deploy\agent va
+                 deploy\common (thu vien khoa quyen thu muc) - roi chay trong thu muc do (Administrator):
+                 deploy\agent\cai_dat_agent.ps1 -Exe .\BackupAgent.exe -ServerUrl <dia chi server> -Token <ma dang ky>)
     Can PyInstaller trong .venv:  .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
     -PrintOnly: chi in lenh (khong build) - dung cho test.
 .EXAMPLE
@@ -42,8 +43,12 @@ if ($Agent) {
     }
 }
 
+# ban dong goi agent tu du: script cai dich vu + thu vien khoa quyen (cai_dat_agent.ps1 nap ..\common\khoa_thu_muc.ps1)
+$agentScripts = @('agent', 'common')
+
 if ($PrintOnly) {
     foreach ($j in $jobs) { Write-Host "BUILD $($j.Name): $PythonExe -m PyInstaller $($j.Args -join ' ')" }
+    if ($Agent) { foreach ($d in $agentScripts) { Write-Host "COPY deploy\$d\*.ps1 -> $dist\BackupAgent\deploy\$d" } }
     exit 0
 }
 
@@ -68,6 +73,11 @@ if ($Agent) {
     New-Item -ItemType Directory -Force $cfgDir | Out-Null
     if (-not (Test-Path (Join-Path $cfgDir 'agent_config.txt'))) {
         Copy-Item (Join-Path $root 'agent\agent_config.txt') $cfgDir
+    }
+    foreach ($d in $agentScripts) {
+        $to = Join-Path $dist "BackupAgent\deploy\$d"
+        New-Item -ItemType Directory -Force $to | Out-Null
+        Copy-Item (Join-Path $root "deploy\$d\*.ps1") $to -Force
     }
 }
 Write-Host "Xong: $dist"

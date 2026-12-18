@@ -13,7 +13,7 @@
     lifecycle cua bucket tu xoa -> khong can viet logic gia han khoa / don dep.
 
     -Register   : tao Scheduled Task \BackupSystem\DayLenCloud chay hang ngay luc -At (mac dinh 02:30), tai khoan SYSTEM.
-    -NotifyUrl  : POST ket qua JSON toi web server (http://127.0.0.1:5000/api/notify?token=<AGENT_TOKEN>) -> Thong bao + Telegram.
+    -NotifyUrl  : POST ket qua JSON toi web server (http://127.0.0.1:5000/api/notify?token=<token webhook - app quan tri: Cai dat>) -> Thong bao + Telegram.
     -PrintOnly  : chi in lenh (khong can rclone) - dung cho test.
 
 .EXAMPLE

@@ -26,6 +26,10 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setattr(config, name, str(path))
     monkeypatch.setattr(config, "SECRET_KEY", "test-secret")
     monkeypatch.setattr(config, "ADMIN_PASSWORD", "admin-pass-123")
+    # agent trong test: khong doc / ghi agent_config.txt that cua repo, khong dung ma dang ky cua may dev
+    monkeypatch.setattr(config, "AGENT_CONFIG_FILE", str(tmp_path / "agent_config.txt"))
+    monkeypatch.setattr(config, "AGENT_TOKEN", "")
+    monkeypatch.delenv("BACKUP_AGENT_TOKEN", raising=False)
 
     # Khong goi PowerShell trong test (cham + phu thuoc may)
     from agent import system_state

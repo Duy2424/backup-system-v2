@@ -170,7 +170,11 @@ export function statusPill(status) {
 }
 
 export function jobTitle(j) {
-  if (j.type === "restore") return j.params && j.params.dry_run ? "Chạy thử khôi phục" : "Khôi phục";
+  if (j.type === "restore") {
+    const p = j.params || {};
+    if (p.include_count) return `${p.dry_run ? "Chạy thử tải về" : "Tải về"} ${fmtInt(p.include_count)} mục`;
+    return p.dry_run ? "Chạy thử khôi phục" : "Khôi phục";
+  }
   if (j.type === "verify") return j.params && j.params.schedule_id ? "Khôi phục thử theo lịch" : "Khôi phục thử";
   if (j.type === "check") return "Kiểm tra kho";
   const p = j.params || {};

@@ -1,8 +1,9 @@
 """
-Nhieu may that su: moi agent co danh tinh + khoa rieng, job giao dung may, long-poll nhan viec ngay,
-kenh dieu khien nguoc (duyet thu muc khong can mo cong tren agent), proxy kho qua server, khoa / go may,
-nang cap CSDL cu.
+Nhieu may that su: moi agent co danh tinh + khoa rieng (dang ky bang ma dang ky, khong bang token tai khoan), job giao
+dung may, long-poll nhan viec ngay, kenh dieu khien nguoc (duyet thu muc khong can mo cong tren agent), proxy kho qua
+server, khoa / go may (go = thu hoi, khong tu dang ky lai), nang cap CSDL cu.
 """
+from pathlib import Path
 import json
 import os
 import sqlite3
@@ -15,6 +16,7 @@ import requests
 from werkzeug.serving import make_server
 
 from shared import config, database
+from tests.agent_helpers import enroll as _enroll, make_code
 from tests.core_helpers import FAST_SCRYPT, PASSWORD, SMALL, file_hashes, write
 
 
@@ -26,13 +28,9 @@ def login(env, username="admin", password="admin-pass-123"):
     return s
 
 
-def enroll(env, host, token=None):
-    uid = str(uuid.uuid4())
-    r = requests.post(f"{env.url}/api/agents/enroll", headers={"X-Auth-Token": token or env.admin["token"]},
-                      json={"agent_uid": uid, "hostname": host, "version": "test", "engine": "v1"})
-    assert r.status_code == 201, r.text
-    d = r.json()
-    return {"X-Agent-Id": uid, "X-Agent-Key": d["agent_key"]}, d["agent_id"]
+def enroll(env, host, code=None):
+    """Dang ky 1 may cho admin bang ma dang ky (nhu Them may tren app) -> (header khoa may, agent_id)."""
+    return _enroll(env.url, env.admin, host, code)
 
 
 def poll(env, h, **params):
@@ -50,10 +48,10 @@ def test_dang_ky_may_khoa_rieng_va_sai_khoa(env):
     # CSDL chi giu SHA-256 cua khoa, khong giu khoa
     a = database.get_agent(ida)
     assert a["key_hash"] != ha["X-Agent-Key"] and len(a["key_hash"]) == 64
-    # token sai -> khong dang ky duoc
-    r = requests.post(f"{env.url}/api/agents/enroll", headers={"X-Auth-Token": "sai"},
-                      json={"agent_uid": str(uuid.uuid4()), "hostname": "X"})
-    assert r.status_code == 401
+    # ma sai / gia tri bat ky -> khong dang ky duoc
+    for h in ({"X-Enroll-Token": "dk_sai"}, {"X-Enroll-Token": "sai"}, {}):
+        r = requests.post(f"{env.url}/api/agents/enroll", headers=h, json={"agent_uid": str(uuid.uuid4()), "hostname": "X"})
+        assert r.status_code == 401 and r.json()["error"] == "enroll_bad_code", r.text
     s = login(env)
     agents = s.get(f"{env.url}/api/ui/agents").json()["agents"]
     assert {a["name"] for a in agents} == {"MAY-KE-TOAN", "MAY-KHO"} and all(a["enrolled"] for a in agents)
@@ -124,9 +122,9 @@ def test_kenh_dieu_khien_duyet_thu_muc_qua_server(env, tmp_path, monkeypatch):
     from agent.identity import Identity
     (tmp_path / "Du lieu" / "Hợp đồng").mkdir(parents=True)
     (tmp_path / "Du lieu" / "bao_cao.docx").write_bytes(b"x" * 10)
-    monkeypatch.setattr(config, "AGENT_TOKEN", env.admin["token"])
+    monkeypatch.setattr(config, "AGENT_TOKEN", make_code(env.admin))
     ident = Identity(str(tmp_path / "id.json"))
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"], ident)
+    api = A.ServerApi(config.SERVER_URL, ident)
     assert A.ensure_enrolled(api, ident)
     ch = ControlChannel(api, wait=2)
     ch.start()
@@ -155,13 +153,18 @@ def test_may_offline_bao_loi_ro_rang(env):
     assert r.status_code == 503 and r.json()["error"] == "agent_offline"
 
 
-def test_khoa_may_go_may_va_dang_ky_lai(env, tmp_path, monkeypatch):
+def test_khoa_may_go_may_khong_tu_dang_ky_lai(env, tmp_path):
     import agent.agent as A
     from agent.identity import Identity
-    monkeypatch.setattr(config, "AGENT_TOKEN", env.admin["token"])
+    cfg = Path(config.AGENT_CONFIG_FILE)
+    code = make_code(env.admin)
+    cfg.write_bytes(f"SERVER_URL={env.url}\r\nAGENT_TOKEN={code}\r\n# ghi chú tiếng Việt\r\nENGINE=v1\r\n".encode())
     ident = Identity(str(tmp_path / "id.json"))
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"], ident)
+    api = A.ServerApi(config.SERVER_URL, ident)
     assert A.ensure_enrolled(api, ident) and ident.enrolled
+    # dang ky xong: ma bi xoa khoi agent_config.txt (moi dong khac giu nguyen tung byte), khong luu ma o dau ca
+    assert cfg.read_bytes() == f"SERVER_URL={env.url}\r\nAGENT_TOKEN=\r\n# ghi chú tiếng Việt\r\nENGINE=v1\r\n".encode()
+    assert code not in (tmp_path / "id.json").read_text(encoding="utf-8") and not config.AGENT_TOKEN
     aid = ident.agent_id
     s = login(env)
     assert s.patch(f"{env.url}/api/ui/agents/{aid}", json={"disabled": True, "display_name": "Kế toán 01"}).ok
@@ -172,22 +175,52 @@ def test_khoa_may_go_may_va_dang_ky_lai(env, tmp_path, monkeypatch):
     assert s.patch(f"{env.url}/api/ui/agents/{aid}", json={"disabled": False}).ok
     assert api.poll() is None
     assert database.get_agent(aid)["display_name"] == "Kế toán 01"
-    # go may -> khoa cu het hieu luc -> agent dang ky lai, duoc ban ghi moi
+    # go may = thu hoi: khoa cu het hieu luc va agent KHONG tu dang ky lai (truoc day may bi go tu quay ve ngay)
     assert s.delete(f"{env.url}/api/ui/agents/{aid}").ok
-    with pytest.raises(PermissionError, match="agent_unauthorized"):
+    with pytest.raises(A.AgentUnauthorized, match="mã đăng ký mới"):
         api.poll()
-    ident.forget_key()
-    api.apply_auth()
-    assert A.ensure_enrolled(api, ident) and ident.agent_id != aid
+    assert A.try_enroll(api, ident, set()) is False  # khong co ma moi
+    # dan lai dung ma cu: agent bo qua (da dung de dang ky), server cung tu choi (ma 1 lan da dung het)
+    cfg.write_text(f"AGENT_TOKEN={code}\n", encoding="utf-8")
+    assert A.try_enroll(api, ident, set()) is False
+    r = requests.post(f"{env.url}/api/agents/enroll", headers={"X-Enroll-Token": code},
+                      json={"agent_uid": ident.agent_uid, "hostname": "MAY-GO"})
+    assert r.status_code == 401 and r.json()["error"] == "enroll_used"
+    assert database.get_agent(aid) is None
+    # quan tri tao ma moi -> may dang ky lai duoc (ban ghi moi), ma moi cung bi xoa khoi file
+    new = make_code(env.admin)
+    cfg.write_text(f"SERVER_URL={env.url}\nAGENT_TOKEN={new}\n", encoding="utf-8")
+    assert A.try_enroll(api, ident, set()) is True and ident.agent_id != aid
     assert api.poll() is None
+    assert cfg.read_text(encoding="utf-8") == f"SERVER_URL={env.url}\nAGENT_TOKEN=\n"
     # khoa nam trong file danh tinh, nap lai duoc
     again = Identity(str(tmp_path / "id.json"))
-    assert again.agent_key == ident.agent_key and again.agent_uid == ident.agent_uid
+    assert (again.agent_key, again.agent_uid, again.enrolled_with) == (ident.agent_key, ident.agent_uid,
+                                                                       ident.enrolled_with)
 
 
-def test_agent_cu_dung_token_van_chay_va_duoc_nhan_lai_khi_dang_ky(env):
+def test_token_tai_khoan_khong_con_dung_cho_agent_may_cu_duoc_nhan_lai(env):
+    """Token tai khoan tung nam tren moi may tram = khoa chu: nay khong mo duoc bat ky API agent nao, khong dang ky duoc
+    may; may cu (tu thoi dung token) dang ky bang ma thi nhan lai ban ghi cu."""
     h = {"X-Auth-Token": env.admin["token"], "X-Agent-Host": "MAY-CU"}
-    assert poll(env, h).status_code == 200
+    r = poll(env, h)
+    assert r.status_code == 401 and r.json()["error"] == "agent_unauthorized" and "Token tài khoản" in r.json()["message"]
+    for method, path in (("get", "/api/agent/rpc"), ("get", "/api/storage/backups"), ("put", "/api/storage/backups/a.bkup"),
+                         ("get", "/api/kho/snapshots"), ("post", "/api/jobs/1/update")):
+        r = requests.request(method, f"{env.url}{path}", headers=h, timeout=10)
+        assert r.status_code == 401, (path, r.status_code)
+    for kw in ({"headers": {"X-Auth-Token": env.admin["token"]}}, {"headers": {"X-Enroll-Token": env.admin["token"]}},
+               {"json_code": env.admin["token"]}):
+        body = {"agent_uid": str(uuid.uuid4()), "hostname": "MAY-CU"}
+        if "json_code" in kw:
+            body["code"] = kw["json_code"]
+        r = requests.post(f"{env.url}/api/agents/enroll", headers=kw.get("headers"), json=body, timeout=10)
+        assert r.status_code == 401 and r.json()["error"] == "account_token", r.text
+    assert database.list_agents(env.admin["id"]) == []
+    # ban ghi may cu (tao tu thoi agent dung token tai khoan): chua co danh tinh
+    with database.get_db() as c:
+        c.execute("INSERT INTO agents (user_id, hostname, last_seen) VALUES (?, 'MAY-CU', ?)",
+                  (env.admin["id"], database.now_iso()))
     old = [a for a in database.list_agents(env.admin["id"]) if a["hostname"] == "MAY-CU"]
     assert len(old) == 1 and old[0]["agent_uid"] is None
     hk, aid = enroll(env, "MAY-CU")
@@ -241,9 +274,9 @@ def test_agent_v2_mac_dinh_gui_qua_server(env, kho_srv, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ENGINE", "v2")
     monkeypatch.setattr(config, "V2_REPO", "server")
     monkeypatch.setattr(config, "V2_PASSWORD_FILE", str(tmp_path / "pw.txt"))
-    monkeypatch.setattr(config, "AGENT_TOKEN", env.admin["token"])
+    monkeypatch.setattr(config, "AGENT_TOKEN", make_code(env.admin))
     ident = Identity(str(tmp_path / "id.json"))
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"], ident)
+    api = A.ServerApi(config.SERVER_URL, ident)
     monkeypatch.setattr(A, "_api", api)
     monkeypatch.setattr(A, "_v2", None)
     assert A.ensure_enrolled(api, ident)
@@ -347,10 +380,15 @@ def test_dia_chi_cho_may_khac_khong_phai_localhost(env):
     from server import netinfo
     s = login(env)
     d = s.get(f"{env.url}/api/ui/enroll").json()
-    assert d["token"] == env.admin["token"] and "SERVER_URL=" in d["config_text"]
-    assert d["addresses"]["candidates"]
+    assert "token" not in d and "config_text" not in d and env.admin["token"] not in json.dumps(d)  # khong lo token
+    assert d["addresses"]["candidates"] and d["server_url"]
+    r = s.post(f"{env.url}/api/ui/enroll-tokens", json={})
+    assert r.status_code == 201 and f"SERVER_URL={d['server_url']}" in r.json()["config_text"]
     assert s.post(f"{env.url}/api/ui/settings/public-url", json={"url": "http://127.0.0.1:5000"}).status_code == 400
     assert s.post(f"{env.url}/api/ui/settings/public-url", json={"url": "http://pc-nha.tail1234.ts.net:5000"}).ok
     d = s.get(f"{env.url}/api/ui/enroll").json()
     assert d["server_url"] == "http://pc-nha.tail1234.ts.net:5000"
+    d = s.post(f"{env.url}/api/ui/enroll-tokens", json={}).json()
+    assert "SERVER_URL=http://pc-nha.tail1234.ts.net:5000\n" in d["config_text"]
+    assert "-ServerUrl http://pc-nha.tail1234.ts.net:5000 -Token dk_" in d["install_cmd"]
     assert netinfo.is_loopback_url("http://localhost:5000") and not netinfo.is_loopback_url("http://100.64.1.2:5000")

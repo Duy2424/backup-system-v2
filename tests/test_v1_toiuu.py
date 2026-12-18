@@ -11,6 +11,7 @@ import pytest
 
 from shared import config, database, encryption_utils as eu
 from shared.snapshot import ExcludeMatcher, scan_files
+from tests.agent_helpers import agent_user, enroll
 
 
 def sha(p):
@@ -109,12 +110,13 @@ def long_hashes(root):
 
 def test_backup_restore_qua_http(env):
     from agent import backup_logic, restore_logic
+    u = agent_user(env)  # file .bkup gui / tai bang khoa rieng cua may (nhu job["_user"] agent nhan duoc)
     data = env.tmp / "du_lieu"
     make_data(str(data))
     before = long_hashes(str(data))
     assert any(len(str(data / k)) > 260 for k in before)
 
-    res = backup_logic.perform_backup(env.admin, paths=[str(data)], components=["files"])
+    res = backup_logic.perform_backup(u, paths=[str(data)], components=["files"])
     assert res["snapshot_summary"]["total_files"] == len(before)
     stored = os.path.join(config.STORAGE_DIR, f"user_{env.admin['id']}", res["filename"])
     assert os.path.getsize(stored) == res["size"]
@@ -126,43 +128,45 @@ def test_backup_restore_qua_http(env):
     (data / "tai_lieu" / "contract.docx").write_bytes(b"bi ransomware ma hoa")
     (data / "thua.txt").write_text("tao sau khi sao luu")
 
-    dry = restore_logic.perform_restore(env.admin, res["filename"], dry_run=True)
+    dry = restore_logic.perform_restore(u, res["filename"], dry_run=True)
     s = dry["compare_result"]["summary"]
     assert (s["to_add"], s["to_overwrite"], s["to_delete"]) == (1, 1, 1)
     assert not (data / "van_ban" / "ghi_chu.txt").exists()  # chay thu khong doi gi
 
-    restore_logic.perform_restore(env.admin, res["filename"])
+    restore_logic.perform_restore(u, res["filename"])
     after = long_hashes(str(data))
     assert after.pop("thua.txt")  # mac dinh khong xoa file thua
     assert after == before
 
-    restore_logic.perform_restore(env.admin, res["filename"], delete_extra=True)
+    restore_logic.perform_restore(u, res["filename"], delete_extra=True)
     assert not (data / "thua.txt").exists()
 
     out = env.tmp / "khoi_phuc_ra_cho_khac"
-    restore_logic.perform_restore(env.admin, res["filename"], target_dir=str(out))
+    restore_logic.perform_restore(u, res["filename"], target_dir=str(out))
     assert long_hashes(str(out / "du_lieu")) == before
     assert not os.listdir(config.RESTORE_TEMP_DIR)
 
 
 def test_file_backup_bi_sua_thi_khong_khoi_phuc(env):
     from agent import backup_logic, restore_logic
+    u = agent_user(env)
     data = env.tmp / "d"
     data.mkdir()
     (data / "a.bin").write_bytes(os.urandom(2_500_000))
-    res = backup_logic.perform_backup(env.admin, paths=[str(data)], components=["files"])
+    res = backup_logic.perform_backup(u, paths=[str(data)], components=["files"])
     stored = os.path.join(config.STORAGE_DIR, f"user_{env.admin['id']}", res["filename"])
     raw = bytearray(open(stored, "rb").read())
     raw[len(raw) // 2] ^= 0xFF
     open(stored, "wb").write(raw)
     (data / "a.bin").write_bytes(b"hien tai")
     with pytest.raises(eu.IntegrityError):
-        restore_logic.perform_restore(env.admin, res["filename"])
+        restore_logic.perform_restore(u, res["filename"])
     assert (data / "a.bin").read_bytes() == b"hien tai"  # khong ghi du lieu sai
 
 
 def test_khoi_phuc_ban_backup_cu_cua_v1(env, tmp_path):
     from agent import restore_logic
+    u = agent_user(env)
     src = tmp_path / "goc"
     src.mkdir()
     (src / "a.txt").write_text("du lieu v1")
@@ -181,12 +185,13 @@ def test_khoi_phuc_ban_backup_cu_cua_v1(env, tmp_path):
     os.makedirs(d, exist_ok=True)
     eu.encrypt_file_legacy(tar_path, os.path.join(d, "backup_cu.bkup"), env.admin["encryption_key"])
     out = tmp_path / "ra"
-    restore_logic.perform_restore(env.admin, "backup_cu.bkup", target_dir=str(out))
+    restore_logic.perform_restore(u, "backup_cu.bkup", target_dir=str(out))
     assert (out / "goc" / "a.txt").read_text() == "du lieu v1"
 
 
 def test_huy_giua_chung_khong_de_lai_file_do_dang(env):
     from agent import backup_logic
+    u = agent_user(env)
     data = env.tmp / "d"
     data.mkdir()
     for i in range(6):
@@ -199,7 +204,7 @@ def test_huy_giua_chung_khong_de_lai_file_do_dang(env):
             seen.append(p)
             raise backup_logic.JobCancelled()
     with pytest.raises(backup_logic.JobCancelled):
-        backup_logic.perform_backup(env.admin, paths=[str(data)], components=["files"], progress_cb=cb)
+        backup_logic.perform_backup(u, paths=[str(data)], components=["files"], progress_cb=cb)
     assert seen, "phai huy trong luc dang gui du lieu"
     d = os.path.join(config.STORAGE_DIR, f"user_{env.admin['id']}")
     deadline = time.time() + 5  # server can vai tram ms de nhan ra client da ngat
@@ -256,18 +261,28 @@ def test_agent_chi_lay_duoc_job_cua_minh(env):
     b_id = database.create_user("user_khac", "mat-khau-khac-123")
     b = database.get_user_by_id(b_id)
     jid = database.create_job(env.admin["id"], "backup", {"components": ["files"]})
-    hb = {"X-Auth-Token": b["token"], "X-Agent-Host": "MAY-B"}
+    hb, _ = enroll(env.url, b, "MAY-B")
     assert c.get("/api/jobs/poll", headers=hb).get_json()["job"] is None  # khong thay job cua admin
     assert c.post(f"/api/jobs/{jid}/update", json={"status": "failed"}, headers=hb).status_code == 404
-    ha = {"X-Auth-Token": env.admin["token"], "X-Agent-Host": "MAY-A"}
+    ha, _ = enroll(env.url, env.admin, "MAY-A")
+    ha2, _ = enroll(env.url, env.admin, "MAY-A2")
     job = c.get("/api/jobs/poll", headers=ha).get_json()["job"]
     assert job["id"] == jid and job["_user"]["id"] == env.admin["id"]
-    assert c.get("/api/jobs/poll", headers={"X-Auth-Token": "sai"}).status_code == 401
+    assert "token" not in job["_user"]  # job khong mang token tai khoan xuong may tram
+    # may khac CUNG tai khoan khong bao / sua duoc ket qua job may A dang chay
+    assert c.post(f"/api/jobs/{jid}/update", json={"status": "failed"}, headers=ha2).status_code == 404
+    assert c.post(f"/api/jobs/{jid}/backup_done", json={"filename": "x.bkup"}, headers=ha2).status_code == 404
+    assert c.post(f"/api/jobs/{jid}/update", json={"progress": 5}, headers=ha).status_code == 200
+    for bad in ({"X-Auth-Token": env.admin["token"], "X-Agent-Host": "MAY-A"}, {"X-Auth-Token": "sai"},
+                dict(ha, **{"X-Agent-Key": "sai"}), {}):
+        r = c.get("/api/jobs/poll", headers=bad)
+        assert r.status_code == 401 and r.get_json()["error"] == "agent_unauthorized"
 
 
 def test_kho_chi_cho_them(env):
     c = env.app.test_client()
-    h = {"X-Auth-Token": env.admin["token"]}
+    h, _ = enroll(env.url, env.admin, "MAY-KHO")
+    assert c.put("/api/storage/backups/a.bkup", data=b"abc", headers={"X-Auth-Token": env.admin["token"]}).status_code == 401
     assert c.put("/api/storage/backups/a.bkup", data=b"abc", headers=h).status_code == 201
     assert c.put("/api/storage/backups/a.bkup", data=b"xyz", headers=h).status_code == 409  # khong ghi de
     assert c.delete("/api/storage/backups/a.bkup", headers=h).status_code == 405  # khong co lenh xoa

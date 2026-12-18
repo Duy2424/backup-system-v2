@@ -2,7 +2,7 @@
 Test AP LUC server: nhieu may tram + nhieu app quan tri + bao tac vu, do do tre / loi / tinh dung.
 
 Chay server that (waitress, tien trinh rieng, CSDL tam) roi gia lap:
-  - N agent: dang ky bang token, hanh xu nhu agent that (--agent-mode new: luc ranh 1 long-poll mang ca viec + kenh
+  - N agent: dang ky bang ma dang ky (1 ma, N luot), hanh xu nhu agent that (--agent-mode new: luc ranh 1 long-poll mang ca viec + kenh
     dieu khien, ton trong "ban, thu lai sau N giay", gui lai ket qua quan trong; legacy: agent cu, luon 2 long-poll),
     nhan viec -> bao tien do -> bao sao luu xong (v2) -> hoan tat; tra loi RPC (sysinfo)
   - K app quan tri: moi 4 giay goi /api/ui/overview (nhu app desktop), xen ke may / tac vu / ban sao luu / su kien
@@ -187,8 +187,8 @@ class SimAgent:
     """mode 'new': nhu agent ban nay (luc ranh 1 long-poll mang ca viec + dieu khien, ton trong Retry-After).
     mode 'legacy': nhu agent cu (luon 2 long-poll, gap loi thi lui dan 3 -> 60 giay)."""
 
-    def __init__(self, url, token, i, mode="new"):
-        self.url, self.token, self.i, self.mode = url, token, i, mode
+    def __init__(self, url, code, i, mode="new"):
+        self.url, self.code, self.i, self.mode = url, code, i, mode
         self.host = f"STRESS-{i:04}"
         self.uid = str(uuid.uuid4())
         self.id = None
@@ -200,7 +200,7 @@ class SimAgent:
         self.pressure = False
 
     def enroll(self):
-        r = timed("agent: dang ky", requests.post, self.url + "/api/agents/enroll", headers={"X-Auth-Token": self.token},
+        r = timed("agent: dang ky", requests.post, self.url + "/api/agents/enroll", headers={"X-Enroll-Token": self.code},
                   json={"agent_uid": self.uid, "hostname": self.host, "version": "stress", "engine": "v2",
                         "elevated": True, "os": "Windows (gia lap)"}, timeout=60)
         if r is None or r.status_code != 201:
@@ -374,11 +374,16 @@ def main():
     threading.Thread(target=sample_capacity, args=(url, caps), daemon=True).start()
     try:
         adm = login(url)
-        token = adm.get(url + "/api/ui/me", timeout=30).json()["user"]["token"]
-
-        # 1. dang ky
+        # 1. dang ky: ma dang ky nhieu luot (nhu cai hang loat that; moi ma toi da 1000 may)
+        codes, left = [], a.agents
+        while left > 0:
+            n = min(left, 1000)
+            r = adm.post(url + "/api/ui/enroll-tokens", json={"hours": 24, "uses": n, "note": "ap_luc"}, timeout=60)
+            r.raise_for_status()
+            codes += [r.json()["code"]] * n
+            left -= n
         t = time.time()
-        agents = [SimAgent(url, token, i, a.agent_mode) for i in range(a.agents)]
+        agents = [SimAgent(url, codes[i], i, a.agent_mode) for i in range(a.agents)]
         with ThreadPoolExecutor(32) as ex:
             ok = sum(ex.map(lambda x: x.enroll(), agents))
         agents = [x for x in agents if x.id]

@@ -6,7 +6,7 @@ Mac dinh bo qua chup cau hinh he thong; them --with-system-state neu muon do ca 
 
   python bench/bench_v1.py
   python bench/bench_v1.py --size 50MB --runs 2
-  python bench/bench_v1.py --server-url http://100.x.y.z:5000 --token <token>
+  python bench/bench_v1.py --server-url http://100.x.y.z:5000 --enroll-code <dk_... tao o app: May tram > Them may>
 """
 import argparse
 import base64
@@ -78,6 +78,19 @@ def _start_local_server(work, src):
     return proc, json.loads(line)
 
 
+def _enroll_bench(url, code):
+    """Dang ky 1 may 'bench' bang ma dang ky -> header khoa rieng cua may (server khong nhan token tai khoan nua)."""
+    import uuid
+
+    import requests
+    uid = str(uuid.uuid4())
+    r = requests.post(url + "/api/agents/enroll", headers={"X-Enroll-Token": code}, timeout=30,
+                      json={"agent_uid": uid, "hostname": f"BENCH-{hostname()}", "version": "bench"})
+    if r.status_code != 201:
+        raise SystemExit(f"Dang ky may bench that bai ({r.status_code}): {r.text[:300]}")
+    return {"X-Agent-Id": uid, "X-Agent-Key": r.json()["agent_key"]}
+
+
 def _sum_request_bytes(log_path, offset):
     total = 0
     if not log_path.exists():
@@ -100,14 +113,16 @@ def main(argv=None):
     ap.add_argument("--workdir", default=str(REPO / "bench" / "work"))
     ap.add_argument("--csv", default=str(RESULTS_DIR / "v1.csv"))
     ap.add_argument("--server-url", help="dung server v1 co san thay vi tu bat (vd http://100.x.y.z:5000)")
-    ap.add_argument("--token", help="X-Auth-Token cua user tren server do (bat buoc khi co --server-url)")
+    ap.add_argument("--enroll-code", help="ma dang ky may (dk_..., app quan tri: May tram > Them may) tren server do "
+                                          "- bat buoc khi co --server-url")
+    ap.add_argument("--token", help="chi khi do ma nguon cu (--ref) voi server ban cu: X-Auth-Token cua user")
     ap.add_argument("--with-system-state", action="store_true", help="do ca buoc chup system state cua v1")
     ap.add_argument("--ref", help="do ma nguon cua git ref khac (vd v1-goc = ban do an co so goc)")
     ap.add_argument("--label", help="ten phien ban ghi vao CSV (mac dinh v1-goc / v1-toiuu)")
     ap.add_argument("--keep", action="store_true", help="giu lai du lieu + kho sau khi do")
     args = ap.parse_args(argv)
-    if args.server_url and not args.token:
-        ap.error("--server-url can --token")
+    if args.server_url and not (args.enroll_code or args.token):
+        ap.error("--server-url can --enroll-code (hoac --token khi do ma nguon cu bang --ref)")
     label = args.label or ("v1-goc" if args.ref == "v1-goc" else args.ref or "v1-toiuu")
     src = _source_dir(args.ref)
 
@@ -130,9 +145,12 @@ def main(argv=None):
         config.SERVER_URL = args.server_url.rstrip("/")
         user = {"id": 0, "username": "bench", "token": args.token,
                 "encryption_key": base64.urlsafe_b64encode(os.urandom(32)).decode()}
+        if args.enroll_code:
+            user["_auth_headers"] = _enroll_bench(config.SERVER_URL, args.enroll_code)
         req_log, kho_dir, che_do = None, None, f"server={config.SERVER_URL}"
     else:
         proc, user = _start_local_server(work, src)
+        user["_auth_headers"] = user.get("agent_headers")  # ma nguon hien tai: gui .bkup bang khoa rieng cua may
         config.SERVER_URL = f"http://127.0.0.1:{user['port']}"
         req_log, kho_dir, che_do = work / "v1_requests.jsonl", work / "v1_kho", "server=local"
     print(f"[bench {label}] server v1: {config.SERVER_URL}")

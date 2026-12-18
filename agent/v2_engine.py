@@ -8,15 +8,29 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
+import time
+from collections import OrderedDict
 
+from core.errors import NotFound
 from core.repo_http import HttpRepo
 from core.repo_local import LocalRepo
-from core.repository import Repository
+from core.repository import Repository, common_parent
 from shared import config
 
 log = logging.getLogger("agent.v2")
 PREFIX = "v2-"
 STATE_ROOT = "v2_he_thong"
+BROWSE_CACHE = 2  # so danh muc snapshot giu trong bo nho (snapshot bat bien theo ID)
+BROWSE_TTL = 600  # giay khong ai xem thi bo danh muc
+BROWSE_LIMIT = 2000  # muc toi da moi trang
+
+
+def _clamp(v, default, lo, hi):
+    try:
+        return max(lo, min(int(v), hi))
+    except (TypeError, ValueError):
+        return default
 
 
 def is_v2_name(name):
@@ -34,6 +48,10 @@ class V2Engine:
         self.cfg = cfg
         self.server_auth, self.server_verify = server_auth, server_verify
         self._repo = None
+        # duyet ban sao luu (kenh dieu khien) chay o luong khac voi job: kho rieng + khoa rieng
+        self._browse_lock = threading.Lock()
+        self._browse_repo = None
+        self._indexes = OrderedDict()  # snapshot id -> (luc dung gan nhat, SnapshotIndex)
 
     def _limiter(self):
         if self.cfg.V2_LIMIT_SCHEDULE:
@@ -41,25 +59,79 @@ class V2Engine:
             return RateLimiter(Schedule.load(self.cfg.V2_LIMIT_SCHEDULE))
         return None
 
+    def _open(self):
+        c = self.cfg
+        if not c.V2_PASSWORD_FILE:
+            raise RuntimeError("ENGINE=v2 nhưng thiếu V2_PASSWORD_FILE (file mật khẩu kho) trong agent_config.txt")
+        with open(c.V2_PASSWORD_FILE, encoding="utf-8-sig") as f:
+            password = f.readline().rstrip("\r\n")
+        if via_server(c.V2_REPO):
+            if not self.server_auth:
+                raise RuntimeError("V2_REPO=server cần agent đang kết nối server (chạy bằng python -m agent)")
+            backend = HttpRepo(c.SERVER_URL.rstrip("/") + "/api/kho", headers=self.server_auth(),
+                               verify=self.server_verify, limiter=self._limiter())
+        elif c.V2_REPO.startswith(("http://", "https://")):
+            backend = HttpRepo(c.V2_REPO, cert=c.V2_CERT or None, key=c.V2_KEY or None, ca=c.V2_CA or None,
+                               limiter=self._limiter())
+        else:
+            backend = LocalRepo(c.V2_REPO)
+        return Repository.open(backend, password)
+
     def repo(self):
         if self._repo is None:
-            c = self.cfg
-            if not c.V2_PASSWORD_FILE:
-                raise RuntimeError("ENGINE=v2 nhưng thiếu V2_PASSWORD_FILE (file mật khẩu kho) trong agent_config.txt")
-            with open(c.V2_PASSWORD_FILE, encoding="utf-8-sig") as f:
-                password = f.readline().rstrip("\r\n")
-            if via_server(c.V2_REPO):
-                if not self.server_auth:
-                    raise RuntimeError("V2_REPO=server cần agent đang kết nối server (chạy bằng python -m agent)")
-                backend = HttpRepo(c.SERVER_URL.rstrip("/") + "/api/kho", headers=self.server_auth(),
-                                   verify=self.server_verify, limiter=self._limiter())
-            elif c.V2_REPO.startswith(("http://", "https://")):
-                backend = HttpRepo(c.V2_REPO, cert=c.V2_CERT or None, key=c.V2_KEY or None, ca=c.V2_CA or None,
-                                   limiter=self._limiter())
-            else:
-                backend = LocalRepo(c.V2_REPO)
-            self._repo = Repository.open(backend, password)
+            self._repo = self._open()
         return self._repo
+
+    # --- duyet ban sao luu cho app quan tri
+    def _index(self, sid):
+        """Danh muc snapshot. Kho mo rieng cho viec duyet: Repository / Keys khong dung chung giua cac luong (job sao
+        luu / khoi phuc co the dang chay song song); snapshot bat bien nen giu danh muc lai de duyet nhanh."""
+        with self._browse_lock:
+            now = time.monotonic()
+            for k in [k for k, (t, _) in self._indexes.items() if now - t > BROWSE_TTL]:
+                del self._indexes[k]
+            hit = self._indexes.pop(sid, None)
+            if hit is not None:
+                idx = hit[1]
+            else:
+                try:
+                    if self._browse_repo is None:
+                        self._browse_repo = self._open()
+                    idx = self._browse_repo.index(sid)
+                except Exception:
+                    self._browse_repo = None  # mo lai lan sau (vd vua doi khoa may / mat ket noi kho)
+                    raise
+            self._indexes[sid] = (now, idx)
+            while len(self._indexes) > BROWSE_CACHE:
+                self._indexes.popitem(last=False)
+            return idx
+
+    def browse(self, params):
+        """
+        Liet ke file trong mot ban sao luu: CHI giai ma danh sach (ten, kich thuoc, ngay sua), khong doc mau du lieu
+        nao. params: filename (v2-<id>), path ("" = goc), q (tim theo ten trong cay con), offset, limit.
+        Thu muc khong co -> {"error": "not_found"} (server tra 404, khong thu may khac).
+        """
+        p = params or {}
+        name = p.get("filename") or ""
+        if not is_v2_name(name):
+            raise ValueError("Không phải bản sao lưu kho v2")
+        idx = self._index(name[len(PREFIX):])
+        q = str(p.get("q") or "").strip()
+        offset = _clamp(p.get("offset"), 0, 0, 10 ** 9)
+        limit = _clamp(p.get("limit"), 500, 1, BROWSE_LIMIT)
+        try:
+            res = idx.search(q, p.get("path"), offset, limit) if q else idx.children(p.get("path"), offset, limit)
+        except NotFound as e:
+            return {"error": "not_found", "message": str(e)}
+        src = {r["name"]: r["source"] for r in idx.roots}
+        for e in res["entries"]:
+            if e["path"] in src:  # thu muc goc: kem duong dan tren may da sao luu
+                e["source"] = src[e["path"]]
+            if e["path"] == STATE_ROOT or e["path"].startswith(STATE_ROOT + "/"):
+                e["system"] = True  # cau hinh he thong agent tu ghi kem, khong phai du lieu nguoi dung
+        res.update(snapshot=idx.sid, time=idx.time, host=idx.host)
+        return res
 
     def _state_dir(self):
         d = os.path.join(self.cfg.WORK_DIR, STATE_ROOT)
@@ -112,6 +184,15 @@ class V2Engine:
                 progress_cb(5 + int(90 * done / total) if total else 50, f"v2: {done / 1048576:,.0f}/{total / 1048576:,.0f} MB")
 
         dry = bool(params.get("dry_run"))
+        incs = params.get("include") or None
+        if incs:  # tai ve cac muc chon trong app: ghi vao thu muc dich, giu cau truc tu thu muc chung cua cac muc
+            target = params.get("target_dir")
+            if not target:
+                raise ValueError("Tải về từng mục cần thư mục đích")
+            st = repo.restore(sid, target, include=incs, base=common_parent(incs), progress=progress, dry_run=dry)
+            return {"to_add_or_overwrite": st.get("to_write", 0), "unchanged": 0, "deleted": 0,
+                    "system_applied": False, "dry_run": dry, "selected": len(incs), "files": st.get("files", 0),
+                    "bytes": st.get("bytes", 0), "target": os.path.abspath(target)}
         if params.get("target_dir"):
             st = repo.restore(sid, params["target_dir"], progress=progress) if not dry else {"to_write": 0}
         else:

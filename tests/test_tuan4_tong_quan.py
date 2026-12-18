@@ -4,12 +4,14 @@ job 'verify' (khoi phuc thu) va 'check' (kiem tra kho) tao tu web, agent chay ba
 """
 import json
 import os
+import uuid
 from datetime import datetime, timedelta
 
 import requests
 
 from server import monitor, scheduler
 from shared import config, database
+from tests.agent_helpers import agent_api
 from tests.core_helpers import PASSWORD, new_repo, write
 
 
@@ -103,7 +105,7 @@ def test_tong_quan_co_rpo_may_snapshot_dedup_su_kien(env, monkeypatch):
     v2_backup(uid, "PC-KHO", hours_ago=30, nbytes=500, uploaded=500)
     v2_backup(uid, "PC-KHO", hours_ago=2, nbytes=500, uploaded=40)
     v2_backup(uid, "LAPTOP-DUY", hours_ago=60, nbytes=100, uploaded=100)
-    database.touch_agent(uid, "PC-KHO", "127.0.0.1", "1.5.0", "Windows")
+    database.enroll_agent(uid, str(uuid.uuid4()), "PC-KHO", "Windows", "1.5.0", "127.0.0.1")  # may vua lien lac
     ev = database.add_event("anomaly", "Cổng chặn bất thường", "80% file đổi", "err", uid)
     database.add_event("backup", "Sao lưu xong", "", "ok", uid)
 
@@ -156,7 +158,7 @@ def test_khoi_phuc_thu_va_kiem_tra_kho_tu_web(env, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "V2_PASSWORD_FILE", str(tmp_path / "pw.txt"))
     monkeypatch.setattr(A, "_v2", None)
     uid = env.admin["id"]
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"])
+    api = agent_api(env)
     s = login(env)
 
     r = s.post(f"{env.url}/api/ui/kho/verify", json={"sample": 5})
