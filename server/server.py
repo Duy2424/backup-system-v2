@@ -36,7 +36,7 @@ from server import agenthub, cloud, monitor, netinfo, netstore, notify, schedule
 from server.routes import register_blueprints  # noqa: E402
 from server.routes.common import (  # noqa: E402
     FILENAME_RE, ApiError, LoginLimiter, Runtime, _agent_id, _body, _float, _int, _json_obj, _obj, _open_sockets, _strs,
-    _touch_agent, agent_auth, ui_auth, user_dir)
+    _touch_agent, agent_auth, user_dir)
 from server.routes.serializers import _loads, ts  # noqa: E402
 
 log = logging.getLogger("server")
@@ -600,55 +600,6 @@ def create_app(start_scheduler=False):
         if request.method == "PUT" and r.status_code in (200, 201):
             monitor.invalidate_kho()
         return Response(stream_with_context(gen()), status=r.status_code, headers=keep)
-
-    # --- cloud S3 (Object Lock): chi quan tri
-    def _cloud_err(fn, *a, **kw):
-        try:
-            return fn(*a, **kw)
-        except cloud.CloudError as e:
-            raise ApiError(e.status, str(e), e.code) from None
-
-    @app.get("/api/ui/cloud")
-    @ui_auth(admin=True)
-    def ui_cloud_get():
-        return jsonify(cloud.state())
-
-    @app.post("/api/ui/cloud")
-    @ui_auth(admin=True)
-    def ui_cloud_save():
-        return jsonify(_cloud_err(cloud.save_settings, _body(), app.config["SECRET_KEY"]))
-
-    @app.post("/api/ui/cloud/test")
-    @ui_auth(admin=True)
-    def ui_cloud_test():
-        return jsonify(_cloud_err(cloud.test_connection, _json_obj() or None, app.config["SECRET_KEY"]))
-
-    @app.post("/api/ui/cloud/create-bucket")
-    @ui_auth(admin=True)
-    def ui_cloud_create_bucket():
-        return jsonify(_cloud_err(cloud.create_bucket, app.config["SECRET_KEY"]))
-
-    @app.post("/api/ui/cloud/sync")
-    @ui_auth(admin=True)
-    def ui_cloud_sync():
-        return jsonify(_cloud_err(cloud.start_sync, app.config["SECRET_KEY"], by=g.user["username"])), 202
-
-    @app.post("/api/ui/cloud/verify")
-    @ui_auth(admin=True)
-    def ui_cloud_verify():
-        return jsonify(_cloud_err(cloud.start_verify, app.config["SECRET_KEY"], by=g.user["username"])), 202
-
-    @app.post("/api/ui/cloud/test-delete")
-    @ui_auth(admin=True)
-    def ui_cloud_test_delete():
-        return jsonify(_cloud_err(cloud.test_delete, app.config["SECRET_KEY"]))
-
-    @app.post("/api/ui/cloud/restore")
-    @ui_auth(admin=True)
-    def ui_cloud_restore():
-        d = _body()
-        return jsonify(_cloud_err(cloud.start_restore, app.config["SECRET_KEY"], str(d.get("target_dir") or ""),
-                                  by=g.user["username"])), 202
 
     if start_scheduler:
         scheduler.start_scheduler()
