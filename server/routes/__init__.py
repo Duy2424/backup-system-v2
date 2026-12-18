@@ -1,7 +1,7 @@
 """Route cua server theo nhom chuc nang (Flask blueprint); create_app (server/server.py) dang ky tat ca."""
-from server.routes import accounts, backups, overview, pages
+from server.routes import accounts, backups, jobs, overview, pages
 
-BLUEPRINTS = (pages.bp, accounts.bp, overview.bp, backups.bp)
+BLUEPRINTS = (pages.bp, accounts.bp, overview.bp, backups.bp, jobs.bp)
 
 
 def register_blueprints(app):
