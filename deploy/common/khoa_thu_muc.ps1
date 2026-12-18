@@ -20,6 +20,15 @@
     lai cai_dat_agent / cai_dat_server sau cai_dat_kho khong lam mat quyen doc ma kho can.
 #>
 
+# Windows PowerShell mo tu mot tien trinh con cua PowerShell 7 (vd pytest chay trong pwsh tren GitHub Actions, file .bat
+# hay python goi tu cua so pwsh) thua huong PSModulePath co thu muc module cua PowerShell 7 dung TRUOC. Khi do Get-Acl
+# nap nham Microsoft.PowerShell.Security cua PowerShell 7 va bao "could not be loaded". Dua thu muc module cua chinh
+# Windows PowerShell len dau de module trung ten luon lay ban dung (pwsh 7 chay thang script nay thi khong can).
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $env:PSModulePath = (@("$PSHOME\Modules") + @($env:PSModulePath -split ';' |
+            Where-Object { $_ -and $_.TrimEnd('\') -ne "$PSHOME\Modules" })) -join ';'
+}
+
 $script:SidSystem = 'S-1-5-18'
 $script:SidAdmins = 'S-1-5-32-544'
 $script:SidUsers = 'S-1-5-32-545'

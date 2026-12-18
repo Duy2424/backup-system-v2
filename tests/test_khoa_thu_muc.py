@@ -19,13 +19,13 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="script PowerShell cho W
 USERS, SYSTEM, ADMINS, LOCAL_SERVICE = "S-1-5-32-545", "S-1-5-18", "S-1-5-32-544", "S-1-5-19"
 
 
-def ps(code):
+def ps(code, env=None, lib=True):
     """Chay doan PowerShell sau khi nap thu vien, ErrorActionPreference = Stop nhu cac script cai."""
-    script = f"$ErrorActionPreference = 'Stop'\n. '{LIB}'\n{code}\n"
+    script = "$ErrorActionPreference = 'Stop'\n" + (f". '{LIB}'\n" if lib else "") + f"{code}\n"
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
     return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                            "-EncodedCommand", enc], capture_output=True, text=True, timeout=120,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", env=env)
 
 
 def sddl(path):
@@ -180,3 +180,23 @@ def test_python_cho_task_system(tmp_path):
     if real.is_file():
         r = ps(f"$p = Get-ServicePython -PythonExe '{real}' -InstallDir '{ROOT}' -PrintOnly\n\"RET $p\"")
         assert r.returncode == 0 and f"RET {real}" in r.stdout, r.stdout + r.stderr
+
+
+def test_windows_powershell_mo_tu_tien_trinh_con_cua_pwsh7(tmp_path):
+    """GitHub Actions chay pytest trong pwsh 7: powershell.exe con thua huong PSModulePath co thu muc module cua
+    PowerShell 7 dung truoc -> Get-Acl nap nham Microsoft.PowerShell.Security cua PowerShell 7 ("could not be loaded")
+    va ca 3 script cai hong. Gia lap: module trung ten khong nap duoc dat o dau PSModulePath."""
+    mod = tmp_path / "PowerShell" / "7" / "Modules" / "Microsoft.PowerShell.Security"
+    mod.mkdir(parents=True)
+    (mod / "Microsoft.PowerShell.Security.psd1").write_text(
+        "@{ ModuleVersion = '7.4.0.0'; PowerShellVersion = '7.0'; CmdletsToExport = @('Get-Acl', 'Set-Acl') }",
+        encoding="ascii")
+    env = dict(os.environ, PSModulePath=f"{mod.parent};{os.environ.get('PSModulePath', '')}")
+    probe = ("try { $null = Get-Acl -LiteralPath $env:SystemRoot; 'OK ' + (Get-Command Get-Acl).Module.ModuleBase } "
+             "catch { 'LOI ' + $_.FullyQualifiedErrorId }")
+    bare = ps(probe, env=env, lib=False)  # doi chung: chua nap thu vien thi phai hong dung nhu tren CI
+    if "CouldNotAutoloadMatchingModule" not in bare.stdout:
+        pytest.skip(f"khong gia lap duoc loi cua CI: {bare.stdout.strip()}")
+    r = ps(probe, env=env)
+    assert r.returncode == 0 and r.stdout.strip().startswith("OK "), r.stdout + r.stderr
+    assert "\\WindowsPowerShell\\" in r.stdout  # ban cua Windows PowerShell ($PSHOME\Modules)
