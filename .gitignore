@@ -66,10 +66,6 @@ config.local.py
 # Server: khoa phien, mat khau admin lan dau
 instance/
 
-# v2: benchmark / test
-# Bo du lieu mau va thu muc lam viec cua bench (sinh lai duoc tu seed)
-bench/data/
-bench/work/
 .pytest_cache/
 
 # Chung chi mTLS + log Caddy (sinh boi deploy/kho/make_certs.ps1)
