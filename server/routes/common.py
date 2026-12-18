@@ -1,0 +1,312 @@
+"""Phan dung chung cua cac nhom route: loi tra ve cho client, doc / kiem tra du lieu gui len, xac thuc (phien web
++ CSRF, khoa rieng cua may tram), trang thai rieng cua moi app (Runtime) va cac buoc tao job dung o nhieu trang."""
+import hmac
+import os
+import re
+import threading
+import time
+from functools import wraps
+
+import requests
+from flask import current_app, g, jsonify, request, session
+
+from shared import config, database
+from server.routes.serializers import _loads, job_out
+
+FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.bkup$")
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+TOUCH_EVERY = 15      # giay: ghi lai last_seen cua may toi da 1 lan / khoang nay neu khong co gi doi (online = 45 giay)
+
+
+class ApiError(Exception):
+    def __init__(self, status, message, code=None):
+        super().__init__(message)
+        self.status, self.message, self.code = status, message, code or "error"
+
+
+class LoginLimiter:
+    """Sai mat khau 5 lan -> khoa IP 60 giay."""
+    MAX_TRACKED = 10_000  # quet tu rat nhieu IP: khong de bang dem phinh mai trong bo nho
+
+    def __init__(self, max_fails=5, lock_seconds=60):
+        self.max_fails, self.lock_seconds = max_fails, lock_seconds
+        self.state, self.lock = {}, threading.Lock()
+
+    def blocked(self, ip):
+        with self.lock:
+            fails, until = self.state.get(ip, (0, 0))
+            return max(0, int(until - time.time()))
+
+    def fail(self, ip):
+        with self.lock:
+            if len(self.state) >= self.MAX_TRACKED:  # bo cac IP khong con bi khoa (giu cac IP dang bi khoa)
+                now = time.time()
+                self.state = {k: v for k, v in self.state.items() if v[1] > now}
+            fails, _ = self.state.get(ip, (0, 0))
+            fails += 1
+            until = time.time() + self.lock_seconds if fails >= self.max_fails else 0
+            self.state[ip] = (0 if until else fails, until)
+
+    def ok(self, ip):
+        with self.lock:
+            self.state.pop(ip, None)
+
+
+class Runtime:
+    """Trang thai rieng cua moi app (create_app tao, route doc qua rt()): kenh dieu khien may (hub), danh thuc
+    long-poll, cong gioi han long-poll, dem dang nhap / dang ky sai theo IP va bo nho dem cua API agent."""
+
+    def __init__(self, hub, wake, signal, gate, limiter, enroll_limiter):
+        self.hub, self.wake, self.signal, self.gate = hub, wake, signal, gate
+        self.limiter, self.enroll_limiter = limiter, enroll_limiter
+        self.touched = {}  # agent_id -> (monotonic, ip, chu ky lan ghi day du) - bot ghi last_seen lap lai vao CSDL
+        self.touched_lock = threading.Lock()
+        # cung 1 job: lan gui lai cho lan dau xong roi moi kiem tra
+        self.done_locks = [threading.Lock() for _ in range(64)]
+        self.kho_http = requests.Session()  # proxy kho v2
+
+
+def rt():
+    """Runtime cua app dang phuc vu yeu cau."""
+    return current_app.extensions["backup_server"]
+
+
+# --- doc / kiem tra du lieu gui len
+
+def _body():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ApiError(400, "Dữ liệu gửi lên không hợp lệ (cần JSON)", "bad_json")
+    return data
+
+
+def _json_obj():
+    """Body JSON tuy chon: khong co / khong doc duoc -> {}; JSON hop le nhung khong phai object -> 400 (khong 500)."""
+    data = request.get_json(silent=True)
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ApiError(400, "Dữ liệu gửi lên phải là JSON object", "bad_json")
+    return data
+
+
+def _int(value, default, lo, hi):
+    """So nguyen tu query/JSON; sai kieu -> 400 thay vi loi 500."""
+    try:
+        return max(lo, min(int(value if value not in (None, "") else default), hi))
+    except (TypeError, ValueError):
+        raise ApiError(400, "Giá trị số không hợp lệ", "bad_number") from None
+
+
+def _components(value):
+    comps = _pick(value, config.BACKUP_COMPONENTS)
+    if not comps:
+        raise ApiError(400, "Chọn ít nhất một thành phần", "no_components")
+    return comps
+
+
+def _pick(value, allowed):
+    """Danh sach ten chon trong `allowed` (JSON tu client): sai kieu -> rong; giu thu tu, bo trung."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    return list(dict.fromkeys(c for c in value if isinstance(c, str) and c in allowed))
+
+
+def _obj(value):
+    """Doi tuong JSON con do agent gui: sai kieu -> {} (ban sao luu van duoc ghi nhan)."""
+    return value if isinstance(value, dict) else {}
+
+
+def _strs(value, limit=1000, maxlen=4096):
+    """Danh sach chuoi do agent gui (duong dan, thanh phan): bo phan tu sai kieu."""
+    return [v[:maxlen] for v in value[:limit] if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _paths(value):
+    if value in (None, "", []):
+        return None
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list) or len(value) > 20 or not all(isinstance(p, str) and 0 < len(p) < 1024
+                                                                   for p in value):
+        raise ApiError(400, "Danh sách thư mục không hợp lệ", "bad_paths")
+    return [p.strip() for p in value]
+
+
+_DEST_RE = re.compile(r"^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|/)")  # C:\..., \\may\share..., /...
+
+
+def _copy_options(data, comps):
+    """Thanh phan "files":
+      storage="kho"  -> dong goi vao kho tap trung (v2: ma hoa + khu trung lap; day len cloud bat bien duoc), chi can nguon.
+      mac dinh (copy) -> chep nguyen file ra noi luu (bat buoc) + che do khi da co ban cu."""
+    if "files" not in comps:
+        return {}
+    if data.get("storage") == "kho":
+        paths = _paths(data.get("paths"))
+        if not paths:
+            raise ApiError(400, "Chọn ít nhất một thư mục nguồn để đưa vào kho", "no_paths")
+        return {"paths": paths}
+    dest = data.get("dest")
+    if not isinstance(dest, str) or not dest.strip():
+        raise ApiError(400, "Chọn nơi lưu bản sao lưu file (thư mục, hoặc tên file nếu chỉ chép 1 file)", "no_dest")
+    dest = dest.strip()
+    if len(dest) > 1024 or not _DEST_RE.match(dest) or any(c in dest for c in '<>|?*"'):
+        raise ApiError(400, "Nơi lưu phải là đường dẫn đầy đủ, vd E:\\Backup", "bad_dest")
+    mode = data.get("copy_mode") or "replace"
+    if mode not in config.COPY_MODES:
+        raise ApiError(400, "Chọn: thay thế bản cũ hoặc lưu thành bản mới", "bad_mode")
+    paths = _paths(data.get("paths"))
+    if not paths:
+        raise ApiError(400, "Chọn ít nhất một file hoặc thư mục nguồn", "no_paths")
+    return {"paths": paths, "dest": dest, "copy_mode": mode}
+
+
+def _reject_duplicate(user_id, job_type, params, agent_id=None):
+    """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay (tren cung may)."""
+    # loc theo may ngay trong SQL: hang nghin job dang cho tren tram may khong bi doc + giai JSON moi lan tao job
+    with database.get_db() as conn:
+        rows = conn.execute("SELECT params FROM jobs WHERE user_id=? AND job_type=? AND agent_id IS ? "
+                            "AND status IN ('pending','running')", (user_id, job_type, agent_id)).fetchall()
+    for r in rows:
+        if (_loads(r["params"], {}) or {}) == params:
+            raise ApiError(409, "Tác vụ giống hệt đang chờ hoặc đang chạy", "duplicate")
+
+
+def _agent_names(user_id, agents=None):
+    return {a["id"]: database.agent_label(a) for a in (agents if agents is not None else database.list_agents(user_id))}
+
+
+def _float(v, default, lo, hi):
+    try:
+        return max(lo, min(float(v if v not in (None, "") else default), hi))
+    except (TypeError, ValueError):
+        return default
+
+
+def user_dir(user_id):
+    d = os.path.join(config.STORAGE_DIR, f"user_{int(user_id)}")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+# --- xac thuc: phien web (+ CSRF voi yeu cau ghi), khoa rieng cua may tram
+
+def ui_auth(admin=False):
+    def deco(f):
+        @wraps(f)
+        def wrapper(*a, **kw):
+            uid = session.get("uid")
+            user = database.get_user_by_id(uid) if uid else None
+            if not user or session.get("pw") != user["password"][-16:]:
+                session.clear()
+                raise ApiError(401, "Phiên đăng nhập đã hết, hãy đăng nhập lại", "unauthorized")
+            if request.method in WRITE_METHODS:
+                sent = request.headers.get("X-CSRF-Token", "")
+                if not hmac.compare_digest(sent, session.get("csrf", "")):
+                    raise ApiError(403, "Thiếu hoặc sai mã CSRF, hãy tải lại trang", "csrf")
+            if admin and user["role"] != "admin":
+                raise ApiError(403, "Chỉ quản trị viên được làm việc này", "forbidden")
+            g.user = user
+            return f(*a, **kw)
+        return wrapper
+    return deco
+
+
+def agent_auth(f):
+    """Chi may da dang ky: X-Agent-Id + X-Agent-Key (khoa rieng tung may; khoa / go may la thu hoi ngay).
+    Token tai khoan (X-Auth-Token) KHONG con dung cho agent: lo token mot may tram khong mo duoc ca tai khoan."""
+    @wraps(f)
+    def wrapper(*a, **kw):
+        h = request.headers
+        uid_h, key_h = h.get("X-Agent-Id", ""), h.get("X-Agent-Key", "")
+        g.agent = None
+        ag = database.authenticate_agent(uid_h, key_h) if uid_h and key_h else None
+        if not ag:
+            if uid_h and key_h:
+                msg = ("Khoá máy không hợp lệ hoặc máy đã bị gỡ khỏi hệ thống - muốn dùng lại cần mã đăng ký mới "
+                       "(app quản trị > Máy trạm > Thêm máy)")
+            elif h.get("X-Auth-Token"):
+                msg = ("Token tài khoản không còn dùng cho agent - đăng ký máy bằng mã đăng ký "
+                       "(app quản trị > Máy trạm > Thêm máy)")
+            else:
+                msg = "Thiếu khoá máy - agent phải đăng ký bằng mã đăng ký trước"
+            raise ApiError(401, msg, "agent_unauthorized")
+        if ag.get("disabled"):
+            raise ApiError(403, "Máy này đã bị khoá trên server", "agent_disabled")
+        user = database.get_user_by_id(ag["user_id"])
+        if not user:
+            raise ApiError(401, "Tài khoản của máy không còn", "agent_unauthorized")
+        g.agent_user, g.agent = user, ag
+        return f(*a, **kw)
+    return wrapper
+
+
+def _agent_info():
+    h = request.headers
+    info = {}
+    if h.get("X-Agent-Engine"):
+        info["engine"] = h.get("X-Agent-Engine", "")[:10]
+    if h.get("X-Agent-Elevated"):
+        info["elevated"] = h.get("X-Agent-Elevated") == "1"
+    if h.get("X-Agent-OS"):
+        info["os"] = h.get("X-Agent-OS", "")[:120]
+    return info or None
+
+
+def _touch_agent(current_job=..., seen_only=False):
+    """Cap nhat 'lan cuoi thay' cua may dang goi va tra ve id ban ghi agent cua no."""
+    h = request.headers
+    aid, ip = g.agent["id"], request.remote_addr
+    kw = {"version": h.get("X-Agent-Version", "")[:20] or None, "platform": h.get("X-Agent-Platform", "")[:120] or None,
+          "info": _agent_info(), "current_job": current_job}
+    sig = None if seen_only else repr(sorted(kw.items(), key=lambda x: x[0]))
+    now = time.monotonic()
+    st = rt()
+    with st.touched_lock:
+        last = st.touched.get(aid)
+        fresh = last and now - last[0] < TOUCH_EVERY and last[1] == ip and (seen_only or last[2] == sig)
+    if not fresh:
+        database.touch_agent_row(aid, ip=ip, seen_only=seen_only, **({} if seen_only else kw))
+        with st.touched_lock:
+            st.touched[aid] = (now, ip, sig if sig is not None else (last[2] if last else None))
+    return aid
+
+
+def _agent_id():
+    """Id ban ghi agent cua may dang goi (khong doi current_job)."""
+    return g.agent["id"]
+
+
+def _open_sockets():
+    f = current_app.config.get("open_sockets")  # chi co khi chay waitress (main); test / server khac: khong biet
+    return f() if f else 0
+
+
+# --- tao job tu trang web
+
+def _target_agent(data, default=None):
+    """May se chay job. Khong chon: dung `default`; tai khoan chi co 1 may thi giao cho may do;
+    con lai None (may nao nhan truoc - cach cu). Chon may cua nguoi khac / may bi khoa -> loi."""
+    v = data.get("agent_id") if isinstance(data, dict) else None
+    if v in (None, "", 0, "0"):
+        if default:
+            a = database.get_agent(default)
+            if a and a["user_id"] == g.user["id"] and not a.get("disabled"):
+                return default
+        agents = [a for a in database.list_agents(g.user["id"]) if not a.get("disabled")]
+        return agents[0]["id"] if len(agents) == 1 else None
+    aid = _int(v, 0, 0, 2 ** 31)
+    a = database.get_agent(aid)
+    if not a or a["user_id"] != g.user["id"]:
+        raise ApiError(404, "Không tìm thấy máy đã chọn", "no_agent")
+    if a.get("disabled"):
+        raise ApiError(409, f"Máy {database.agent_label(a)} đang bị khoá", "agent_disabled")
+    return aid
+
+
+def _new_job(job_type, params, agent_id=None, backup_id=None, check_dup=True):
+    if check_dup:
+        _reject_duplicate(g.user["id"], job_type, params, agent_id)
+    jid = database.create_job(g.user["id"], job_type, params, backup_id=backup_id, agent_id=agent_id)
+    return jsonify({"job": job_out(database.get_job(jid), _agent_names(g.user["id"]))}), 201
