@@ -8,6 +8,7 @@ import requests
 from agent import copy_guard
 from core.anomaly import AnomalyDetected
 from shared import config, database
+from tests.agent_helpers import agent_api
 
 
 def make_data(root, n=40):
@@ -89,7 +90,7 @@ def test_web_sao_luu_ngay_sau_ransomware_bi_chan_ban_sao_tot_con_nguyen(env, tmp
     s = requests.Session()
     r = s.post(f"{env.url}/api/ui/login", json={"username": "admin", "password": "admin-pass-123"})
     s.headers["X-CSRF-Token"] = r.json()["csrf"]
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"])
+    api = agent_api(env)
     src, dest = tmp_path / "DuLieu", tmp_path / "Kho"
     make_data(src)
     body = {"components": ["files"], "paths": [str(src)], "dest": str(dest), "copy_mode": "replace"}

@@ -14,16 +14,13 @@ class StorageError(RuntimeError):
 
 
 class RemoteStorageClient:
-    def __init__(self, server_url, token=None, timeout=(10, 300), headers=None):
-        """headers: header xac thuc cua may (X-Agent-Id/X-Agent-Key); khong co thi dung token tai khoan."""
+    def __init__(self, server_url, headers=None, timeout=(10, 300)):
+        """headers: header xac thuc cua may (X-Agent-Id/X-Agent-Key). Token tai khoan khong con dung duoc o day."""
         self.server_url = server_url.rstrip("/")
-        self.token = token
         self.timeout = timeout
         self.session = requests.Session()
         if headers:
             self.session.headers.update(headers)
-        elif token:
-            self.session.headers["X-Auth-Token"] = token
         if config.SERVER_CA:
             self.session.verify = False if config.SERVER_CA == "0" else config.SERVER_CA
 

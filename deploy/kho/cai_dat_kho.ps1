@@ -12,6 +12,10 @@
     Co nssm.exe thi them -UseNssm de cai thanh Windows Service that.
     Tuy chon -CaddyExe <duong dan caddy.exe>: cai them task \BackupSystem\BackupKhoCaddy (mTLS, cong 8443).
 
+    Bao mat: tai khoan dich vu chay ma Python tu thu muc chuong trinh -> script KHOA quyen thu muc do (chi SYSTEM +
+    Administrators sua duoc; Users + tai khoan dich vu chi doc ma nguon - KHONG doc duoc CSDL / instance\ cua server) va
+    kiem tra Python goc (deploy\common\khoa_thu_muc.ps1). Kho phai nam NGOAI thu muc chuong trinh.
+
     -PrintOnly : chi in lenh (khong can quyen admin) - dung cho test.
     -Uninstall : go task/dich vu (khong dong vao du lieu kho, khong bo icacls).
 
@@ -36,6 +40,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$lib = Join-Path $here '..\common\khoa_thu_muc.ps1'
+if (-not (Test-Path -LiteralPath $lib)) { throw "Thieu $lib - chep ca thu muc deploy\ (kho + common)." }
+. $lib
 if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $here '..\..')).Path }
 if (-not $PythonExe) {
     $venv = Join-Path $RepoDir '.venv\Scripts\python.exe'
@@ -93,10 +100,12 @@ foreach ($d in 'packs', 'snapshots', 'keys') {
 # file ngay trong thu muc goc (config) khong xoa duoc; khong xoa duoc cac thu muc con cua goc
 Run 'icacls.exe' @($KhoDir, '/deny', "*${sid}:(OI)(NP)(IO)(DE)")
 Run 'icacls.exe' @($KhoDir, '/deny', "*${sid}:(DC)")
-# tai khoan dich vu can doc ma nguon + .venv de chay python
-Run 'icacls.exe' @($RepoDir, '/grant', "*${sid}:(OI)(CI)(RX)")
+# tai khoan dich vu can doc ma nguon + .venv de chay python - CHI phan ma nguon: khoa ca thu muc chuong trinh (khong
+# ai ngoai SYSTEM / Administrators sua duoc ma; tai khoan dich vu khong doc duoc CSDL / instance\ cua server)
+Lock-InstallDir -Dir $RepoDir -ServiceSids @($sid) -KhoDirs @($KhoDir) -PrintOnly:$PrintOnly
 
-# --- 3. dich vu nen
+# --- 3. dich vu nen (Python: duong dan tuyet doi da kiem tra, khong tim theo PATH luc chay)
+$PythonExe = Get-ServicePython -PythonExe $PythonExe -InstallDir $RepoDir -Account $Account -PrintOnly:$PrintOnly
 $khoArgs = "-B -m kho --kho `"$KhoDir`" --host 127.0.0.1 --port $Port"
 if ($UseNssm) {
     Say "== 3. Windows Service $TaskName (NSSM) chay bang $Account"
@@ -133,8 +142,8 @@ if ($CaddyExe) {
     if ($PrintOnly) {
         Say "TASK $taskPath${TaskName}Caddy [AtStartup] ${Account}: $CaddyExe run --config Caddyfile  (cwd $here)"
     } else {
+        # doc deploy\kho + certs\: da cap o Lock-InstallDir (certs\ chi admin + tai khoan dich vu, ca.key chi admin)
         New-Item -ItemType Directory -Force -Path (Join-Path $here 'logs') | Out-Null
-        & icacls.exe $here /grant "*${sid}:(OI)(CI)(RX)" | Out-Null
         & icacls.exe (Join-Path $here 'logs') /grant "*${sid}:(OI)(CI)(M)" | Out-Null
         $action = New-ScheduledTaskAction -Execute $CaddyExe -Argument 'run --config Caddyfile' -WorkingDirectory $here
         $principal = New-ScheduledTaskPrincipal -UserId $Account -LogonType ServiceAccount -RunLevel Limited

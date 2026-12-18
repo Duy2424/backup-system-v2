@@ -17,6 +17,7 @@ import requests
 
 from server import agenthub, notify
 from shared import config, database
+from tests.agent_helpers import enrolled_identity
 from tests.test_nhieu_may import enroll, login, poll
 
 
@@ -247,10 +248,8 @@ def test_rpo_tung_may_khong_phu_thuoc_may_khac_sao_luu_day(env):
 
 def test_agent_ton_trong_ban_va_gui_lai_trang_thai_cuoi(env, tmp_path, monkeypatch):
     import agent.agent as A
-    from agent.identity import Identity
-    monkeypatch.setattr(config, "AGENT_TOKEN", env.admin["token"])
-    ident = Identity(str(tmp_path / "id.json"))
-    api = A.ServerApi(config.SERVER_URL, env.admin["token"], ident)
+    ident = enrolled_identity(env, path=tmp_path / "id.json")
+    api = A.ServerApi(config.SERVER_URL, ident)
     assert A.ensure_enrolled(api, ident)
     api.on_call = lambda c: None
     gate = _gate(env)

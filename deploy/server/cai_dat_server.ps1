@@ -8,6 +8,9 @@
        (them -AllowLan de cho ca mang LAN cung subnet; -NoFirewall de bo qua).
     3. -PublicUrl: dia chi may tram dung de toi server (ten MagicDNS hoac IP 100.x cua Tailscale) -
        duoc dua vao cau hinh agent khi Them may trong app quan tri. KHONG dung localhost / 127.0.0.1.
+    4. Bao mat: task chay bang SYSTEM nap ma tu thu muc chuong trinh -> KHOA quyen thu muc (chi SYSTEM +
+       Administrators sua duoc; nguoi dung chi doc ma nguon; CSDL, instance\, storage\, work\ chi admin) va kiem tra
+       Python goc ma .venv dung (deploy\common\khoa_thu_muc.ps1).
     -Uninstall: go task + rule tuong lua.   -PrintOnly: chi in ke hoach (khong can admin).
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://may-chu.tailnet-abc.ts.net:5000
@@ -29,6 +32,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$lib = Join-Path $here '..\common\khoa_thu_muc.ps1'
+if (-not (Test-Path -LiteralPath $lib)) { throw "Thieu $lib - chep ca thu muc deploy\ (server + common)." }
+. $lib
 if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $here '..\..')).Path }
 if (-not $PythonExe) {
     $venv = Join-Path $RepoDir '.venv\Scripts\python.exe'
@@ -56,6 +62,9 @@ if ($PublicUrl -match '^(https?://)?(127\.|localhost|\[?::1\]?)') {
     throw "PublicUrl '$PublicUrl' la dia chi loopback - may tram khac khong toi duoc. Dung ten/IP Tailscale cua may nay."
 }
 
+# ---- 0. khoa quyen thu muc chuong trinh: task chay bang SYSTEM nap ma tu day (CSDL, instance\ cung o day)
+Lock-InstallDir -Dir $RepoDir -PrintOnly:$PrintOnly
+
 # ---- 1. tuong lua: chi Tailscale (+ LAN neu chon)
 $remote = @($AllowFrom)
 if ($AllowLan) { $remote += 'LocalSubnet' }
@@ -82,7 +91,8 @@ if ($PublicUrl) {
     }
 }
 
-# ---- 3. scheduled task SYSTEM luc khoi dong
+# ---- 3. scheduled task SYSTEM luc khoi dong (Python: duong dan tuyet doi da kiem tra, khong tim theo PATH luc chay)
+$PythonExe = Get-ServicePython -PythonExe $PythonExe -InstallDir $RepoDir -Account 'SYSTEM' -PrintOnly:$PrintOnly
 $arg = "-B -m server --port $Port"
 if ($PrintOnly) {
     Write-Host "TASK $taskPath$TaskName [AtStartup SYSTEM, RunLevel Highest]: $PythonExe $arg  (cwd $RepoDir)"

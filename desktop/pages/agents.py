@@ -3,13 +3,23 @@ May tram: danh sach + chi tiet tung may (RPO rieng, quyen admin, engine), them m
 cau hinh dan vao agent), thong tin he thong va duyet thu muc qua kenh dieu khien, doi ten / khoa / go may.
 """
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdit, QPlainTextEdit, QSplitter,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox,
+                               QSplitter, QVBoxLayout, QWidget)
 
 from desktop import fmt, tasks, theme
 from desktop.pages.base import Page
 from desktop.widgets import (Card, EmptyState, Table, agent_pill, agent_pill_cell, ask_text, button, confirm,
-                             copy_text, hline, kv_grid, label, pill_cell, progress, rpo_pill, rpo_pill_cell, scroll, toast)
+                             copy_text, hline, kv_grid, label, pill_cell, progress, rpo_pill, rpo_pill_cell, scroll,
+                             set_busy, toast)
+
+
+EXPIRY_CHOICES = (("1 giờ", 1), ("24 giờ", 24), ("3 ngày", 72), ("7 ngày", 168))
+CODE_STATUS = {"active": ("Còn hiệu lực", "ok"), "used": ("Đã dùng hết", ""), "expired": ("Hết hạn", ""),
+               "revoked": ("Đã thu hồi", "err")}
+
+
+def install_cmd(url, code):
+    return f"powershell -ExecutionPolicy Bypass -File deploy\\agent\\cai_dat_agent.ps1 -ServerUrl {url} -Token {code}"
 
 
 class AddMachineDialog(QDialog):
@@ -17,22 +27,26 @@ class AddMachineDialog(QDialog):
         super().__init__(parent)
         self.api, self.known = api, set(known_ids)
         self.info = None
+        self.created = None   # ket qua POST /api/ui/enroll-tokens: ma chi hien 1 lan, khong lay lai duoc tu server
+        self._seen_new = set()
         self.setWindowTitle("Thêm máy trạm")
-        self.resize(760, 680)
+        self.resize(800, 780)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
-        v.setSpacing(12)
+        v.setSpacing(10)
         v.addWidget(label("Thêm máy trạm", "h1"))
-        v.addWidget(label("Agent chủ động kết nối tới server (không cần mở cổng trên máy trạm), tự đăng ký và nhận "
-                          "khoá riêng của máy. Quản trị viên khoá / gỡ từng máy mà không ảnh hưởng máy khác.",
-                          "muted", wrap=True))
+        v.addWidget(label("Máy mới đăng ký bằng MÃ ĐĂNG KÝ (có hạn, dùng cho số máy định trước) rồi nhận khoá riêng "
+                          "của máy; agent đăng ký xong tự xoá mã khỏi file cấu hình. Máy trạm không giữ token tài "
+                          "khoản. Gỡ máy là thu hồi khoá ngay - thêm lại máy đó cần mã mới.", "muted", wrap=True))
 
         steps = [
             "Cài Tailscale trên máy trạm, đăng nhập cùng tailnet với server (hoặc nối VPN / cùng mạng LAN).",
             "Chép bộ cài agent sang máy trạm (thư mục chương trình hoặc BackupAgent.exe).",
-            "Dán cấu hình bên dưới vào agent\\agent_config.txt (và tạo file mật khẩu kho nếu dùng ENGINE=v2).",
-            "PowerShell quyền Administrator: deploy\\agent\\cai_dat_agent.ps1 - agent chạy nền bằng SYSTEM khi máy khởi động.",
-            "Máy tự xuất hiện trong danh sách sau vài giây.",
+            "Bấm Tạo mã đăng ký, dán cấu hình vào agent\\agent_config.txt (tạo thêm file mật khẩu kho nếu dùng "
+            "ENGINE=v2) - hoặc dùng luôn lệnh cài đặt bên dưới.",
+            "PowerShell quyền Administrator: deploy\\agent\\cai_dat_agent.ps1 - agent chạy nền bằng SYSTEM khi máy "
+            "khởi động; thư mục chương trình bị khoá chỉ Administrators/SYSTEM được sửa.",
+            "Máy tự xuất hiện trong danh sách sau vài giây; mã đăng ký bị trừ 1 lượt.",
         ]
         for i, s in enumerate(steps, 1):
             row = QHBoxLayout()
@@ -56,28 +70,61 @@ class AddMachineDialog(QDialog):
             self.save_addr = button("Lưu làm địa chỉ mặc định cho mọi máy", "check", on_click=self._save_public)
             v.addWidget(self.save_addr, 0, Qt.AlignLeft)
 
-        v.addWidget(label("Token đăng ký (token tài khoản - chỉ dùng lần đầu, sau đó máy dùng khoá riêng)", "h3"))
-        tr = QHBoxLayout()
-        self.token = QLineEdit()
-        self.token.setReadOnly(True)
-        self.token.setEchoMode(QLineEdit.Password)
-        tr.addWidget(self.token, 1)
-        show = button("Hiện", "eye", on_click=lambda: self.token.setEchoMode(
-            QLineEdit.Normal if self.token.echoMode() == QLineEdit.Password else QLineEdit.Password))
-        tr.addWidget(show)
-        tr.addWidget(button("Chép", "copy", on_click=lambda: copy_text(self.token.text(), "Đã chép token")))
-        v.addLayout(tr)
+        v.addWidget(label("Mã đăng ký", "h3"))
+        gen = QHBoxLayout()
+        gen.addWidget(label("Hiệu lực", "subtle"))
+        self.expiry = QComboBox()
+        for text, hours in EXPIRY_CHOICES:
+            self.expiry.addItem(text, hours)
+        self.expiry.setCurrentIndex(1)
+        gen.addWidget(self.expiry)
+        gen.addSpacing(12)
+        gen.addWidget(label("Số máy dùng được", "subtle"))
+        self.uses = QSpinBox()
+        self.uses.setRange(1, 500)
+        self.uses.setValue(1)
+        self.uses.setToolTip("Mỗi máy đăng ký trừ 1 lượt; hết lượt / hết hạn thì mã vô hiệu. Cài hàng loạt: đặt "
+                             "bằng số máy sẽ cài.")
+        gen.addWidget(self.uses)
+        gen.addStretch(1)
+        self.gen_btn = button("Tạo mã đăng ký", "key", "primary", on_click=self._create)
+        gen.addWidget(self.gen_btn)
+        v.addLayout(gen)
+        cr = QHBoxLayout()
+        self.code = QLineEdit()
+        self.code.setObjectName("mono")
+        self.code.setReadOnly(True)
+        self.code.setPlaceholderText("Chưa tạo mã")
+        cr.addWidget(self.code, 1)
+        cr.addWidget(button("Chép mã", "copy", on_click=lambda: self._copy(self.code.text(), "Đã chép mã đăng ký")))
+        v.addLayout(cr)
+        self.code_note = label("Mã chỉ hiện MỘT lần ngay sau khi tạo - server chỉ lưu mã đã băm.", "subtle", wrap=True)
+        v.addWidget(self.code_note)
 
         hdr = QHBoxLayout()
         hdr.addWidget(label("Cấu hình agent_config.txt", "h3"), 1)
-        hdr.addWidget(button("Chép cấu hình", "copy", "primary",
-                             on_click=lambda: copy_text(self.cfg.toPlainText(), "Đã chép cấu hình agent")))
+        hdr.addWidget(button("Chép cấu hình", "copy",
+                             on_click=lambda: self._copy(self.cfg.toPlainText(), "Đã chép cấu hình agent")))
         v.addLayout(hdr)
         self.cfg = QPlainTextEdit()
         self.cfg.setObjectName("mono")
         self.cfg.setReadOnly(True)
-        self.cfg.setMinimumHeight(130)
+        self.cfg.setMinimumHeight(110)
+        self.cfg.setPlaceholderText("Bấm Tạo mã đăng ký để có cấu hình dán vào agent\\agent_config.txt")
         v.addWidget(self.cfg, 1)
+        ch = QHBoxLayout()
+        ch.addWidget(label("Hoặc lệnh cài đặt (PowerShell Administrator, trong thư mục chương trình)", "h3"), 1)
+        ch.addWidget(button("Chép lệnh", "copy", on_click=lambda: self._copy(self.cmd.text(), "Đã chép lệnh cài đặt")))
+        v.addLayout(ch)
+        self.cmd = QLineEdit()
+        self.cmd.setObjectName("mono")
+        self.cmd.setReadOnly(True)
+        v.addWidget(self.cmd)
+
+        v.addWidget(label("Mã đã tạo", "h3"))
+        self.codes = Table(["Mã", "Đã dùng", "Hết hạn", "Trạng thái", "Tạo bởi", ""], stretch=4)
+        self.codes.setMaximumHeight(160)
+        v.addWidget(self.codes)
 
         foot = QHBoxLayout()
         self.live = label("Đang chờ máy mới kết nối…", "subtle")
@@ -86,12 +133,12 @@ class AddMachineDialog(QDialog):
         v.addLayout(foot)
 
         tasks.run(lambda: api.get("/api/ui/enroll"), self._loaded, lambda e: self.live.setText(f"✗ {e}"), owner=self)
+        self._load_codes()
         self._watch = QTimer(self, timeout=self._check_new, interval=3000)
         self._watch.start()
 
     def _loaded(self, d):
         self.info = d
-        self.token.setText(d.get("token") or "")
         self.addr.blockSignals(True)
         self.addr.clear()
         notes = {}
@@ -107,21 +154,85 @@ class AddMachineDialog(QDialog):
         self.addr.blockSignals(False)
         self._render()
 
+    def _url(self):
+        return self.addr.currentText().strip().rstrip("/")
+
     def _render(self, *_):
-        if not self.info:
+        url = self._url()
+        if self.info is not None:
+            note = getattr(self, "_notes", {}).get(url, "")
+            warn = " - KHÔNG dùng được từ máy khác!" if url.split("//", 1)[-1].startswith(("127.", "localhost")) else ""
+            self.addr_note.setText((note or "") + warn)
+        if not self.created:
+            self.cfg.setPlainText("")
+            self.cmd.setText("")
             return
-        url = self.addr.currentText().strip().rstrip("/")
-        note = getattr(self, "_notes", {}).get(url, "")
-        warn = ""
-        if url.split("//", 1)[-1].startswith(("127.", "localhost")):
-            warn = " - KHÔNG dùng được từ máy khác!"
-        self.addr_note.setText((note or "") + warn)
-        lines = self.info.get("config_text", "").splitlines()
-        out = [f"SERVER_URL={url}" if ln.startswith("SERVER_URL=") else ln for ln in lines]
-        self.cfg.setPlainText("\n".join(out) + "\n")
+        lines = (self.created.get("config_text") or "").splitlines()
+        self.cfg.setPlainText("\n".join(f"SERVER_URL={url}" if ln.startswith("SERVER_URL=") else ln
+                                        for ln in lines) + "\n")
+        self.cmd.setText(install_cmd(url, self.created.get("code") or ""))
+
+    def _copy(self, text, msg):
+        if not text.strip():
+            toast("Chưa có mã đăng ký - bấm Tạo mã đăng ký trước", "err")
+            return
+        copy_text(text, msg)
+
+    def _create(self):
+        body = {"hours": self.expiry.currentData(), "uses": self.uses.value(), "server_url": self._url() or None}
+        set_busy(self.gen_btn, True, "Đang tạo…")
+
+        def ok(d):
+            set_busy(self.gen_btn, False)
+            self.created = d
+            t = d.get("token") or {}
+            self.code.setText(d.get("code") or "")
+            self.code_note.setText(f"Mã #{t.get('id')} · dùng cho {t.get('max_uses')} máy · hết hạn "
+                                   f"{fmt.fmt_time(t.get('expires_at'))}. Mã chỉ hiện MỘT lần: đóng cửa sổ này là "
+                                   f"không xem lại được (cần thì tạo mã mới).")
+            self._render()
+            self._load_codes()
+
+        def err(e):
+            set_busy(self.gen_btn, False)
+            toast(str(e), "err")
+        tasks.run(lambda: self.api.post("/api/ui/enroll-tokens", body), ok, err, owner=self)
+
+    def _load_codes(self):
+        tasks.run(lambda: self.api.get("/api/ui/enroll-tokens"), self._codes_loaded, lambda _e: None, owner=self)
+
+    def _codes_loaded(self, d):
+        rows = []
+        for t in (d.get("tokens") or [])[:30]:
+            text, kind = CODE_STATUS.get(t.get("status"), (t.get("status") or "?", ""))
+            act = ""
+            if t.get("status") == "active":
+                act = button("Thu hồi", "x", "danger", on_click=lambda _c=False, t=t: self._revoke(t))
+            rows.append((t["id"], [(f"#{t['id']}", t.get("note")), f"{t.get('uses')}/{t.get('max_uses')}",
+                                   fmt.fmt_time(t.get("expires_at")), pill_cell(text, kind),
+                                   t.get("created_by") or "–", act]))
+        self.codes.fill(rows)
+
+    def _revoke(self, t):
+        if not confirm(self, "Thu hồi mã đăng ký", f"Thu hồi mã #{t['id']}?",
+                       ["Máy chưa đăng ký không dùng được mã này nữa",
+                        "Máy đã đăng ký bằng mã này KHÔNG bị ảnh hưởng (muốn chặn máy: Khoá / Gỡ máy)"],
+                       "Thu hồi", danger=True):
+            return
+
+        def ok(_d):
+            toast(f"Đã thu hồi mã #{t['id']}")
+            if self.created and (self.created.get("token") or {}).get("id") == t["id"]:
+                self.created = None
+                self.code.setText("")
+                self.code_note.setText(f"Mã #{t['id']} đã thu hồi.")
+                self._render()
+            self._load_codes()
+        tasks.run(lambda: self.api.delete(f"/api/ui/enroll-tokens/{t['id']}"), ok, lambda e: toast(str(e), "err"),
+                  owner=self)
 
     def _save_public(self):
-        url = self.addr.currentText().strip().rstrip("/")
+        url = self._url()
         tasks.run(lambda: self.api.post("/api/ui/settings/public-url", {"url": url}),
                   lambda _d: toast(f"Đã lưu địa chỉ mặc định: {url}"), lambda e: toast(str(e), "err"), owner=self)
 
@@ -132,6 +243,10 @@ class AddMachineDialog(QDialog):
                 self.live.setText("✓ Máy mới đã kết nối: " + ", ".join(a["name"] for a in new))
                 self.live.setObjectName("okText")
                 theme.repolish(self.live)
+                ids = {a["id"] for a in new}
+                if ids != self._seen_new:  # may moi vua dang ky -> so luot da dung cua ma doi
+                    self._seen_new = ids
+                    self._load_codes()
         tasks.run(lambda: self.api.get("/api/ui/agents"), ok, lambda _e: None, owner=self)
 
     def done(self, r):
@@ -247,7 +362,7 @@ class AgentsPage(Page):
             ctrl = pill_cell(*(("Đã nối", "ok") if a.get("connected") else ("Chưa nối", "")),
                              tip="Kênh điều khiển (duyệt thư mục, thông tin hệ thống) qua long-poll từ agent")
             rpo = a.get("rpo") or {}
-            name_tip = f"{a.get('hostname')} · mã {a.get('uid') or 'token cũ'}"
+            name_tip = f"{a.get('hostname')} · mã {a.get('uid') or 'chưa đăng ký (bản cũ)'}"
             rows.append((a["id"], [(a["name"], name_tip), agent_pill_cell(a), ctrl, a.get("ip") or "–",
                                    rpo_pill_cell(rpo.get("status")) if a.get("last_backup") or rpo else "–",
                                    (fmt.fmt_relative(a.get("last_backup")), rpo.get("message")),
@@ -300,13 +415,14 @@ class AgentsPage(Page):
             self.dl.addLayout(r)
         elev = a.get("elevated")
         self.dl.addWidget(kv_grid([
-            ("Mã máy", a.get("uid") or "Token tài khoản (agent cũ)"),
+            ("Mã máy", a.get("uid") or "Chưa đăng ký (agent bản cũ - cần mã đăng ký)"),
             ("Hệ điều hành", a.get("os") or a.get("platform")),
             ("Quyền quản trị", "–" if elev is None else ("Có" if elev else "KHÔNG - cần chạy bằng SYSTEM")),
             ("Địa chỉ IP", a.get("ip")), ("Phiên bản agent", a.get("version")),
             ("Engine", (a.get("engine") or "–").upper()),
             ("Liên lạc gần nhất", fmt.fmt_relative(a.get("last_seen"))),
-            ("Đăng ký lúc", fmt.fmt_date(a.get("enrolled_at")) if a.get("enrolled_at") else "–"),
+            ("Đăng ký lúc", (fmt.fmt_date(a.get("enrolled_at")) if a.get("enrolled_at") else "–")
+             + (f" · mã #{a['enroll_token_id']}" if a.get("enroll_token_id") else "")),
             ("Đang làm", f"Tác vụ #{a['current_job']}" if a.get("current_job") else "–"),
         ], 120))
         if elev is False:
@@ -371,7 +487,8 @@ class AgentsPage(Page):
 
     def remove(self, a):
         if not confirm(self, "Gỡ máy", f"Gỡ máy {a['name']} khỏi hệ thống?",
-                       ["Khoá của máy bị thu hồi - agent phải đăng ký lại (cần token) mới dùng tiếp",
+                       ["Khoá của máy bị thu hồi ngay; agent KHÔNG tự đăng ký lại - muốn thêm lại máy cần mã "
+                        "đăng ký mới (Thêm máy)",
                         "Tác vụ đang chờ của máy bị huỷ, lịch của máy bị tắt",
                         "Bản sao lưu đã có KHÔNG bị xoá"], "Gỡ máy", danger=True):
             return

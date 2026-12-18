@@ -97,8 +97,9 @@ class SettingsPage(Page):
         self.b_pw = button("Đổi mật khẩu", "key", "primary", on_click=self.change_pw)
         pc.add(self.b_pw)
         v.addWidget(pc)
-        tc = Card("Token tài khoản", subtitle="Dùng để đăng ký máy trạm mới (lần đầu) và cho script / agent kiểu cũ. "
-                                              "Máy đã đăng ký dùng khoá riêng nên không bị ảnh hưởng khi đổi token.")
+        tc = Card("Token webhook", subtitle="Chỉ dùng cho script / công cụ gửi cảnh báo vào /api/notify. KHÔNG dùng "
+                                            "cho máy trạm: thêm máy bằng mã đăng ký (Máy trạm > Thêm máy); máy trạm "
+                                            "dùng khoá riêng nên không bị ảnh hưởng khi đổi token.")
         tr = QHBoxLayout()
         self.token = QLineEdit()
         self.token.setReadOnly(True)
@@ -126,8 +127,8 @@ class SettingsPage(Page):
 
     def rotate_token(self):
         if confirm(self, "Tạo token mới", "Token cũ hết hiệu lực ngay.",
-                   ["Máy trạm đã đăng ký (có khoá riêng) vẫn chạy bình thường",
-                    "Agent / script kiểu cũ dùng token phải cập nhật token mới"], "Tạo token mới", danger=True):
+                   ["Máy trạm (dùng khoá riêng của máy) vẫn chạy bình thường",
+                    "Script / webhook gửi vào /api/notify phải cập nhật token mới"], "Tạo token mới", danger=True):
             self.act(lambda: self.api.post("/api/ui/me/token"), lambda d: self.token.setText(d.get("token", "")),
                      button=self.b_tok, ok_msg="Đã tạo token mới")
 

@@ -84,14 +84,17 @@ if (-not (Test-Path (Join-Path $kho 'config'))) {
     if ($LASTEXITCODE -ne 0) { throw 'core init that bai' }
 } else { Write-Host "== 5. Kho da init: $kho" }
 
-# --- 6. CSDL web + token admin (khong can server chay)
+# --- 6. CSDL web + token admin (chi cho webhook /api/notify) + ma dang ky may cho agent demo (khong can server chay)
 $env:BACKUP_DB = Join-Path $Root 'server\backup_system.db'
 $env:BACKUP_STORAGE_DIR = Join-Path $Root 'server\storage'
 $env:BACKUP_INSTANCE_DIR = Join-Path $Root 'server\instance'
 $env:BACKUP_WORK_DIR = Join-Path $Root 'work'
-$token = (& $py -c "from shared import database; database.init_db('$AdminPassword'); print(database.get_user_by_username('admin')['token'])" | Select-Object -Last 1).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Khong tao duoc CSDL web / token admin' }
-Write-Host '== 6. Tai khoan web: admin / (mat khau da chon). Token agent da lay.'
+$out = @(& $py -c "from shared import database; database.init_db('$AdminPassword'); u = database.get_user_by_username('admin'); t, c = database.create_enroll_token(u['id'], 168, 1, 'demo 1 may', 'chuan_bi_demo'); print(u['token']); print(c)")
+if ($LASTEXITCODE -ne 0 -or $out.Count -lt 2) { throw 'Khong tao duoc CSDL web / token admin / ma dang ky' }
+$token = "$($out[-2])".Trim()   # token tai khoan: CHI cho webhook /api/notify
+$code = "$($out[-1])".Trim()    # ma dang ky may (1 lan, 7 ngay): agent demo dang ky bang ma nay roi dung khoa rieng
+if (-not $token -or -not $code.StartsWith('dk_')) { throw 'Khong tao duoc token admin / ma dang ky' }
+Write-Host '== 6. Tai khoan web: admin / (mat khau da chon). Da tao ma dang ky may cho agent demo (1 lan, 7 ngay).'
 
 # --- 7. bien moi truong cho demo_1_may.bat
 $envFile = Join-Path $Root 'demo.env.cmd'
@@ -110,7 +113,7 @@ $lines = @(
     "set BACKUP_KHO_URL=http://127.0.0.1:$KhoPort",
     "set BACKUP_RPO_HOURS=24",
     "set BACKUP_SERVER_URL=http://127.0.0.1:$WebPort",
-    "set BACKUP_AGENT_TOKEN=$token",
+    "set BACKUP_AGENT_TOKEN=$code",
     'set BACKUP_ENGINE=v2',
     "set BACKUP_V2_REPO=http://127.0.0.1:$KhoPort",
     "set BACKUP_V2_PASSWORD_FILE=$pwFile",
