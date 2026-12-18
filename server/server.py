@@ -17,7 +17,6 @@ import platform
 import random
 import re
 import secrets
-import shutil
 import sys
 import time
 from contextlib import nullcontext
@@ -146,38 +145,6 @@ def create_app(start_scheduler=False):
         return resp
 
     register_blueprints(app)
-
-    # --- tong quan
-    @app.get("/api/ui/overview")
-    @ui_auth()
-    def ui_overview():
-        uid = g.user["id"]
-        st = database.backup_stats(uid)
-        active = database.active_job(uid)
-        agents = database.list_agents(uid)  # doc 1 lan, dung chung cho ca trang tong quan
-        names = _agent_names(uid, agents)
-        scheds = [s for s in scheduler.list_schedules(uid) if s["enabled"] and s.get("next_run")]
-        nxt = min(scheds, key=lambda s: s["next_run"]) if scheds else None
-        try:
-            du = shutil.disk_usage(config.STORAGE_DIR)
-            disk = {"total": du.total, "free": du.free}
-        except OSError:
-            disk = None
-        return jsonify({
-            "stats": {"total_backups": st["total_backups"], "total_size": st["total_size"],
-                      "last_backup": backup_out(st["last_backup"]) if st["last_backup"] else None},
-            "active_job": job_out(active, names) if active else None,
-            "active_jobs": [job_out(j, names) for j in database.list_active_jobs(uid)],
-            "agents": [agent_out(a, hub) for a in agents],
-            "jobs": [job_out(j, names) for j in database.list_jobs(uid, 8)],
-            "backups": [backup_out(b) for b in database.list_backups(uid, 5)],
-            "next_schedule": schedule_out(nxt, names) if nxt else None,
-            "disk": disk, "server_time": database.now_iso(),
-            "v2": monitor.overview_v2(uid, hub, agents),
-            "events": [event_out(e) for e in database.list_events(uid, 12)],
-            "alerts_open": database.count_open_alerts(uid),
-            "cloud": cloud.summary() if g.user["role"] == "admin" else None,
-        })
 
     # --- backup / restore
     @app.get("/api/ui/backups")
@@ -795,22 +762,6 @@ def create_app(start_scheduler=False):
         return _net_job("router_restore", {"router_id": r["id"], "router_name": r["name"], "router_backup_id": bid,
                                            "mode": mode})
 
-    @app.get("/api/ui/system")
-    @ui_auth()
-    def ui_system():
-        try:
-            du = shutil.disk_usage(config.STORAGE_DIR)
-            disk = {"total": du.total, "used": du.used, "free": du.free}
-        except OSError:
-            disk = None
-        return jsonify({"version": config.VERSION, "hostname": platform.node(), "platform": platform.platform(),
-                        "storage_dir": config.STORAGE_DIR if g.user["role"] == "admin" else None,
-                        "disk": disk, "server_time": database.now_iso(),
-                        "capacity": {"threads": config.SERVER_THREADS, "connection_limit": config.CONNECTION_LIMIT,
-                                     "open_connections": _open_sockets(), "connections": _conn_stats(),
-                                     "longpoll": gate.stats(),
-                                     "waiting": wake.waiting()}})
-
     # --- Telegram (chi admin)
     def _telegram_state():
         s = notify.settings()
@@ -921,24 +872,6 @@ def create_app(start_scheduler=False):
         log.info("Đăng ký máy %s (#%s) cho %s từ %s bằng mã #%s", hostname, aid, user["username"], ip, t["id"])
         return jsonify({"agent_id": aid, "agent_key": key, "disabled": bool(a.get("disabled")),
                         "name": database.agent_label(a), "server": platform.node()}), 201
-
-    def _conn_stats():
-        """Chan doan suc chua: ket noi dang co yeu cau / keep-alive dang ranh, va ranh bao lau."""
-        m = app.config.get("socket_map")
-        if m is None:
-            return None
-        now, busy, idle, ages = time.time(), 0, 0, []
-        for ch in list(m.values()):
-            if not hasattr(ch, "requests"):
-                continue  # socket dang nghe / trigger
-            if ch.requests:
-                busy += 1
-            else:
-                idle += 1
-                ages.append(now - ch.last_activity)
-        ages.sort()
-        return {"busy": busy, "idle": idle, "idle_p50_s": round(ages[len(ages) // 2], 1) if ages else 0,
-                "idle_max_s": round(ages[-1], 1) if ages else 0}
 
     def _pressure():
         """Dong may -> agent bao tien do thua hon ("every" giay) va khong giu ket noi ranh ("close"): xet ca long-poll
