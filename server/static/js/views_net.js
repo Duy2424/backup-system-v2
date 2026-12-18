@@ -400,7 +400,7 @@ function routerPane(ctx) {
   function render() {
     if (!routers.length) {
       body.replaceChildren(h("section", { class: "panel" }, emptyState("router", "Chưa có thiết bị nào",
-        "Thêm router MikroTik (IP, cổng SSH, tài khoản). Không có router thật? Chạy deploy\\demo\\mikrotik_gia_lap.py để có router giả lập ở 127.0.0.1:2222.")));
+        "Thêm router MikroTik (IP, cổng SSH, tài khoản) để sao lưu và khôi phục cấu hình qua SSH.")));
       return;
     }
     body.replaceChildren(...routers.map(card));

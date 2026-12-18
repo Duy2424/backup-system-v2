@@ -5,22 +5,22 @@
 .DESCRIPTION
     .\tasks.ps1 test                    toan bo test (app desktop chay offscreen)
     .\tasks.ps1 test -K desktop         chi test co ten khop (pytest -k)
-    .\tasks.ps1 stress -Agents 200      do ap luc server (bench\ap_luc.py), ket qua JSON vao -Out neu co
-    .\tasks.ps1 app-bench               do do muot app quan tri voi 300 may / 5.000 ban sao luu
+    .\tasks.ps1 stress [-Seed N]        test ap luc cao (tests\stress): tranh chap, fuzz API, hong du lieu.
+                                        Moi lan chay in seed; chay lai dung lan do bang -Seed N
     .\tasks.ps1 build [-Agent]          dong goi BackupConsole.exe (+ BackupAgent.exe)
     .\tasks.ps1 server | console | agent   chay thu tung thanh phan
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File tasks.ps1 test -K "chiu_tai or ra_soat"
+    powershell -ExecutionPolicy Bypass -File tasks.ps1 test -K "prune or kho"
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File tasks.ps1 stress -Seed 219781614 -K corruption
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'test', 'stress', 'app-bench', 'build', 'server', 'console', 'agent')]
+    [ValidateSet('help', 'test', 'stress', 'build', 'server', 'console', 'agent')]
     [string]$Task = 'help',
     [string]$K = '',
-    [int]$Agents = 200,
-    [int]$Jobs = 2000,
-    [string]$Out = '',
+    [long]$Seed = 0,
     [switch]$Agent
 )
 $ErrorActionPreference = 'Stop'
@@ -45,13 +45,12 @@ switch ($Task) {
         Invoke-Py @a
     }
     'stress' {
-        $a = @('bench\ap_luc.py', '--agents', $Agents, '--jobs', $Jobs, '--rpc', $Agents)
-        if ($Out) { $a += @('--out', $Out) }
-        Invoke-Py @a
-    }
-    'app-bench' {
         $env:QT_QPA_PLATFORM = 'offscreen'
-        Invoke-Py bench\app_muot.py --machines 300 --backups 5000
+        $env:BKS_STRESS = '1'
+        if ($Seed) { $env:BKS_STRESS_SEED = "$Seed" } else { Remove-Item Env:BKS_STRESS_SEED -ErrorAction SilentlyContinue }
+        $a = @('-m', 'pytest', 'tests\stress', '-q', '-p', 'no:cacheprovider', '-rf', '-s')
+        if ($K) { $a += @('-k', $K) }
+        Invoke-Py @a
     }
     'build' {
         $a = @{ PythonExe = $py }

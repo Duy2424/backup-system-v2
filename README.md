@@ -206,7 +206,7 @@ SQLite xếp hàng trên một khoá trong tiến trình: người trước comm
 luồng bị chặn ngủ từng nhịp 1 đến 100 ms dù khoá đã nhả. Trên máy đo, cách này cho số lệnh ghi mỗi giây cao gấp 3 đến 9
 lần.
 
-Kết quả `bench\ap_luc.py` trên một máy Windows 11 (server, máy trạm giả lập và app giả lập chạy chung máy): 2.000 tác vụ
+Kết quả đo áp lực trên một máy Windows 11 (server, 200–300 máy trạm giả lập và app giả lập chạy chung máy): 2.000 tác vụ
 sao lưu tạo dồn trong 55–75 giây, 5 app quản trị làm mới liên tục, lệnh điều khiển dồn dập. "Giao việc" tính từ lúc
 app gửi lệnh tạo tới lúc máy trạm nhận việc.
 
@@ -230,7 +230,7 @@ So với trước:
 Khuyến nghị: tối đa khoảng 250 máy cho một server Windows. Nhiều hơn thì chạy server trên Linux, hoặc mỗi chi nhánh một
 server.
 
-App quản trị với 300 máy và 5.000 bản sao lưu (`bench\app_muot.py`; server và một tiến trình ghi 3 bản sao lưu mới
+App quản trị với 300 máy và 5.000 bản sao lưu (server và một tiến trình ghi 3 bản sao lưu mới
 mỗi 2 giây chạy riêng, như triển khai thật). "Đứng hình" là khoảng lâu nhất giao diện không phản hồi:
 
 | Thao tác | Đứng hình lâu nhất | Trước khi tối ưu |
@@ -245,108 +245,50 @@ Bảng tự vẽ nhãn trạng thái và thanh tiến độ (không tạo widget
 cột một lần sau cả đợt cập nhật (trước đó bảng 500 dòng đang hiện mất khoảng 25 giây để vẽ lại) và chỉ báo "đổi dòng
 chọn" một lần, nếu thật sự đổi. Bản sao lưu tải 500 bản một lần, có nút "Tải thêm". Lọc theo máy làm ở server.
 
+Bộ test áp lực `tests\stress` (`.\tasks.ps1 stress`) dồn tranh chấp thật lên kho, server và agent: nhiều máy sao
+lưu song song vào cùng kho, dọn kho (prune) trong lúc khôi phục, kiểm tra toàn vẹn trong lúc sao lưu đang ghi, đẩy
+cloud giữa hai lần liệt kê, fuzz mọi API của server và của kho bằng dữ liệu ngẫu nhiên / sai kiểu, làm hỏng ngẫu nhiên
+từng file trong kho (phải bị phát hiện, không bao giờ âm thầm khôi phục sai). Mỗi lần chạy dùng seed ngẫu nhiên và in
+ra; chạy lại đúng lần đó bằng `.\tasks.ps1 stress -Seed <seed>`.
+
+## Chạy thử nhanh trên một máy
+
+Mở PowerShell tại thư mục mã nguồn (đã chạy `install.bat dev`). Kho v2 và CLI `python -m core` chạy được ngay, không
+cần server:
+
 ```powershell
-.venv\Scripts\python bench\ap_luc.py --agents 200 --jobs 2000 --rpc 200
-.venv\Scripts\python bench\ap_luc.py --agents 200 --agent-mode legacy
-.venv\Scripts\python bench\app_muot.py --machines 300 --backups 5000
+$env:PYTHONIOENCODING = "utf-8"
+New-Item -ItemType Directory -Force D:\ThuBackup | Out-Null
+Set-Content D:\ThuBackup\mat_khau.txt "mot-mat-khau-dai-cho-kho" -Encoding UTF8
+$PW = "D:\ThuBackup\mat_khau.txt"; $KHO = "D:\ThuBackup\kho"
+.venv\Scripts\python -m core init --repo $KHO --password-file $PW
+.venv\Scripts\python -m core backup --repo $KHO --password-file $PW C:\Users\Public\Documents
+.venv\Scripts\python -m core backup --repo $KHO --password-file $PW C:\Users\Public\Documents   # lần 2 gửi 0 byte
+.venv\Scripts\python -m core snapshots --repo $KHO --password-file $PW
+.venv\Scripts\python -m core restore --repo $KHO --password-file $PW latest --target D:\ThuBackup\khoi_phuc
+.venv\Scripts\python -m core check --repo $KHO --password-file $PW               # giải mã và kiểm từng mẩu
 ```
 
-## Hướng dẫn demo trên một máy
-
-### Chuẩn bị
-
-Mở PowerShell tại thư mục mã nguồn:
+Chạy đủ bộ (kho API, server, agent, app quản trị) trên cùng máy, mỗi lệnh một cửa sổ:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy\demo\chuan_bi_demo.ps1 -Reset
-deploy\demo\demo_1_may.bat
-$PW="D:\DemoBackup\secrets\kho.txt"; $KHO="http://127.0.0.1:8080"; $env:PYTHONIOENCODING="utf-8"
+.venv\Scripts\python -m kho --kho D:\ThuBackup\kho        # API kho, 127.0.0.1:8080
+.\tasks.ps1 server                                       # server, cổng 5000 (in mật khẩu admin lần đầu)
+.\tasks.ps1 console                                      # app quản trị: Máy trạm > Thêm máy để lấy mã đăng ký
+.\tasks.ps1 agent                                        # agent: dán mã đăng ký khi được hỏi
 ```
 
-Script tạo `D:\DemoBackup` gồm dữ liệu mẫu, kho v2 và mật khẩu kho; `-Reset` xoá bản cũ để làm lại từ đầu.
-`demo_1_may.bat` mở kho, server, agent và trình duyệt. Đăng nhập `admin / demo12345`.
-
-### Các bước
-
-1. **Tổng quan.** RPO đang đỏ vì chưa có bản sao lưu nào, agent hiện xanh.
-2. **Sao lưu file.** Vào Sao lưu, thêm thư mục `D:\DemoBackup\DuLieu`, nơi lưu `D:\DemoBackup\BanSao`, bấm Bắt đầu.
-   RPO chuyển xanh.
-3. **Xoá nhầm rồi khôi phục.** Xoá thư mục `tai_lieu` trong dữ liệu mẫu. Vào Bản sao lưu, chọn bản Sao chép file,
-   bấm Chạy thử rồi Khôi phục.
-4. **Khử trùng lặp.** Chạy lệnh dưới 2 lần, sửa một file `.txt`, chạy lần 3. Lần đầu gửi khoảng 30 MB, lần 2 gửi 0 MB,
-   lần 3 chỉ gửi vài trăm KB.
-
-   ```powershell
-   .venv\Scripts\python -m core backup --repo $KHO --password-file $PW D:\DemoBackup\DuLieu
-   ```
-
-5. **Mã hoá.** Tạo một file bí mật, sao lưu, rồi tìm chuỗi bí mật trong dữ liệu gốc và trong kho:
-
-   ```powershell
-   Set-Content D:\DemoBackup\DuLieu\BI_MAT_luong_thang_12.txt "BANG LUONG - MAT KHAU WIFI: HutechDemo2026" -Encoding UTF8
-   .venv\Scripts\python -m core backup --repo $KHO --password-file $PW D:\DemoBackup\DuLieu
-   @(Get-ChildItem D:\DemoBackup\DuLieu -Recurse -File | Select-String -SimpleMatch "MAT KHAU WIFI" -List).Count   # 1
-   @(Get-ChildItem D:\DemoBackup\kho -Recurse -File | Select-String -SimpleMatch "MAT KHAU WIFI" -List).Count      # 0
-   @(Get-ChildItem D:\DemoBackup\kho -Recurse -File | Select-String -SimpleMatch "BI_MAT_luong" -List).Count       # 0
-   Set-Content D:\DemoBackup\sai.txt "matkhausai123"
-   .venv\Scripts\python -m core snapshots --repo $KHO --password-file D:\DemoBackup\sai.txt                        # sai mật khẩu
-   .venv\Scripts\python -m core ls --repo $KHO --password-file $PW latest | Select-String BI_MAT                   # đúng mật khẩu
-   ```
-
-   Mở một file bất kỳ trong `D:\DemoBackup\kho\packs` bằng Notepad: toàn ký tự rác.
-6. **Ransomware.** Giả lập mã hoá dữ liệu mẫu, sau đó bấm Sao lưu ngay trên web:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy\demo\gia_ransomware.ps1 -Data D:\DemoBackup\DuLieu
-   ```
-
-   Job thất bại với "BẤT THƯỜNG - đã dừng, không chép gì", mục Thông báo có dòng đỏ, bản sao trong `BanSao` vẫn sạch.
-   Vào Bản sao lưu, chọn bản Sao chép file, tick "Xoá file không có trong bản sao lưu", bấm Khôi phục. File `.locked`
-   biến mất.
-7. **Kho không cho xoá.** Các lệnh xoá và ghi đè đều bị từ chối, dữ liệu kho còn nguyên:
-
-   ```powershell
-   .venv\Scripts\python bench\dien_tap.py k5 --repo $KHO --password-file $PW
-   ```
-
-8. **Kiểm tra bản sao lưu.** Ở Cài đặt, bấm Khôi phục thử ngay (khôi phục vài file ngẫu nhiên, so SHA-256) và
-   Kiểm tra toàn vẹn kho.
-
-### Khôi phục cấu hình mạng (cần Administrator)
-
-Đóng cửa sổ AGENT, mở cmd bằng Run as administrator rồi chạy lại agent:
-
-```bat
-cd /d <thư mục mã nguồn>
-call D:\DemoBackup\demo.env.cmd
-.venv\Scripts\python -m agent
-```
-
-Thư mục `test-scripts\` có từng cặp file: `doi_*.bat` đổi một thành phần sang giá trị khác (cần Administrator),
-`check_*.bat` chỉ xem. Biến `ADAPTER` ở đầu các file IPv4/IPv6 phải là tên card đang dùng (xem `ipconfig`),
-hiện đặt là `Wi-Fi`.
-
-1. Chạy `check_all.bat`: tường lửa ON, file hosts gốc.
-2. Trên web: Sao lưu, chọn "Chỉ cấu hình hệ thống", bấm Bắt đầu.
-3. Chạy `doi_1_firewall_all.bat` và `doi_5_hosts.bat` bằng Run as administrator. Tường lửa OFF, hosts có dòng lạ.
-4. Chạy `check_all.bat` để thấy cấu hình đã đổi.
-5. Trên web: Bản sao lưu, chọn bản cấu hình, tick "Áp dụng lại cấu hình mạng và hệ thống", Chạy thử rồi Khôi phục.
-6. Chạy `check_all.bat`: mọi thứ về như bước 1.
-
-Trang Mạng còn cho chụp cấu hình hiện tại thành profile và áp profile sang máy khác (có chạy thử trước).
-
-Đừng chạy `doi_all.bat` trên máy đang dùng: file này đổi IP sang tĩnh nên máy mất Internet cho tới khi khôi phục.
-Nếu tường lửa chưa bật lại: `netsh advfirewall set allprofiles state on` (Administrator).
+Các tình huống sự cố (ransomware bị cổng chặn, dựng lại trên máy mới, kho từ chối lệnh xoá, lật bit trong kho, giới
+hạn tốc độ) được diễn tập tự động trong `tests\test_incident_drills.py` và `tests\test_kho_api.py`.
 
 ## Kiểm thử
 
 ```powershell
 .\tasks.ps1 test                     # toàn bộ test (app desktop chạy offscreen)
-.\tasks.ps1 test -K "chiu_tai"       # chỉ test có tên khớp
-.\tasks.ps1 stress -Agents 200       # đo áp lực server
-.\tasks.ps1 app-bench                # đo độ mượt app với 300 máy / 5.000 bản sao lưu
+.\tasks.ps1 test -K "prune or kho"   # chỉ test có tên khớp
+.\tasks.ps1 stress                   # test áp lực cao (tests\stress), seed ngẫu nhiên mỗi lần
+.\tasks.ps1 stress -Seed 219781614   # chạy lại đúng một lần chạy đã lỗi
 .\tasks.ps1 build -Agent             # đóng gói BackupConsole.exe + BackupAgent.exe
-.venv\Scripts\python bench\dien_tap.py k8   # lật bit trong kho tạm, check và restore phải bắt được
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) chạy toàn bộ test trên Windows mỗi lần push / pull request; gắn tag `v*`
@@ -379,9 +321,7 @@ kho/           API kho v2 chỉ cho thêm
 core/          chia mẩu, mã hoá, pack, kho, cổng chặn bất thường, CLI (python -m core)
 shared/        cấu hình, CSDL SQLite, mã hoá file .bkup
 deploy/        cài server / agent (SYSTEM, tường lửa, khoá quyền thư mục cài đặt - common/), đóng gói .exe, cài kho
-               (Caddy mTLS, NTFS chặn xoá), script demo
+               (Caddy mTLS, NTFS chặn xoá)
 scripts/       sao lưu và kiểm tra SQL Server
-bench/         đo đạc và diễn tập sự cố
-test-scripts/  .bat đổi / kiểm tra cấu hình mạng
-tests/         pytest
+tests/         pytest; tests/stress: test áp lực cao (chỉ chạy khi BKS_STRESS=1)
 ```

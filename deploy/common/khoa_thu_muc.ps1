@@ -41,6 +41,7 @@ $script:TrustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-34185226
 $script:BroadSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-32-546', 'S-1-5-4', 'S-1-5-7', 'S-1-2-0', 'S-1-2-1',
     'S-1-5-2', 'S-1-5-3', 'S-1-5-6', 'S-1-5-13', 'S-1-5-14')
 # thu muc ma nguon / chuong trinh: nguoi dung + tai khoan dich vu chi DOC / CHAY
+# ('bench', 'test-scripts': chi con tren may cai tu ban cu - van khoa neu con sot lai)
 $script:CodeDirs = @('agent', 'core', 'server', 'shared', 'kho', 'desktop', 'deploy', 'scripts', 'config', 'bench',
     'tests', 'test-scripts', 'dist', '.venv', '_internal')
 # quyen SUA: ghi / them du lieu, ghi thuoc tinh, xoa, xoa con, doi quyen, doi chu (+ GENERIC_ALL / GENERIC_WRITE)
