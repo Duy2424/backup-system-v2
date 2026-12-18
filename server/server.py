@@ -34,6 +34,7 @@ from shared import config, database  # noqa: E402
 from shared.fsacl import restrict_to_owner  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from server import agenthub, cloud, monitor, netinfo, netstore, notify, scheduler  # noqa: E402
+from server.routes import register_blueprints  # noqa: E402
 from server.routes.common import (  # noqa: E402
     FILENAME_RE, ApiError, LoginLimiter, Runtime, _agent_id, _agent_names, _body, _components, _copy_options, _float,
     _int, _json_obj, _new_job, _obj, _open_sockets, _pick, _strs, _target_agent, _touch_agent, agent_auth, ui_auth,
@@ -144,14 +145,7 @@ def create_app(start_scheduler=False):
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
-    # --- trang
-    @app.get("/")
-    def index():
-        return render_template("app.html", version=config.VERSION)
-
-    @app.get("/api/ping")
-    def api_ping():
-        return jsonify({"ok": True, "time": database.now_iso(), "version": config.VERSION})
+    register_blueprints(app)
 
     # --- phien
     def _session_payload(user):
