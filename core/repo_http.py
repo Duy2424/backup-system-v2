@@ -100,18 +100,34 @@ class HttpRepo(Backend):
                         attempt + 1, self.retries)
             self.sleep(delay)
 
+    def _field(self, r, key, kind=list):
+        """Truong `key` trong JSON tra ve. Proxy chen trang HTML / JSON sai khung -> RepoError ro rang, khong
+        ValueError / KeyError lot ra ngoai."""
+        try:
+            value = r.json()[key]
+        except (ValueError, KeyError, TypeError):
+            raise RepoError(f"{r.request.method} {r.url}: phản hồi không phải JSON của API kho (thiếu '{key}') - "
+                            "kiểm tra địa chỉ kho / proxy đứng trước") from None
+        if not isinstance(value, kind):
+            raise RepoError(f"{r.request.method} {r.url}: '{key}' sai kiểu")
+        return value
+
     def _put_bytes(self, path, data):
         r = self._req("PUT", path, ok=(200, 201), body=lambda: _LimitedBody(data, self.limiter),
                       headers={"Content-Type": "application/octet-stream"})
         self.bytes_sent += len(data)
-        return (r.json() or {}).get("status", "created" if r.status_code == 201 else "exists")
+        try:
+            status = (r.json() or {}).get("status")
+        except (ValueError, AttributeError):
+            status = None
+        return status if status in ("created", "exists") else ("created" if r.status_code == 201 else "exists")
 
     # --- 4 lenh chinh
     def missing_chunks(self, ids):
         ids = list(ids)
         if not ids:
             return []
-        return self._req("POST", "/chunks/missing", json_body={"ids": ids}).json()["missing"]
+        return self._field(self._req("POST", "/chunks/missing", json_body={"ids": ids}), "missing")
 
     def put_pack(self, pack_id, data):
         if not packer.is_hex_id(pack_id):
@@ -122,7 +138,10 @@ class HttpRepo(Backend):
         headers = None
         if start is not None:
             headers = {"Range": f"bytes={start}-" + ("" if end is None else str(end - 1))}
-        return self._req("GET", f"/packs/{pack_id}", ok=(200, 206), headers=headers).content
+        r = self._req("GET", f"/packs/{pack_id}", ok=(200, 206), headers=headers)
+        if start is not None and r.status_code == 200:  # server / proxy bo qua Range: tra ca file -> tu cat
+            return r.content[start:end]
+        return r.content
 
     def get_pack_tail(self, pack_id, n):
         r = self._req("GET", f"/packs/{pack_id}", ok=(200, 206), headers={"Range": f"bytes=-{int(n)}"})
@@ -133,7 +152,7 @@ class HttpRepo(Backend):
 
     # --- lenh doc bo sung
     def list_snapshots(self):
-        return self._req("GET", "/snapshots").json()["snapshots"]
+        return self._field(self._req("GET", "/snapshots"), "snapshots")
 
     def get_snapshot(self, snapshot_id):
         return self._req("GET", f"/snapshots/{snapshot_id}").content
@@ -142,7 +161,7 @@ class HttpRepo(Backend):
         ids = list(ids)
         if not ids:
             return {}
-        return self._req("POST", "/chunks/locate", json_body={"ids": ids}).json()["locations"]
+        return self._field(self._req("POST", "/chunks/locate", json_body={"ids": ids}), "locations", dict)
 
     def get_config(self):
         return self._req("GET", "/config").content
@@ -151,7 +170,7 @@ class HttpRepo(Backend):
         return self._put_bytes("/config", data)
 
     def list_keys(self):
-        return self._req("GET", "/keys").json()["keys"]
+        return self._field(self._req("GET", "/keys"), "keys")
 
     def get_key(self, key_id):
         return self._req("GET", f"/keys/{key_id}").content
@@ -162,6 +181,6 @@ class HttpRepo(Backend):
     def list_packs(self):
         """Kho ban cu chua co GET /packs -> NotImplementedError (check dung cach khac, nhu truoc)."""
         try:
-            return self._req("GET", "/packs").json()["packs"]
+            return self._field(self._req("GET", "/packs"), "packs")
         except NotFound:
             raise NotImplementedError("Kho chưa hỗ trợ liệt kê pack") from None

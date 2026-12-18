@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -80,10 +81,26 @@ def _mask_prefix(v):
     return n.prefixlen, str(n.netmask)
 
 
+def _items(value, what):
+    """Danh sach doi tuong tu form / file nhap: sai kieu -> bao loi nhap lieu (400), khong loi 500."""
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or not all(isinstance(x, dict) for x in value) or len(value) > 256:
+        raise InputError(f"{what} phải là danh sách (tối đa 256 mục)")
+    return value
+
+
+def _metric(v, what):
+    try:
+        return max(1, min(int(v or 1), 9999))
+    except (TypeError, ValueError):
+        raise InputError(f"{what}: metric phải là số") from None
+
+
 def manual_state(data):
     """Form nhap tay tren web -> state cung dinh dang voi system_state.capture_system_state()."""
     adapters, comps = [], []
-    for i, a in enumerate(data.get("adapters") or [], 1):
+    for i, a in enumerate(_items(data.get("adapters"), "Danh sách card mạng"), 1):
         name = str(a.get("name") or "").strip()
         if not name:
             raise InputError(f"Card #{i}: chưa nhập tên card mạng (vd Ethernet0)")
@@ -96,16 +113,19 @@ def manual_state(data):
             v4 = {"dhcp": False, "ip": _ip(a.get("ip"), f"Card '{name}': địa chỉ IP"), "prefix": prefix, "subnet_mask": mask,
                   "gateway": _ip(a["gateway"], f"Card '{name}': gateway") if str(a.get("gateway") or "").strip() else None,
                   "dns": []}
-        v4["dns"] = [_ip(d, f"Card '{name}': DNS") for d in (a.get("dns") or []) if str(d).strip()][:4]
+        dns = a.get("dns") or []
+        if not isinstance(dns, list):
+            raise InputError(f"Card '{name}': DNS phải là danh sách địa chỉ")
+        v4["dns"] = [_ip(d, f"Card '{name}': DNS") for d in dns if str(d).strip()][:4]
         adapters.append({"name": name, "mac": None, "ipv4": v4, **{k: v4[k] for k in v4}})
     if adapters:
         comps.append("ipv4")
     routes = []
-    for i, r in enumerate(data.get("routes") or [], 1):
+    for i, r in enumerate(_items(data.get("routes"), "Danh sách route"), 1):
         dest = _ip(r.get("destination"), f"Route #{i}: đích")
         _, mask = _mask_prefix(r.get("mask") or "255.255.255.0")
         routes.append({"destination": dest, "mask": mask, "gateway": _ip(r.get("gateway"), f"Route #{i}: gateway"),
-                       "metric": int(r.get("metric") or 1), "persistent": True})
+                       "metric": _metric(r.get("metric"), f"Route #{i}"), "persistent": True})
     state = {"components": comps, "adapters": adapters}
     if routes:
         comps.append("route")
@@ -120,9 +140,16 @@ def clean_state(state):
     if not isinstance(state, dict):
         raise InputError("Nội dung profile phải là một đối tượng JSON")
     st = {k: v for k, v in state.items() if k not in ("wifi",)}
+    for key, typ, what in (("adapters", list, "danh sách"), ("network_advanced", dict, "đối tượng"),
+                           ("router", dict, "đối tượng")):
+        if st.get(key) is not None and not isinstance(st[key], typ):
+            raise InputError(f"Nội dung profile: '{key}' phải là {what} JSON")
+    if any(not isinstance(a, dict) for a in st.get("adapters") or []):
+        raise InputError("Nội dung profile: mỗi card mạng trong 'adapters' phải là một đối tượng JSON")
     if isinstance(st.get("router"), dict):
         st["router"] = {k: v for k, v in st["router"].items() if k != "route_print"}
-    comps = [c for c in (st.get("components") or []) if c in PROFILE_COMPONENTS]
+    comps = [c for c in st.get("components") or [] if isinstance(c, str) and c in PROFILE_COMPONENTS] \
+        if isinstance(st.get("components"), list) else []
     if not comps:  # file JSON tu 'netplan export' cu: suy ra thanh phan tu khoa co mat
         comps = [c for c in PROFILE_COMPONENTS if c in st] + (["ipv4"] if st.get("adapters") else [])
         na = st.get("network_advanced") or {}
@@ -136,24 +163,39 @@ def clean_state(state):
     return st
 
 
+def _d(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _short(v, n=200):
+    return str(v)[:n] if v is not None else None
+
+
+def _l(v):
+    return v if isinstance(v, list) else []
+
+
 def summarize(state):
-    st = state or {}
+    """Tom tat de hien thi. Phong ho: profile cu / do ban loi ghi co the sai kieu - danh sach profile khong duoc loi."""
+    st = _d(state)
     ads = []
-    for a in st.get("adapters") or []:
-        v4 = a.get("ipv4") or a
+    for a in _l(st.get("adapters")):
+        if not isinstance(a, dict):
+            continue
+        v4 = _d(a.get("ipv4")) or a
         ads.append({"name": a.get("name"), "dhcp": bool(v4.get("dhcp")), "ip": v4.get("ip"),
-                    "prefix": v4.get("prefix"), "gateway": v4.get("gateway"), "dns": v4.get("dns") or []})
-    na = st.get("network_advanced") or {}
-    ro = st.get("router") or {}
-    return {"adapters": ads, "routes": len(na.get("routing_table") or []) + len(ro.get("routes") or []),
-            "firewall_rules": len(na.get("firewall_rules") or []), "nat": len(ro.get("nat") or []),
-            "forwarding_on": sum(1 for f in ro.get("forwarding") or [] if str(f.get("forwarding")).lower() == "enabled")}
+                    "prefix": v4.get("prefix"), "gateway": v4.get("gateway"), "dns": _l(v4.get("dns"))})
+    na, ro = _d(st.get("network_advanced")), _d(st.get("router"))
+    return {"adapters": ads, "routes": len(_l(na.get("routing_table"))) + len(_l(ro.get("routes"))),
+            "firewall_rules": len(_l(na.get("firewall_rules"))), "nat": len(_l(ro.get("nat"))),
+            "forwarding_on": sum(1 for f in _l(ro.get("forwarding"))
+                                 if isinstance(f, dict) and str(f.get("forwarding")).lower() == "enabled")}
 
 
 def profile_out(p, full=False):
-    st = _loads(p.get("state"), {}) or {}
+    st = _d(_loads(p.get("state"), {}))
     out = {"id": p["id"], "name": p["name"], "description": p.get("description") or "", "source": p["source"],
-           "host": p.get("host"), "components": _loads(p.get("components"), []) or [],
+           "host": p.get("host"), "components": _l(_loads(p.get("components"), [])),
            "created_at": p.get("created_at"), "updated_at": p.get("updated_at"), "summary": summarize(st)}
     if full:
         out["state"] = st
@@ -280,14 +322,23 @@ def get_router(rid):
         return dict(r) if r else None
 
 
+def _name_clash(conn, user_id, name, except_id=0):
+    if conn.execute("SELECT 1 FROM routers WHERE user_id=? AND name=? COLLATE NOCASE AND id<>?",
+                    (user_id, name, except_id)).fetchone():
+        raise InputError(f"Đã có thiết bị tên '{name}'")
+
+
 def create_router(user_id, d, secret):
     with database.get_db() as conn:
-        if conn.execute("SELECT 1 FROM routers WHERE user_id=? AND name=? COLLATE NOCASE", (user_id, d["name"])).fetchone():
-            raise InputError(f"Đã có thiết bị tên '{d['name']}'")
-        cur = conn.execute(
-            "INSERT INTO routers (user_id, name, vendor, host, port, username, password_sealed, created_at)"
-            " VALUES (?, ?, 'mikrotik', ?, ?, ?, ?, ?)",
-            (user_id, d["name"], d["host"], d["port"], d["username"], seal(d["password"], secret), database.now_iso()))
+        _name_clash(conn, user_id, d["name"])
+        try:
+            cur = conn.execute(
+                "INSERT INTO routers (user_id, name, vendor, host, port, username, password_sealed, created_at)"
+                " VALUES (?, ?, 'mikrotik', ?, ?, ?, ?, ?)",
+                (user_id, d["name"], d["host"], d["port"], d["username"], seal(d["password"], secret),
+                 database.now_iso()))
+        except sqlite3.IntegrityError:  # hai yeu cau cung ten cung luc
+            raise InputError(f"Đã có thiết bị tên '{d['name']}'") from None
         return cur.lastrowid
 
 
@@ -299,13 +350,18 @@ def update_router(rid, d, secret):
     if d.get("password"):
         sets["password_sealed"] = seal(d["password"], secret)
     with database.get_db() as conn:
-        conn.execute(f"UPDATE routers SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), rid))
+        _name_clash(conn, r["user_id"], d["name"], rid)
+        try:
+            conn.execute(f"UPDATE routers SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), rid))
+        except sqlite3.IntegrityError:
+            raise InputError(f"Đã có thiết bị tên '{d['name']}'") from None
 
 
 def set_router_seen(rid, info):
     """Lan ket noi thanh cong: luu thong tin + khoa SSH (lan dau)."""
-    info = dict(info or {})
+    info = dict(info) if isinstance(info, dict) else {}
     hk = info.pop("host_key", None)
+    hk = hk if isinstance(hk, str) and len(hk) <= 4096 else None
     with database.get_db() as conn:
         conn.execute("UPDATE routers SET info=?, host_key=COALESCE(host_key, ?) WHERE id=?",
                      (json.dumps(info, ensure_ascii=False), hk, rid))
@@ -338,11 +394,14 @@ def _write_new(path, data):
 
 
 def save_router_backup(user_id, rid, payload):
-    info = payload.get("info") or {}
+    info = _d(payload.get("info"))
     rsc = str(payload.get("rsc") or "")
     if not rsc.strip():
         raise InputError("Agent không gửi nội dung cấu hình router")
-    binary = base64.b64decode(payload.get("binary_b64") or "") if payload.get("binary_b64") else b""
+    try:
+        binary = base64.b64decode(payload["binary_b64"], validate=True) if payload.get("binary_b64") else b""
+    except (TypeError, ValueError):
+        raise InputError("File .backup nhận được không đúng định dạng base64") from None
     rsc_b = rsc.encode("utf-8")
     if payload.get("rsc_sha256") and hashlib.sha256(rsc_b).hexdigest() != payload["rsc_sha256"]:
         raise InputError("Cấu hình router nhận được bị hỏng (sai SHA-256)")
@@ -358,7 +417,7 @@ def save_router_backup(user_id, rid, payload):
         cur = conn.execute(
             "INSERT INTO router_backups (router_id, user_id, identity, version, rsc_file, rsc_size, rsc_sha256,"
             " bin_file, bin_size, bin_sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (rid, user_id, info.get("identity"), info.get("version"), base + ".rsc", len(rsc_b),
+            (rid, user_id, _short(info.get("identity")), _short(info.get("version")), base + ".rsc", len(rsc_b),
              hashlib.sha256(rsc_b).hexdigest(), (base + ".backup") if binary else None, len(binary),
              hashlib.sha256(binary).hexdigest() if binary else None, database.now_iso()))
         bid = cur.lastrowid

@@ -162,12 +162,18 @@ SQL_DATABASES = []  # rong = tu dong tim
 # ===== LOAI TRU =====
 # Mau glob, so khop khong phan biet hoa thuong voi TEN (khong phai ca duong dan).
 # Ban cu so khop CHUOI CON nen "AC" loai nham moi file co chu "ac" (contract.docx...).
+# Bo qua O MOI NOI: ten rieng cua he thong / cong cu lap trinh (tao lai duoc), khong phai ten nguoi dung tu dat.
+# ".git" KHONG con bi bo qua: lich su ma nguon la du lieu that.
 EXCLUDE_DIRS = [
-    "__pycache__", ".git", "node_modules", ".venv", "venv",
+    "__pycache__", "node_modules", ".venv", "venv", ".vs",
     "$Recycle.Bin", "System Volume Information", "Windows.old", "MSOCache",
-    "Temp", "Tmp", "INetCache", "INetCookies", "Temporary Internet Files",
-    "CryptnetUrlCache", "PackageCache", "Cache", "CachedData", "Code Cache", "GPUCache",
-    "Packages", "LocalState", "CrashDumps", "SquirrelTemp", "npm-cache", "pip", ".vs", "WER",
+    "INetCache", "INetCookies", "Temporary Internet Files", "CryptnetUrlCache", "Code Cache", "GPUCache",
+    "SquirrelTemp", "npm-cache",
+]
+# Ten bo nho dem chung chung: chi bo qua BEN TRONG AppData. Ngoai AppData, thu muc cung ten cua nguoi dung
+# (vd D:\KeToan\Temp, E:\Kho\Packages) van duoc sao luu.
+EXCLUDE_APPDATA_DIRS = [
+    "Temp", "Tmp", "Cache", "CachedData", "PackageCache", "Packages", "LocalState", "pip", "CrashDumps", "WER",
 ]
 EXCLUDE_FILES = [
     "*.tmp", "*.temp", "~$*", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
@@ -175,8 +181,6 @@ EXCLUDE_FILES = [
     "*.etl", "*.evtx", "*.blf", "*.regtrans-ms", "*.LOG1", "*.LOG2",
     "NTUSER.DAT*", "UsrClass.dat*",
 ]
-# Gop chung (tuong thich code cu dung config.EXCLUDE_PATTERNS)
-EXCLUDE_PATTERNS = EXCLUDE_DIRS + EXCLUDE_FILES
 
 
 def exclude_abs_paths():

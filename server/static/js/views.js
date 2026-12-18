@@ -428,6 +428,18 @@ export function jobsView(ctx) {
               try { await api(`/api/ui/jobs/${j.id}/cancel`, { method: "POST" }); load(); ctx.refresh(); }
               catch (err) { toast(err.message, "err"); }
             } }, icon("stop", "ico-sm"), j.status === "pending" ? "Huỷ" : "Dừng");
+        } else if (j.type === "backup" && (j.status === "failed" || j.status === "cancelled")) {
+          const gate = (j.message || "").includes("BẤT THƯỜNG");
+          action = h("button", { class: `btn btn-sm${gate ? " btn-danger" : ""}`, type: "button",
+            onclick: async (e) => {
+              if (gate && !(await confirmDialog({ title: "Bỏ qua cổng chặn bất thường", danger: true,
+                message: `Chạy lại #${j.id} và KHÔNG chặn lần này?`, confirmLabel: "Bỏ qua và sao lưu",
+                items: ["Chỉ làm khi đã kiểm tra: thay đổi hàng loạt là có chủ đích, không phải mã độc tống tiền",
+                  "Các bản sao lưu cũ vẫn còn nguyên", "Việc bỏ qua được ghi vào Cảnh báo & sự kiện"] }))) return;
+              busy(e.currentTarget, true, "Đang tạo…");
+              try { await api(`/api/ui/jobs/${j.id}/retry`, { method: "POST", body: { force: gate } }); load(); ctx.refresh(); }
+              catch (err) { toast(err.message, "err"); busy(e.currentTarget, false); }
+            } }, icon(gate ? "alert" : "refresh", "ico-sm"), gate ? "Bỏ qua cổng chặn" : "Chạy lại");
         }
         return h("tr", {},
           h("td", { class: "num subtle" }, String(j.id)),

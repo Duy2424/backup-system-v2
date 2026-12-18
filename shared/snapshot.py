@@ -2,10 +2,34 @@
 import fnmatch
 import hashlib
 import os
+import re
+import stat as _stat
 from datetime import datetime
 
 HASH_BUF = 1024 * 1024
 _IS_WINDOWS = os.name == "nt"
+# symlink / junction / mount point: khong bao gio di vao (vong lap, o dia khac, du lieu ngoai thu muc nguon).
+# Thu muc OneDrive (reparse tag cloud) van duoc quet binh thuong.
+_LINK_TAGS = {getattr(_stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003), getattr(_stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C)}
+
+
+def is_link(entry):
+    """DirEntry la symlink hoac junction NTFS (Python 3.11: is_symlink() = False voi junction)."""
+    if entry.is_symlink():
+        return True
+    try:
+        return getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0) in _LINK_TAGS
+    except OSError:
+        return False
+
+
+def is_link_path(path):
+    """Nhu is_link nhung theo duong dan."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return _stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in _LINK_TAGS
 
 
 def long_path(p):
@@ -31,20 +55,32 @@ def strip_long(p):
 class ExcludeMatcher:
     """So khop glob khong phan biet hoa thuong theo TEN file/thu muc (khong phai chuoi con)."""
 
-    def __init__(self, dir_patterns=(), file_patterns=(), abs_paths=()):
+    def __init__(self, dir_patterns=(), file_patterns=(), abs_paths=(), appdata_dir_patterns=()):
         self.dirs = [p.lower() for p in dir_patterns]
         self.files = [p.lower() for p in file_patterns]
         self.abs = {os.path.normcase(os.path.abspath(p)) for p in abs_paths}
+        self.appdata_dirs = [p.lower() for p in appdata_dir_patterns]
 
     @classmethod
     def from_config(cls, config):
-        return cls(config.EXCLUDE_DIRS, config.EXCLUDE_FILES, config.exclude_abs_paths())
+        return cls(config.EXCLUDE_DIRS, config.EXCLUDE_FILES, config.exclude_abs_paths(),
+                   getattr(config, "EXCLUDE_APPDATA_DIRS", ()))
 
-    def skip_dir(self, name, path=None):
+    def skip_dir(self, name, path=None, rel=None):
+        """rel = "<ten goc>/.../<name>": duong dan cua thu muc trong phan duoc chon sao luu."""
         n = name.lower()
         if any(fnmatch.fnmatchcase(n, p) for p in self.dirs):
             return True
-        return path is not None and os.path.normcase(strip_long(path)) in self.abs
+        if path is not None and os.path.normcase(strip_long(path)) in self.abs:
+            return True
+        # ten bo nho dem chung chung (Temp, Cache, Packages...): chi bo qua khi nam trong mot thu muc AppData THUOC
+        # phan duoc chon sao luu - khong xet noi dat nguon (TEMP cua Windows cung nam trong AppData)
+        if rel and self.appdata_dirs and any(fnmatch.fnmatchcase(n, p) for p in self.appdata_dirs):
+            parts = rel.lower().split("/")[:-1]
+            if parts:
+                parts[0] = re.sub(r"~\d+$", "", parts[0])  # goc trung ten duoc dat "AppData~2"
+            return "appdata" in parts
+        return False
 
     def skip_file(self, name):
         n = name.lower()
@@ -92,7 +128,7 @@ def scan_files(paths, matcher=None, on_error=None):
             for e in entries:
                 try:
                     if e.is_dir(follow_symlinks=False):
-                        if not matcher.skip_dir(e.name, e.path):
+                        if not is_link(e) and not matcher.skip_dir(e.name, e.path, f"{rel_d}/{e.name}"):
                             subdirs.append((e.path, f"{rel_d}/{e.name}"))
                     elif e.is_file(follow_symlinks=False):
                         if not matcher.skip_file(e.name):

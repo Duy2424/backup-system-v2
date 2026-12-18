@@ -134,12 +134,6 @@ class Api:
         self.csrf, self.session_info = d.get("csrf", ""), d
         return d
 
-    def resume(self):
-        """Phien cu con han (vd sau khi mang chap chon) -> lay lai CSRF."""
-        d = self.get("/api/ui/session")
-        self.csrf, self.session_info = d.get("csrf", ""), d
-        return d
-
     def logout(self):
         try:
             self.post("/api/ui/logout")

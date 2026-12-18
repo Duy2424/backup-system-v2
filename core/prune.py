@@ -3,6 +3,9 @@ Don kho theo chinh sach giu ban (mac dinh 24 gio / 7 ngay / 4 tuan / 3 thang).
 
 Chay tren may giu kho, khi API kho dang dung. Thu tu: chep blob con dung sang pack moi -> xoa snapshot het han
 -> xoa pack thua -> dung lai index va kiem tra snapshot con giu. Dung giua chung chi de lai pack mo coi.
+
+Khoa doc quyen (core/locks.py): tu choi neu dich vu API kho dang chay hoac co ban sao luu dang ghi thang vao thu
+muc kho; trong luc don, ban sao luu moi bi tu choi. Ke hoach lap truoc khi khoa duoc kiem tra lai truoc khi xoa.
 """
 import os
 from dataclasses import dataclass, field
@@ -10,6 +13,7 @@ from datetime import datetime
 
 from core import packer
 from core.errors import IntegrityError, RepoError
+from core.locks import RepoLock
 from core.repo_local import LocalRepo
 
 POLICY_DEFAULT = {"hourly": 24, "daily": 7, "weekly": 4, "monthly": 3}
@@ -75,6 +79,7 @@ class PrunePlan:
     repack: dict = field(default_factory=dict)  # pack -> [chunk id con dung]
     bytes_free: int = 0
     bytes_repack: int = 0
+    snapshots: frozenset = frozenset()  # snapshot co trong kho luc lap ke hoach
 
 
 def plan_prune(repo, policy=None, repack_threshold=0.3):
@@ -82,13 +87,21 @@ def plan_prune(repo, policy=None, repack_threshold=0.3):
         raise RepoError("Dọn kho chỉ chạy cục bộ trên máy giữ kho (--repo là thư mục), không qua API")
     snaps = repo.list_snapshots()
     keep, forget = select_keep(snaps, policy)
-    used = set()
+    used, unreadable = set(), []
     for sid in keep:
         try:
             used.update(h for e in repo.load_snapshot(sid)["tree"] for h in e.get("chunks", ()))
-        except (IntegrityError, RepoError, ValueError):
-            pass
-    plan = PrunePlan(keep, forget)
+        except (IntegrityError, RepoError, ValueError) as e:
+            unreadable.append(f"{sid[:12]}: {e}")
+    if unreadable:
+        # snapshot duoc giu nhung khong biet no can mau nao (vd ban phan mem moi hon ghi): don luc nay se xoa /
+        # gom lai pack cua no = mat ban sao luu hop le. Dung han, khong doan.
+        raise RepoError(
+            f"Dừng dọn kho: không đọc được {len(unreadable)} snapshot ({'; '.join(unreadable[:3])}) nên không biết "
+            "chúng cần mẩu dữ liệu nào - dọn lúc này có thể xoá dữ liệu của chúng. Snapshot phiên bản mới hơn: nâng "
+            "cấp phần mềm trên máy giữ kho rồi dọn lại. Snapshot hỏng thật (lệnh check báo lỗi): chuyển file "
+            "snapshots/<id> ra khỏi kho rồi chạy lại.")
+    plan = PrunePlan(keep, forget, snapshots=frozenset(s["id"] for s in snaps))
     be = repo.backend
     for pid in be.list_packs():
         path = be._pack_path(pid)
@@ -110,15 +123,13 @@ def run_prune(repo, plan, log=print):
     if not isinstance(be, AdminLocalRepo):
         be = AdminLocalRepo(be.root)
         repo.backend = be
-    lock = be.root / "locks" / "prune.lock"
-    lock.parent.mkdir(exist_ok=True)
+    lock = RepoLock(be.root, exclusive=True).acquire()
     try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        raise RepoError(f"Đang có tiến trình dọn kho khác ({lock}) - nếu chắc chắn không có, xoá file này") from None
-    os.close(fd)
-    before = sum(be._pack_path(p).stat().st_size for p in be.list_packs())
-    try:
+        now = frozenset(s["id"] for s in be.list_snapshots())
+        if plan.snapshots and now != plan.snapshots:
+            raise RepoError("Kho đã có snapshot mới từ lúc lập kế hoạch dọn - chạy lại lệnh dọn kho")
+        be._index = None
+        before = sum(be._pack_path(p).stat().st_size for p in be.list_packs())
         # 1. chep blob con dung sang pack moi (khong giai ma: blob giu nguyen, index ma hoa lai)
         for pid, live in plan.repack.items():
             data = be.get_pack(pid)
@@ -142,12 +153,12 @@ def run_prune(repo, plan, log=print):
         for pid in plan.delete_packs + list(plan.repack):
             be.delete_pack(pid)
         log(f"Xoá {len(plan.delete_packs) + len(plan.repack)} pack")
-        # 4. kiem tra lai
+        # 4. kiem tra lai (van giu khoa doc quyen: dung ban kiem tra khong lay khoa dung chung)
         be._index = None
-        rep = repo.check(read_data=False)
+        rep = repo._check(read_data=False, progress=None)
         if rep["errors"]:
             raise IntegrityError("SAU KHI DỌN KHO CÓ LỖI - dừng mọi thao tác, kiểm tra ngay: " + "; ".join(rep["errors"][:5]))
     finally:
-        os.remove(lock)
+        lock.release()
     after = sum(be._pack_path(p).stat().st_size for p in be.list_packs())
     return before - after

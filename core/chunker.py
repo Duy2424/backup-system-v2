@@ -4,12 +4,9 @@ Cat mau FastCDC dang stream.
 Diem cat chi phu thuoc toi da max_size byte tinh tu dau mau, nen giu bo dem >= max_size
 la cho ket qua giong het cat ca file mot lan.
 """
-import os
 from dataclasses import asdict, dataclass
 
 from fastcdc import fastcdc as _fastcdc
-
-from shared.snapshot import long_path
 
 ALGORITHM = "fastcdc-1.7.0"
 KiB, MiB = 1024, 1024 * 1024
@@ -74,11 +71,6 @@ def iter_chunks(f, params=ChunkerParams(), read_size=None, size_hint=None):
         del buf[:consumed]
         if eof and not buf:
             return
-
-
-def chunk_file(path, params=ChunkerParams()):
-    with open(long_path(path), "rb", buffering=0) as f:
-        yield from iter_chunks(f, params, size_hint=os.fstat(f.fileno()).st_size)
 
 
 def chunk_bytes(data, params=ChunkerParams()):

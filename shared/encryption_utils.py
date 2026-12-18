@@ -9,7 +9,6 @@ import os
 import struct
 
 from cryptography.exceptions import InvalidTag
-from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -232,12 +231,3 @@ def encrypt_file_legacy(in_path, out_path, key_str):
                 chunk += b"\x00" * (16 - len(chunk) % 16)
             fout.write(enc.update(chunk))
         fout.write(enc.finalize())
-
-
-def encrypt_bytes(data, key_str):
-    """Ma hoa du lieu nho (Fernet)."""
-    return Fernet(key_str.encode() if isinstance(key_str, str) else key_str).encrypt(data)
-
-
-def decrypt_bytes(data, key_str):
-    return Fernet(key_str.encode() if isinstance(key_str, str) else key_str).decrypt(data)

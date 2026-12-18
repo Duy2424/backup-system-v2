@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from werkzeug.serving import make_server
 
-from bench import make_dataset
+from tests import dataset
 from core.errors import IntegrityError, NotFound, RepoError
 from core.repo_http import HttpRepo
 from core.repository import Repository, init_repo
@@ -50,7 +50,7 @@ def stub(tmp_path):
 @pytest.fixture(scope="module")
 def data(tmp_path_factory):
     root = tmp_path_factory.mktemp("d") / "du_lieu"
-    make_dataset.generate(root, "6MB", seed=31)
+    dataset.generate(root, "6MB", seed=31)
     return root
 
 
@@ -172,3 +172,33 @@ def test_mtls_bat_buoc_chung_chi_client(stub, pki, tmp_path):
     repo.backup([str(src)])
     repo.restore(repo.resolve("latest"), tmp_path / "ra")
     assert (tmp_path / "ra" / "nho" / "a.txt").read_text(encoding="utf-8") == "qua mTLS"
+
+
+def test_proxy_bo_qua_range_hoac_tra_html(stub, data, tmp_path):
+    """Proxy dung truoc kho bo header Range (tra ca pack, 200): khoi phuc van dung. Proxy / captive portal tra trang
+    HTML 200: bao RepoError ro rang, khong ValueError / KeyError lot ra."""
+    import requests
+    s = stub()
+    c = http(s.url)
+    real = c.s.request
+
+    def no_range(method, url, headers=None, **kw):
+        return real(method, url, headers={k: v for k, v in (headers or {}).items() if k.lower() != "range"}, **kw)
+    c.s.request = no_range
+    sid = init_repo(c, PASSWORD, scrypt=FAST_SCRYPT).backup([str(data)])["snapshot_id"]
+    out = tmp_path / "out"
+    Repository.open(c, PASSWORD).restore(sid, str(out))
+    assert file_hashes(out / data.name) == file_hashes(data)
+    assert Repository.open(c, PASSWORD).check(read_data=True)["errors"] == []
+
+    def portal(method, url, **kw):
+        r = requests.Response()
+        r.status_code, r._content, r.url = 200, b"<html>Dang nhap Wi-Fi</html>", url
+        r.request = requests.Request(method, url).prepare()
+        return r
+    h = http(s.url)
+    h.s.request = portal
+    for call in (h.list_snapshots, h.list_keys, h.list_packs, lambda: h.missing_chunks(["a" * 64]),
+                 lambda: h.locate_chunks(["a" * 64])):
+        with pytest.raises(RepoError, match="không phải JSON"):
+            call()

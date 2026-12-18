@@ -1,4 +1,5 @@
 """Giao dien chung cua kho (LocalRepo va client HTTP). ID la hex 64 ky tu; khong co ham xoa, put_* khong ghi de."""
+import contextlib
 from abc import ABC, abstractmethod
 
 
@@ -63,3 +64,8 @@ class Backend(ABC):
 
     def describe(self):
         return self.__class__.__name__
+
+    def shared_lock(self):
+        """Held for a whole backup / restore / check. Folder repos register a shared lock (prune refuses to run under
+        it); over HTTP the kho server holds one for its whole lifetime, so the client has nothing to do."""
+        return contextlib.nullcontext()

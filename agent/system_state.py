@@ -347,15 +347,15 @@ def restore_system_state(state):
         steps.append(("firewall", restore_firewall_state, state["firewall"]))
     if "defender" in state:
         steps.append(("defender", restore_defender_state, state["defender"]))
+    if state.get("network_advanced"):
+        steps.append(("mạng nâng cao", network_advanced.restore_network_advanced, state["network_advanced"]))
+    if any(k in state for k in router_win.COMPONENTS):
+        steps.append(("router Windows", router_win.restore, state))
     for label, fn, arg in steps:
         try:
             fn(arg)
         except Exception as e:  # noqa: BLE001 - mot muc loi khong chan cac muc khac
             log.error("Khoi phuc %s loi: %s", label, e)
-    if state.get("network_advanced"):
-        network_advanced.restore_network_advanced(state["network_advanced"])
-    if any(k in state for k in router_win.COMPONENTS):
-        router_win.restore(state)
 
 
 def compare_system_state(backup_state, current_state):

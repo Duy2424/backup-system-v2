@@ -153,13 +153,6 @@ def _drop_cached(conn):
             pass
 
 
-def close_thread_db():
-    """Dong ket noi cua luong hien tai (test / truoc khi xoa file CSDL)."""
-    conn = getattr(_tls, "conn", None)
-    if conn is not None:
-        _drop_cached(conn)
-
-
 def _columns(conn, table):
     return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
 

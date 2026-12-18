@@ -7,15 +7,19 @@ dung lai tu footer cua tung pack, khong can khoa.
 import hashlib
 import os
 import secrets
+import threading
 from datetime import datetime
 from pathlib import Path
 
 from core import packer
 from core.backend import Backend
+from core.crypto import check_key_file
 from core.errors import IntegrityError, NotFound, RepoError
+from core.locks import RepoLock
 
 SNAP_MAGIC = b"BSV2SN\x01"
 MAX_SNAPSHOT = 256 * 1024 * 1024
+MAX_KEYS = 64
 
 
 def _check_id(i, what="id"):
@@ -28,6 +32,7 @@ class LocalRepo(Backend):
     def __init__(self, root):
         self.root = Path(root)
         self._index = None  # chunk_id hex -> pack_id hex
+        self._index_lock = threading.Lock()  # first build happens once even when many requests arrive together
 
     def describe(self):
         return str(self.root)
@@ -78,6 +83,11 @@ class LocalRepo(Backend):
             raise NotFound(f"Không có kho tại {self.root} (chưa init?)") from None
 
     def put_config(self, data):
+        from core.repoconfig import parse_config
+        try:
+            parse_config(data, allow_newer=True)  # khong luu rac lam config (config ghi mot lan, khong sua duoc)
+        except RepoError as e:
+            raise IntegrityError(str(e)) from None
         p = self.root / "config"
         if self._write_once(p, data):
             return "created"
@@ -99,7 +109,15 @@ class LocalRepo(Backend):
         _check_id(key_id, "key_id")
         if hashlib.sha256(data).hexdigest() != key_id:
             raise IntegrityError("key_id không khớp SHA-256 nội dung")
-        return "created" if self._write_once(self.root / "keys" / key_id, data) else "exists"
+        try:
+            check_key_file(data)  # khong luu rac lam key file
+        except RepoError as e:
+            raise IntegrityError(str(e)) from None
+        path = self.root / "keys" / key_id
+        if not path.exists() and len(self.list_keys()) >= MAX_KEYS:
+            # moi lan mo kho thu tung key file (scrypt): khong de ai them hang nghin file lam cham moi may
+            raise RepoError(f"Kho đã có {MAX_KEYS} key file - xoá bớt mật khẩu cũ trước khi thêm")
+        return "created" if self._write_once(path, data) else "exists"
 
     # --- pack / index
     def list_packs(self):
@@ -120,16 +138,23 @@ class LocalRepo(Backend):
         return [table[i:i + packer.ID_LEN].hex() for i in range(0, len(table), packer.ID_LEN)]
 
     def _load_index(self):
-        if self._index is None:
-            idx = {}
-            for pid in self.list_packs():
-                try:
-                    for cid in self._ids_of_pack(self._pack_path(pid)):
-                        idx.setdefault(cid, pid)
-                except (OSError, IntegrityError):
-                    continue  # pack hong: check se bao, khong tinh mau cua no
-            self._index = idx
-        return self._index
+        idx = self._index
+        if idx is None:
+            with self._index_lock:
+                idx = self._index
+                if idx is None:
+                    idx = {}
+                    for pid in self.list_packs():
+                        try:
+                            for cid in self._ids_of_pack(self._pack_path(pid)):
+                                idx.setdefault(cid, pid)
+                        except (OSError, IntegrityError):
+                            continue  # pack hong: check se bao, khong tinh mau cua no
+                    self._index = idx
+        return idx
+
+    def shared_lock(self):
+        return RepoLock(self.root, best_effort=True)
 
     def missing_chunks(self, ids):
         idx = self._load_index()

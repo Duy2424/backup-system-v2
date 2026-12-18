@@ -70,12 +70,15 @@ def test_doc_duoc_dinh_dang_cu_cbc(tmp_path):
 
 def test_bo_loc_khong_con_khop_chuoi_con(tmp_path):
     for rel in ["contract.docx", "backup.txt", "answer.txt", "Thumbs.db", "~$baocao.docx", "x.tmp",
-                "__pycache__/a.pyc", "Temp/b.txt", "ok/Báo cáo.docx"]:
+                "__pycache__/a.pyc", "Temp/b.txt", "ok/Báo cáo.docx", ".git/HEAD", "AppData/Local/Temp/c.txt",
+                "AppData/Local/Packages/p.dat", "KhoHang/Packages/don.xlsx"]:
         p = tmp_path / "d" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x")
     got = {rel for rel, _, _ in scan_files([str(tmp_path / "d")], ExcludeMatcher.from_config(config))}
-    assert got == {"d/contract.docx", "d/backup.txt", "d/answer.txt", "d/ok/Báo cáo.docx"}
+    # ten bo nho dem chung (Temp, Packages) chi bi bo qua trong AppData; thu muc cung ten cua nguoi dung van sao luu
+    assert got == {"d/contract.docx", "d/backup.txt", "d/answer.txt", "d/ok/Báo cáo.docx", "d/Temp/b.txt",
+                   "d/.git/HEAD", "d/KhoHang/Packages/don.xlsx"}
 
 
 # --- backup / restore that
@@ -298,3 +301,15 @@ def test_lich_tinh_moc_ke_tiep():
     assert compute_next_run("daily", 24, "23:30", 0, now) == datetime(2026, 10, 14, 23, 30)
     assert compute_next_run("weekly", 24, "03:00", 0, now) == datetime(2026, 10, 19, 3, 0)
     assert compute_next_run("hourly", 6, None, 0, now) == datetime(2026, 10, 14, 16, 0)
+
+
+def test_bo_dem_dang_nhap_sai_khong_phinh_mai():
+    from server.server import LoginLimiter
+    lim = LoginLimiter(max_fails=2, lock_seconds=60)
+    lim.MAX_TRACKED = 100
+    lim.fail("10.0.0.1")
+    lim.fail("10.0.0.1")  # bi khoa
+    for i in range(1000):  # quet tu 1000 IP, moi IP sai 1 lan
+        lim.fail(f"192.168.{i // 256}.{i % 256}")
+    assert len(lim.state) <= 101
+    assert lim.blocked("10.0.0.1") > 0  # IP dang bi khoa van bi khoa

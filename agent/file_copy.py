@@ -11,7 +11,7 @@ import secrets
 import shutil
 from datetime import datetime
 
-from shared.snapshot import long_path, strip_long
+from shared.snapshot import is_link_path, long_path, strip_long
 
 log = logging.getLogger("agent.copy")
 
@@ -93,7 +93,8 @@ def _walk_files(root, errors):
 
     lp = long_path(root)
     for cur, dirs, files in os.walk(lp, onerror=onerror):
-        dirs.sort()
+        # junction / symlink: khong di vao (vong lap, du lieu ngoai thu muc nguon)
+        dirs[:] = sorted(d for d in dirs if not is_link_path(os.path.join(cur, d)))
         for n in sorted(files):
             p = os.path.join(cur, n)
             try:
@@ -105,16 +106,42 @@ def _walk_files(root, errors):
     return out
 
 
-def _copy_file(src, dst, on_bytes):
+def _copy_file(src, dst, on_bytes, atomic=False):
+    """atomic: ghi ra file tam canh dich roi moi thay the - bi ngat giua chung thi dich con nguyen ban cu."""
     os.makedirs(os.path.dirname(long_path(dst)), exist_ok=True)
-    with open(long_path(src), "rb") as fi, open(long_path(dst), "wb") as fo:
-        while True:
-            b = fi.read(COPY_BUF)
-            if not b:
-                break
-            fo.write(b)
-            on_bytes(len(b))
-    shutil.copystat(long_path(src), long_path(dst))
+    out = f"{dst}.bks-part-{secrets.token_hex(3)}" if atomic else dst
+    try:
+        with open(long_path(src), "rb") as fi, open(long_path(out), "wb") as fo:
+            while True:
+                b = fi.read(COPY_BUF)
+                if not b:
+                    break
+                fo.write(b)
+                on_bytes(len(b))
+        shutil.copystat(long_path(src), long_path(out))
+        if atomic:
+            _make_writable(dst)
+            os.replace(long_path(out), long_path(dst))
+    except BaseException:
+        if atomic:
+            try:
+                os.remove(long_path(out))
+            except OSError:
+                pass
+        raise
+
+
+def _make_writable(p):
+    try:
+        if os.path.exists(long_path(p)) and not os.access(long_path(p), os.W_OK):
+            os.chmod(long_path(p), 0o666)
+    except OSError:
+        pass
+
+
+def _vanished_or_locked(e):
+    """File bi xoa / doi ten sau khi liet ke, hoac dang bi khoa (32/33) / khong co quyen: bo qua file, khong dung job."""
+    return isinstance(e, (FileNotFoundError, PermissionError)) or getattr(e, "winerror", None) in (2, 3, 32, 33)
 
 
 class _Progress:
@@ -151,8 +178,14 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
     os.makedirs(long_path(os.path.dirname(items[0]["target"]) if items else dest), exist_ok=True)
     work = []
     for it in items:
-        files = _walk_files(it["source"], skipped) if it["kind"] == "folder" else \
-            [("", it["source"], os.path.getsize(it["source"]))]
+        if it["kind"] == "folder":
+            files = _walk_files(it["source"], skipped)
+        else:
+            try:
+                files = [("", it["source"], os.path.getsize(it["source"]))]
+            except OSError as e:  # file vua bi xoa sau khi lap ke hoach
+                skipped.append({"path": it["source"], "error": str(e)})
+                continue
         work.append((it, files))
     total = sum(sz for _, files in work for *_, sz in files)
     prog = _Progress(total, progress_cb, 2, 96)
@@ -163,7 +196,7 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
     for it, files in work:
         folder, name = os.path.split(it["target"])
         tmp = os.path.join(folder, f".{name}.bks-tmp-{secrets.token_hex(3)}")
-        copied, cbytes = 0, 0
+        copied, cbytes, old = 0, 0, None
         try:
             if it["kind"] == "folder":
                 os.makedirs(long_path(tmp), exist_ok=True)
@@ -171,20 +204,27 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
                     try:
                         _copy_file(src, os.path.join(tmp, rel), prog)
                     except OSError as e:
-                        if not isinstance(e, PermissionError) and getattr(e, "winerror", None) not in (32, 33):
-                            raise  # 32/33: file dang bi khoa
+                        if not _vanished_or_locked(e):
+                            raise
                         skipped.append({"path": src, "error": str(e)})
                         prog(size)
-                        # file khong doc duoc: giu ban cua lan truoc
-                        _keep_previous(it, rel, tmp)
+                        if not isinstance(e, FileNotFoundError):
+                            _keep_previous(it, rel, tmp)  # file dang khoa: giu ban cua lan truoc
                         continue
                     copied += 1
                     cbytes += size
             else:
-                _copy_file(it["source"], tmp, prog)
+                try:
+                    _copy_file(it["source"], tmp, prog)
+                except OSError as e:
+                    if not _vanished_or_locked(e):
+                        raise
+                    skipped.append({"path": it["source"], "error": str(e)})
+                    if os.path.exists(long_path(tmp)):
+                        os.remove(long_path(tmp))
+                    continue  # ban cu (neu co) giu nguyen
                 copied, cbytes = 1, files[0][2]
             # Thay the: doi ten ban cu sang ten tam -> dua ban moi vao -> xoa ban cu
-            old = None
             if os.path.lexists(it["target"]):
                 if it["kind"] == "file" and os.path.isfile(it["target"]):
                     os.replace(long_path(tmp), long_path(it["target"]))
@@ -194,17 +234,26 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
                     os.rename(long_path(tmp), long_path(it["target"]))
             else:
                 os.rename(long_path(tmp), long_path(it["target"]))
-            if old:
-                if os.path.isdir(old):
-                    _rmtree(old)
-                else:
-                    os.remove(long_path(old))
         except BaseException:
+            # da doi ten ban cu ma chua dua duoc ban moi vao: tra ban cu ve cho
+            if old and os.path.lexists(long_path(old)) and not os.path.lexists(long_path(it["target"])):
+                try:
+                    os.rename(long_path(old), long_path(it["target"]))
+                except OSError as e:
+                    log.error("Không trả lại được bản cũ %s -> %s: %s", old, it["target"], e)
             if os.path.isdir(long_path(tmp)):
                 _rmtree(tmp)
             elif os.path.exists(long_path(tmp)):
                 os.remove(long_path(tmp))
             raise
+        if old:  # ban moi da vao cho: xoa ban cu la don dep, loi thi chi ghi log
+            try:
+                if os.path.isdir(long_path(old)):
+                    _rmtree(old)
+                else:
+                    os.remove(long_path(old))
+            except OSError as e:
+                log.warning("Không xoá được bản cũ %s: %s", old, e)
         log.info("Chép %s -> %s (%d file)", it["source"], it["target"], copied)
         out.append({"source": it["source"], "kind": it["kind"], "target": it["target"],
                     "replaced": bool(it["existed"]), "files": copied, "bytes": cbytes})
@@ -271,11 +320,21 @@ def restore_copies(items, target_dir=None, delete_extra=False, dry_run=False, pr
         return summary
     todo = [p for p in plan if p[0] != "same"]
     prog = _Progress(sum(p[3] for p in todo), progress_cb, 5, 90)
-    for _, src, dst, _size in todo:
-        _copy_file(src, dst, prog)
+    errors = []
+    for _, src, dst, size in todo:
+        try:
+            _copy_file(src, dst, prog, atomic=True)  # ngat giua chung: file dich con nguyen ban cu
+        except OSError as e:  # 1 file loi (dang mo, het quyen...) khong dung ca lan khoi phuc
+            errors.append({"path": dst, "error": str(e)})
+            prog(size)
     for p in deletes:
         try:
+            _make_writable(p)
             os.remove(long_path(p))
         except OSError as e:
             log.warning("Không xoá được %s: %s", p, e)
+            summary.setdefault("delete_errors", []).append({"path": p, "error": str(e)})
+    if errors:
+        summary["errors"] = errors[:200]
+        summary["errors_count"] = len(errors)
     return summary

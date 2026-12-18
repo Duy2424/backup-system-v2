@@ -8,19 +8,18 @@ Danh tinh cua may agent: agent_uid (ngau nhien, sinh 1 lan) + agent_key (server 
   muon them lai may can ma dang ky moi.
 File danh tinh nam o INSTANCE_DIR\\agent_identity.json, Windows: chi Administrators + SYSTEM doc duoc.
 """
-import ctypes
 import hashlib
 import json
 import logging
 import os
 import platform
 import re
-import subprocess
 import uuid
 
 import requests
 
 from shared import config
+from shared.fsacl import is_elevated, restrict_to_owner
 
 log = logging.getLogger("agent.identity")
 ENV_CODE = "BACKUP_AGENT_TOKEN"
@@ -96,53 +95,11 @@ def identity_path():
     return config.AGENT_IDENTITY_FILE or os.path.join(config.INSTANCE_DIR, "agent_identity.json")
 
 
-def is_elevated():
-    if not config.IS_WINDOWS:
-        return hasattr(os, "geteuid") and os.geteuid() == 0
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except (AttributeError, OSError):
-        return False
-
-
 def os_name():
     try:
         return f"{platform.system()} {platform.release()} ({platform.version()})"[:120]
     except Exception:  # noqa: BLE001
         return platform.platform()[:120]
-
-
-def _current_sid():
-    """SID cua tai khoan dang chay agent (vd khi chay tay khong nang quyen). Khong lay duoc -> None."""
-    try:
-        out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=10,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-        sid = out.strip().rsplit(",", 1)[-1].strip().strip('"')
-        return sid if sid.startswith("S-1-") else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def _restrict(path):
-    """Chi Administrators + SYSTEM (+ chinh tai khoan dang chay, neu khong nang quyen) doc duoc file khoa.
-    Admin chay khong nang quyen (UAC) thi nhom Administrators chi o dang deny-only -> phai cap rieng cho
-    tai khoan do, neu khong agent ghi duoc nhung doc lai khong duoc. Loi -> bo qua (van chay)."""
-    if not config.IS_WINDOWS:
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-        return
-    grants = ["*S-1-5-32-544:F", "*S-1-5-18:F"]
-    if not is_elevated():
-        sid = _current_sid()
-        if sid and sid != "S-1-5-18":
-            grants.append(f"*{sid}:F")
-    try:
-        subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", *grants],
-                       capture_output=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        pass
 
 
 class Identity:
@@ -184,7 +141,7 @@ class Identity:
                        "server_url": self.server, "enrolled_with": self.enrolled_with, "hostname": platform.node()},
                       f, indent=2)
         os.replace(tmp, self.path)
-        _restrict(self.path)
+        restrict_to_owner(self.path)
 
     @property
     def enrolled(self):
@@ -195,11 +152,6 @@ class Identity:
         if self.enrolled:
             return {"X-Agent-Id": self.agent_uid, "X-Agent-Key": self.agent_key}
         return {}
-
-    def forget_key(self):
-        self.agent_key = None
-        self.agent_id = None
-        self.save()
 
     def enroll(self, server_url, code, session=None, verify=True):
         """Dang ky may voi server bang ma dang ky. Loi -> EnrollError (thong bao tieng Viet; .retry=True: loi tam

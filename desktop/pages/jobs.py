@@ -172,7 +172,24 @@ class JobsPage(Page):
         if j.get("backup_id") and j["type"] == "backup" and j["status"] == "completed":
             self.dl.addWidget(button("Xem bản sao lưu", "archive",
                                      on_click=lambda: self.ctx.navigate("backups", select=j["backup_id"])))
+        if j["type"] == "backup" and j["status"] in ("failed", "cancelled"):
+            row = QHBoxLayout()
+            row.addWidget(button("Chạy lại", "refresh", on_click=lambda: self.retry(j, False)))
+            if "BẤT THƯỜNG" in (j.get("message") or ""):
+                row.addWidget(button("Bỏ qua cổng chặn lần này", "alert", "danger", on_click=lambda: self.retry(j, True)))
+            row.addStretch(1)
+            self.dl.addLayout(row)
         self.dl.addStretch(1)
+
+    def retry(self, j, force):
+        if force and not confirm(
+                self, "Bỏ qua cổng chặn bất thường", f"Chạy lại #{j['id']} và KHÔNG chặn lần này?",
+                ["Chỉ làm khi đã kiểm tra: thay đổi hàng loạt là có chủ đích, không phải mã độc tống tiền",
+                 "Bản sao lưu mới chứa đúng trạng thái hiện tại của file; các bản cũ vẫn còn nguyên",
+                 "Việc bỏ qua được ghi vào Cảnh báo & sự kiện"], "Bỏ qua và sao lưu", danger=True):
+            return
+        self.act(lambda: self.api.post(f"/api/ui/jobs/{j['id']}/retry", {"force": force}), lambda _r: self.refresh(),
+                 ok_msg="Đã tạo tác vụ sao lưu mới")
 
     def cancel(self, j):
         if not confirm(self, "Huỷ tác vụ", f"Huỷ #{j['id']} {fmt.job_title(j)}?",

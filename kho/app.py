@@ -21,6 +21,7 @@ from werkzeug.exceptions import HTTPException
 
 from core import packer
 from core.errors import IntegrityError, NotFound, RepoError
+from core.locks import RepoLock
 from core.repo_local import MAX_SNAPSHOT, LocalRepo
 
 log = logging.getLogger("kho")
@@ -42,10 +43,13 @@ def _disk_full(e):
     return getattr(e, "errno", None) == errno.ENOSPC or getattr(e, "winerror", None) == 112
 
 
-def create_app(root, repo=None):
-    """root: thu muc kho (co the chua ton tai - init se tao). repo: LocalRepo co san (test)."""
+def create_app(root, repo=None, hold_lock=True):
+    """root: thu muc kho (co the chua ton tai - init se tao). repo: LocalRepo co san (test).
+    hold_lock: giu khoa dung chung cua kho suot doi tien trinh (app.config["kho_lock"]) - prune tu choi chay khi API kho
+    dang phuc vu, va API kho khong khoi dong duoc khi dang don kho (index trong bo nho khong bao gio cu)."""
     root = os.path.abspath(root)
     os.makedirs(root, exist_ok=True)
+    kho_lock = RepoLock(root).acquire() if hold_lock else None
     app = Flask(__name__)
     app.json.ensure_ascii = False
     app.config["MAX_CONTENT_LENGTH"] = MAX_SNAPSHOT + 1024 * 1024  # lon hon moi gioi han rieng ben duoi
@@ -54,7 +58,7 @@ def create_app(root, repo=None):
     state = {"started": _now(), "requests": 0, "packs_created": 0, "snapshots_created": 0, "bytes_in": 0,
              "rejected": 0, "last_write": None}
     cache = {"at": 0.0, "value": None}
-    app.config["kho_repo"], app.config["kho_state"] = repo, state
+    app.config["kho_repo"], app.config["kho_state"], app.config["kho_lock"] = repo, state, kho_lock
 
     # --- loi / log
     @app.errorhandler(HTTPException)

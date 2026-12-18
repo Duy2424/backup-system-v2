@@ -207,3 +207,23 @@ def test_lich_khoi_phuc_thu_hang_tuan(env):
     r = s.post(f"{env.url}/api/ui/schedules", json={"name": "SL", "schedule_type": "daily", "components": ["files"],
                                                    "paths": ["C:/Data"], "dest": "E:/Backup"})
     assert r.json()["schedule"]["job_type"] == "backup"
+
+
+def test_lich_moi_n_gio_khong_troi_theo_vong_quet(env):
+    """Vong quet 30 giay toi tre vai chuc giay: moc ke tiep van tinh tu moc da hen, khong troi dan."""
+    sid = scheduler.create_schedule(env.admin["id"], "Moi 4 gio", "hourly", 4, "02:00", 0, ["C:/x"], ["files"])
+    due = datetime(2026, 12, 1, 8, 0, 0)
+    with database.get_db() as conn:
+        conn.execute("UPDATE schedules SET next_run=? WHERE id=?", (due.isoformat(timespec="seconds"), sid))
+    for i in range(6):
+        late = due + timedelta(seconds=29)  # vong quet chay tre 29 giay
+        assert scheduler.check_due(now=late) == 1
+        nxt = datetime.fromisoformat(scheduler.get_schedule(sid)["next_run"])
+        assert nxt == due + timedelta(hours=4), (i, nxt)
+        for j in database.list_active_jobs(env.admin["id"]):
+            database.update_job(j["id"], status="completed")
+        due = nxt
+    # server tat 2 ngay: khong chay bu tung moc, tinh lai tu luc bat
+    back = due + timedelta(days=2, minutes=7)
+    assert scheduler.check_due(now=back) == 1
+    assert datetime.fromisoformat(scheduler.get_schedule(sid)["next_run"]) == back + timedelta(hours=4)

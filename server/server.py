@@ -34,6 +34,7 @@ import requests  # noqa: E402
 from flask import Flask, Response, g, jsonify, render_template, request, send_file, session, stream_with_context  # noqa: E402
 
 from shared import config, database  # noqa: E402
+from shared.fsacl import restrict_to_owner  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from server import agenthub, cloud, monitor, netinfo, netstore, notify, scheduler  # noqa: E402
 
@@ -198,6 +199,16 @@ def _body():
     return data
 
 
+def _json_obj():
+    """Body JSON tuy chon: khong co / khong doc duoc -> {}; JSON hop le nhung khong phai object -> 400 (khong 500)."""
+    data = request.get_json(silent=True)
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ApiError(400, "Dữ liệu gửi lên phải là JSON object", "bad_json")
+    return data
+
+
 def _int(value, default, lo, hi):
     """So nguyen tu query/JSON; sai kieu -> 400 thay vi loi 500."""
     try:
@@ -207,10 +218,27 @@ def _int(value, default, lo, hi):
 
 
 def _components(value):
-    comps = [c for c in (value or []) if c in config.BACKUP_COMPONENTS]
+    comps = _pick(value, config.BACKUP_COMPONENTS)
     if not comps:
         raise ApiError(400, "Chọn ít nhất một thành phần", "no_components")
     return comps
+
+
+def _pick(value, allowed):
+    """Danh sach ten chon trong `allowed` (JSON tu client): sai kieu -> rong; giu thu tu, bo trung."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    return list(dict.fromkeys(c for c in value if isinstance(c, str) and c in allowed))
+
+
+def _obj(value):
+    """Doi tuong JSON con do agent gui: sai kieu -> {} (ban sao luu van duoc ghi nhan)."""
+    return value if isinstance(value, dict) else {}
+
+
+def _strs(value, limit=1000, maxlen=4096):
+    """Danh sach chuoi do agent gui (duong dan, thanh phan): bo phan tu sai kieu."""
+    return [v[:maxlen] for v in value[:limit] if isinstance(v, str)] if isinstance(value, list) else []
 
 
 def _paths(value):
@@ -292,6 +320,7 @@ def user_dir(user_id):
 
 class LoginLimiter:
     """Sai mat khau 5 lan -> khoa IP 60 giay."""
+    MAX_TRACKED = 10_000  # quet tu rat nhieu IP: khong de bang dem phinh mai trong bo nho
 
     def __init__(self, max_fails=5, lock_seconds=60):
         self.max_fails, self.lock_seconds = max_fails, lock_seconds
@@ -304,6 +333,9 @@ class LoginLimiter:
 
     def fail(self, ip):
         with self.lock:
+            if len(self.state) >= self.MAX_TRACKED:  # bo cac IP khong con bi khoa (giu cac IP dang bi khoa)
+                now = time.time()
+                self.state = {k: v for k, v in self.state.items() if v[1] > now}
             fails, _ = self.state.get(ip, (0, 0))
             fails += 1
             until = time.time() + self.lock_seconds if fails >= self.max_fails else 0
@@ -338,14 +370,17 @@ def create_app(start_scheduler=False):
     touched_lock = threading.Lock()
 
     created_pw = database.init_db()
-    if created_pw:
+    if created_pw and config.ADMIN_PASSWORD and created_pw == config.ADMIN_PASSWORD:
+        log.warning("Tạo tài khoản quản trị lần đầu: admin (mật khẩu lấy từ BACKUP_ADMIN_PASSWORD)")
+    elif created_pw:
+        # mat khau ngau nhien: chi ghi ra file (chi chu so huu doc duoc) va man hinh console, KHONG vao file log
         pw_file = os.path.join(config.INSTANCE_DIR, "admin_password.txt")
+        os.makedirs(config.INSTANCE_DIR, exist_ok=True)
         with open(pw_file, "w", encoding="utf-8") as f:
             f.write(f"admin / {created_pw}\n")
-        log.warning("=" * 60)
-        log.warning("Tạo tài khoản quản trị lần đầu: admin / %s", created_pw)
-        log.warning("(đã lưu ở %s - đổi mật khẩu rồi xoá file này)", pw_file)
-        log.warning("=" * 60)
+        restrict_to_owner(pw_file)
+        log.warning("Tạo tài khoản quản trị lần đầu: admin - mật khẩu ở %s (đổi mật khẩu rồi xoá file này)", pw_file)
+        print(f"Mật khẩu admin lần đầu: {created_pw}", file=sys.stderr)
 
     # --- loi + header
     @app.errorhandler(ApiError)
@@ -693,9 +728,12 @@ def create_app(start_scheduler=False):
             except RuntimeError as e:  # may tat giua chung / het gio / kho cua may nay khong co ban nay -> may sau
                 errors.append(f"{name}: {e}")
                 continue
-            if (res or {}).get("error") == "not_found":
-                raise ApiError(404, res.get("message") or "Bản sao lưu không có thư mục này", "not_found")
-            return jsonify({**(res or {}), "agent_id": a["id"], "agent_name": name})
+            if not isinstance(res, dict):  # agent loi / khac phien ban: thu may sau
+                errors.append(f"{name}: trả lời không hợp lệ")
+                continue
+            if res.get("error") == "not_found":
+                raise ApiError(404, str(res.get("message") or "Bản sao lưu không có thư mục này"), "not_found")
+            return jsonify({**res, "agent_id": a["id"], "agent_name": name})
         raise ApiError(502, "Không mở được bản sao lưu: " + "; ".join(errors), "browse_failed")
 
     @app.get("/api/ui/jobs")
@@ -714,6 +752,24 @@ def create_app(start_scheduler=False):
         if not j or j["user_id"] != g.user["id"]:
             raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
         return jsonify({"job": job_out(j, _agent_names(g.user["id"]))})
+
+    @app.post("/api/ui/jobs/<int:job_id>/retry")
+    @ui_auth()
+    def ui_job_retry(job_id):
+        """Chay lai tac vu sao luu that bai / bi huy (cung nguon, noi luu, may). force=true: bo qua cong chan bat
+        thuong DUY NHAT lan nay - khi quan tri da kiem tra thay doi hang loat la co chu dich; ghi su kien ai bo qua."""
+        j = database.get_job(job_id)
+        if not j or j["user_id"] != g.user["id"]:
+            raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
+        if j["job_type"] != "backup" or j["status"] not in ("failed", "cancelled"):
+            raise ApiError(409, "Chỉ chạy lại được tác vụ sao lưu đã thất bại hoặc bị huỷ", "not_retryable")
+        params = {k: v for k, v in (_loads(j.get("params"), {}) or {}).items() if k != "force"}
+        if _json_obj().get("force") is True:
+            params["force"] = True
+            notify.notify("anomaly", f"Bỏ qua cổng chặn bất thường cho tác vụ #{job_id}",
+                          f"Bởi {g.user['username']}: chạy lại sao lưu không chặn lần này", "warn", g.user["id"],
+                          buttons=False)
+        return _new_job("backup", params, j.get("agent_id"))
 
     @app.post("/api/ui/jobs/<int:job_id>/cancel")
     @ui_auth()
@@ -815,9 +871,7 @@ def create_app(start_scheduler=False):
     def ui_enroll_token_create():
         """Tao ma dang ky may cho tai khoan dang dang nhap. hours: hieu luc (1..720, mac dinh 24); uses: so may dung
         duoc (1..1000, mac dinh 1); server_url: dia chi ghi vao cau hinh mau. Ma chi tra ve MOT lan."""
-        d = request.get_json(silent=True) or {}
-        if not isinstance(d, dict):
-            raise ApiError(400, "Dữ liệu gửi lên không hợp lệ (cần JSON)", "bad_json")
+        d = _json_obj()
         hours = _int(d.get("hours"), 24, 1, database.ENROLL_MAX_HOURS)
         uses = _int(d.get("uses"), 1, 1, database.ENROLL_MAX_USES)
         note = str(d.get("note") or "").strip()[:80] or None
@@ -884,13 +938,13 @@ def create_app(start_scheduler=False):
     @app.post("/api/ui/kho/verify")
     @ui_auth()
     def ui_kho_verify():
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         return _new_job("verify", {"sample": _int(d.get("sample") or 20, 20, 1, 500)}, _target_agent(d))
 
     @app.post("/api/ui/kho/check")
     @ui_auth()
     def ui_kho_check():
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         return _new_job("check", {"full": bool(d.get("full"))}, _target_agent(d))
 
     # --- lich
@@ -973,7 +1027,7 @@ def create_app(start_scheduler=False):
 
     def _net_job(job_type, params, data=None):
         """data: than request (co the co agent_id = may chup/ap profile, may di SSH toi router)."""
-        return _new_job(job_type, params, _target_agent(data if data is not None else (request.get_json(silent=True) or {})))
+        return _new_job(job_type, params, _target_agent(data if data is not None else _json_obj()))
 
     @app.get("/api/ui/net/profiles")
     @ui_auth()
@@ -997,7 +1051,7 @@ def create_app(start_scheduler=False):
         if netstore.name_taken(g.user["id"], name):
             raise ApiError(409, f"Đã có profile tên '{name}'", "exists")
         if mode == "capture":
-            comps = [c for c in (d.get("components") or netstore.PROFILE_COMPONENTS) if c in netstore.PROFILE_COMPONENTS]
+            comps = _pick(d.get("components") or netstore.PROFILE_COMPONENTS, netstore.PROFILE_COMPONENTS)
             if not comps:
                 raise ApiError(400, "Chọn ít nhất một thành phần", "no_components")
             return _net_job("net_capture", {"name": name, "description": desc, "components": comps})
@@ -1042,12 +1096,12 @@ def create_app(start_scheduler=False):
     @ui_auth()
     def ui_profile_apply(pid):
         p = _own_profile(pid)
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         mapping = d.get("map") or {}
         if not isinstance(mapping, dict) or len(mapping) > 32 or not all(
                 isinstance(k, str) and isinstance(v, str) and 0 < len(k) < 129 and len(v) < 129 for k, v in mapping.items()):
             raise ApiError(400, "Ghép card không hợp lệ", "bad_map")
-        only = [c for c in (d.get("components") or []) if c in netstore.PROFILE_COMPONENTS] or None
+        only = _pick(d.get("components"), netstore.PROFILE_COMPONENTS) or None
         return _net_job("net_apply", {"profile_id": pid, "profile_name": p["name"], "dry_run": bool(d.get("dry_run")),
                                       "map": {k: v for k, v in mapping.items() if v and v != k}, "components": only})
 
@@ -1068,7 +1122,7 @@ def create_app(start_scheduler=False):
     def ui_router_update(rid):
         _own_router(rid)
         d = _net_err(netstore.check_router_input, _body(), need_password=False)
-        netstore.update_router(rid, d, app.config["SECRET_KEY"])
+        _net_err(netstore.update_router, rid, d, app.config["SECRET_KEY"])
         return jsonify({"router": netstore.router_out(netstore.get_router(rid))})
 
     @app.delete("/api/ui/net/routers/<int:rid>")
@@ -1088,7 +1142,7 @@ def create_app(start_scheduler=False):
     @ui_auth()
     def ui_router_backup(rid):
         r = _own_router(rid)
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         return _net_job("router_backup", {"router_id": rid, "router_name": r["name"], "binary": d.get("binary", True) is not False})
 
     @app.get("/api/ui/net/routers/<int:rid>/backups")
@@ -1148,7 +1202,7 @@ def create_app(start_scheduler=False):
     @ui_auth()
     def ui_router_restore(bid):
         b = _own_router_backup(bid)
-        mode = (request.get_json(silent=True) or {}).get("mode")
+        mode = _json_obj().get("mode")
         if mode not in ("import", "binary"):
             raise ApiError(400, "Chọn cách khôi phục: nhập script .rsc hoặc nạp bản .backup", "bad_mode")
         if mode == "binary" and not b.get("bin_file"):
@@ -1429,7 +1483,7 @@ def create_app(start_scheduler=False):
     @app.post("/api/agent/rpc/<cid>")
     @agent_auth
     def api_agent_rpc_result(cid):
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         return jsonify({"ok": hub.deliver(_agent_id(), cid, d.get("result"), d.get("error"))})
 
     @app.get("/api/jobs/poll")
@@ -1534,9 +1588,9 @@ def create_app(start_scheduler=False):
     @agent_auth
     def api_job_update(job_id):
         j = _agent_job(job_id)
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         upd = {}
-        status = d.get("status")
+        status = d.get("status") if isinstance(d.get("status"), str) else None
         # bao xong som roi moi loi (doi IP / ap profile mang co the cat ket noi nen agent bao xong truoc): chinh may
         # da chay job duoc doi "xong" -> "that bai", de app va Telegram khong bao thanh cong
         late_fail = (status == "failed" and j["status"] == "completed" and j.get("claimed_by") is not None
@@ -1584,7 +1638,7 @@ def create_app(start_scheduler=False):
         j = _agent_job(job_id)
         if j["job_type"] != "backup":
             raise ApiError(400, "Job không phải sao lưu", "bad_job")
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         filename = str(d.get("filename", ""))
         # agent gui lai (lan truoc server da ghi nhung tra loi bi mat) -> tra lai ban da ghi, khong tao ban thu 2.
         # Xet theo BAN SAO LUU chu khong theo job: 1 job "file + cau hinh he thong" bao 2 lan (ban chep file roi
@@ -1598,31 +1652,32 @@ def create_app(start_scheduler=False):
             # v2: du lieu nam trong kho v2 (khu trung lap, ma hoa phia agent); server chi luu thong ke
             if not re.fullmatch(r"v2-[0-9a-f]{64}", filename):
                 raise ApiError(400, "Tên snapshot v2 không hợp lệ", "bad_filename")
-            comps = d.get("components") or []
-            ss = dict(d.get("snapshot_summary") or {}, components=comps)
-            bid = database.create_backup_record(g.agent_user["id"], filename, d.get("paths") or [],
+            comps = _strs(d.get("components"), 64, 64)
+            ss = dict(_obj(d.get("snapshot_summary")), components=comps)
+            bid = database.create_backup_record(g.agent_user["id"], filename, _strs(d.get("paths")),
                                                 "full" if set(comps) >= set(config.BACKUP_COMPONENTS) else "selected")
             database.update_backup(bid, size=_int(d.get("size"), 0, 0, 2 ** 62), status="completed",
                                    host=_host(), agent_id=_agent_id(),
                                    snapshot_summary=json.dumps(ss, ensure_ascii=False),
-                                   stats=json.dumps(dict(d.get("stats") or {}, engine="v2"), ensure_ascii=False))
+                                   stats=json.dumps(dict(_obj(d.get("stats")), engine="v2"), ensure_ascii=False))
             database.update_job(job_id, backup_id=bid)
             _after_backup(g.agent_user["id"])
             return jsonify({"ok": True, "backup_id": bid})
         if d.get("engine") == "copy":
             # sao luu file kieu sao chep: du lieu nam o noi nguoi dung chon tren may agent; server luu danh sach muc
-            cp = d.get("copy") or {}
+            cp = _obj(d.get("copy"))
             items = [{k: it.get(k) for k in ("source", "kind", "target", "replaced", "files", "bytes")}
-                     for it in (cp.get("items") or [])[:50]]
+                     for it in (cp.get("items") if isinstance(cp.get("items"), list) else [])[:50] if isinstance(it, dict)]
             name = f"copy_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id}"
             ss = {"components": ["files"], "total_files": _int(cp.get("files"), 0, 0, 2 ** 62), "total_size": _int(cp.get("bytes"), 0, 0, 2 ** 62),
-                  "copy": {"dest": str(cp.get("dest") or "")[:1024], "mode": cp.get("mode"), "items": items,
-                           "skipped": len(cp.get("skipped") or [])}}
-            bid = database.create_backup_record(g.agent_user["id"], name, [it["source"] for it in items], "selected")
+                  "copy": {"dest": str(cp.get("dest") or "")[:1024], "mode": str(cp.get("mode") or "")[:16] or None,
+                           "items": items, "skipped": len(cp["skipped"]) if isinstance(cp.get("skipped"), list) else 0}}
+            bid = database.create_backup_record(g.agent_user["id"], name,
+                                                [str(it.get("source") or "")[:4096] for it in items], "selected")
             database.update_backup(bid, size=_int(cp.get("bytes"), 0, 0, 2 ** 62), status="completed",
                                    host=_host(), agent_id=_agent_id(),
                                    snapshot_summary=json.dumps(ss, ensure_ascii=False),
-                                   stats=json.dumps(dict(d.get("stats") or {}, engine="copy"), ensure_ascii=False))
+                                   stats=json.dumps(dict(_obj(d.get("stats")), engine="copy"), ensure_ascii=False))
             database.update_job(job_id, backup_id=bid)
             _after_backup(g.agent_user["id"])
             return jsonify({"ok": True, "backup_id": bid})
@@ -1631,16 +1686,15 @@ def create_app(start_scheduler=False):
         path = os.path.join(user_dir(g.agent_user["id"]), filename)
         if not os.path.isfile(path) or os.path.getsize(path) != _int(d.get("size"), -1, -1, 2 ** 62):
             raise ApiError(409, "File backup trên kho không khớp báo cáo của agent", "mismatch")
-        comps = d.get("components") or []
-        ss = dict(d.get("snapshot_summary") or {})
-        ss["components"] = comps
+        comps = _strs(d.get("components"), 64, 64)
+        ss = dict(_obj(d.get("snapshot_summary")), components=comps)
         is_full = set(comps) >= set(config.BACKUP_COMPONENTS)
-        bid = database.create_backup_record(g.agent_user["id"], filename, d.get("paths") or [],
+        bid = database.create_backup_record(g.agent_user["id"], filename, _strs(d.get("paths")),
                                             "full" if is_full else "selected")
         database.update_backup(bid, size=os.path.getsize(path), status="completed",
                                host=_host(), agent_id=_agent_id(),
                                snapshot_summary=json.dumps(ss, ensure_ascii=False),
-                               stats=json.dumps(d.get("stats") or {}, ensure_ascii=False))
+                               stats=json.dumps(_obj(d.get("stats")), ensure_ascii=False))
         database.update_job(job_id, backup_id=bid)
         _after_backup(g.agent_user["id"])
         return jsonify({"ok": True, "backup_id": bid})
@@ -1652,7 +1706,7 @@ def create_app(start_scheduler=False):
         if j["job_type"] != "net_capture":
             raise ApiError(400, "Job không phải chụp profile", "bad_job")
         p = _loads(j.get("params"), {}) or {}
-        d = request.get_json(silent=True) or {}
+        d = _json_obj()
         host = _host()
         prof = netstore.get_profile(int(p.get("profile_id") or 0)) if p.get("profile_id") else None
         try:
@@ -1680,7 +1734,7 @@ def create_app(start_scheduler=False):
     @agent_auth
     def api_router_info(job_id):
         r = _agent_router_job(job_id, ("router_test", "router_backup", "router_restore"))
-        netstore.set_router_seen(r["id"], (request.get_json(silent=True) or {}).get("info"))
+        netstore.set_router_seen(r["id"], _json_obj().get("info"))
         return jsonify({"ok": True})
 
     @app.post("/api/jobs/<int:job_id>/router_done")
@@ -1688,7 +1742,7 @@ def create_app(start_scheduler=False):
     def api_router_done(job_id):
         r = _agent_router_job(job_id, ("router_backup",))
         try:
-            bid = netstore.save_router_backup(g.agent_user["id"], r["id"], request.get_json(silent=True) or {})
+            bid = netstore.save_router_backup(g.agent_user["id"], r["id"], _json_obj())
         except (netstore.InputError, ValueError) as e:
             raise ApiError(400, str(e), "bad_input") from None
         return jsonify({"ok": True, "router_backup_id": bid})
@@ -1705,7 +1759,10 @@ def create_app(start_scheduler=False):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             raise ApiError(400, "Cần JSON", "bad_json")
-        ev = notify.from_webhook(payload, user_id=user["id"])
+        try:
+            ev = notify.from_webhook(payload, user_id=user["id"])
+        except (TypeError, AttributeError, ValueError):
+            raise ApiError(400, "Nội dung thông báo không hợp lệ", "bad_payload") from None
         return jsonify({"ok": True, "event_id": ev["id"]})
 
     # --- kho (chi them, khong xoa)
@@ -1839,7 +1896,7 @@ def create_app(start_scheduler=False):
     @app.post("/api/ui/cloud/test")
     @ui_auth(admin=True)
     def ui_cloud_test():
-        return jsonify(_cloud_err(cloud.test_connection, request.get_json(silent=True) or None, app.config["SECRET_KEY"]))
+        return jsonify(_cloud_err(cloud.test_connection, _json_obj() or None, app.config["SECRET_KEY"]))
 
     @app.post("/api/ui/cloud/create-bucket")
     @ui_auth(admin=True)

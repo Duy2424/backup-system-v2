@@ -52,15 +52,27 @@ def test_tu_choi_du_lieu_sai(tmp_path):
 
 
 def test_config_va_key_ghi_mot_lan(tmp_path):
-    repo = LocalRepo(tmp_path)
-    assert repo.put_config(b"{}") == "created"
-    assert repo.put_config(b"{}") == "exists"
-    with pytest.raises(RepoError):
-        repo.put_config(b'{"khac": 1}')
-    kf = b"key file"
+    import json
+    from core.crypto import Keys, make_key_file
+    from tests.core_helpers import FAST_SCRYPT, new_repo
+    src = new_repo(tmp_path / "mau")  # config + key file that
+    cfg = (tmp_path / "mau" / "config").read_bytes()
+    repo = LocalRepo(tmp_path / "kho")
+    assert repo.put_config(cfg) == "created"
+    assert repo.put_config(cfg) == "exists"
+    with pytest.raises(RepoError):  # da co config khac noi dung: khong ghi de
+        repo.put_config(json.dumps(dict(json.loads(cfg), created="khac")).encode())
+    for junk in (b"{}", b'{"khac": 1}', b"[]", bytes([0xFF, 0xFE]), json.dumps(dict(json.loads(cfg), repo_id=5)).encode()):
+        with pytest.raises(IntegrityError):  # khong luu rac lam config (config ghi mot lan, khong sua duoc)
+            LocalRepo(tmp_path / "kho2").put_config(junk)
+    kf = make_key_file(Keys.generate(src.keys.repo_id), "mat-khau", scrypt=FAST_SCRYPT)
     assert repo.put_key(hashlib.sha256(kf).hexdigest(), kf) == "created"
     with pytest.raises(IntegrityError):
         repo.put_key("1" * 64, kf)
+    for junk in (b"key file", b"[]", b'{"version": 1, "kdf": {}, "wrap": {}}',
+                 kf.replace(b'"n": 4096', b'"n": 1073741824')):  # scrypt n = 2^30: bat moi may mo kho can ~1 TB RAM
+        with pytest.raises(IntegrityError):
+            repo.put_key(hashlib.sha256(junk).hexdigest(), junk)
 
 
 def test_khong_co_lenh_xoa():

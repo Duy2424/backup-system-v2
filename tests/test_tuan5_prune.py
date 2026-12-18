@@ -71,3 +71,23 @@ def test_khong_don_qua_api(tmp_path):
     r.backend = HttpRepo("http://127.0.0.1:1")
     with pytest.raises(RepoError):
         plan_prune(r)
+
+
+def test_snapshot_khong_doc_duoc_chan_don_kho_khong_xoa_du_lieu_cua_no(tmp_path):
+    """Agent da nang cap ghi snapshot dinh dang MOI hon; cong cu don kho ban cu khong doc duoc no. Snapshot do duoc
+    giu - nhung neu khong biet no dung mau nao thi don kho se xoa / gom lai pack cua no = mat ban sao luu hop le."""
+    from core import FORMAT_VERSION
+    repo = new_repo(tmp_path / "kho", pack_target=256 * 1024)
+    a, b = tmp_path / "A", tmp_path / "B"
+    write(a / "a.bin", os.urandom(400_000))
+    write(b / "b.bin", os.urandom(400_000))  # du lieu rieng cua snapshot B: pack chi B dung
+    repo.backup([str(a)], when=datetime(2026, 9, 1, 8, 0))
+    sid_b = repo.backup([str(b)], when=datetime(2026, 9, 2, 8, 0))["snapshot_id"]
+    newer = dict(repo.load_snapshot(sid_b), version=FORMAT_VERSION + 1)
+    sid_new, _ = repo.save_snapshot(newer)
+    os.chmod(tmp_path / "kho" / "snapshots" / sid_b, 0o600)
+    os.remove(tmp_path / "kho" / "snapshots" / sid_b)
+    packs_before = sorted(repo.backend.list_packs())
+    with pytest.raises(RepoError, match="không đọc được"):
+        plan_prune(repo, {"hourly": 0, "daily": 10, "weekly": 0, "monthly": 0})
+    assert sorted(repo.backend.list_packs()) == packs_before
