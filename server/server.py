@@ -8,33 +8,26 @@ Server: web dieu khien, API cho agent, kho file .bkup (chi them).
 
 Chay: python -m server
 """
-import hashlib
 import logging
 import os
 import re
 import secrets
 import sys
-from datetime import datetime, timedelta
-from urllib.parse import quote
+from datetime import timedelta
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import requests  # noqa: E402
-from flask import Flask, Response, g, jsonify, request, send_file, stream_with_context  # noqa: E402
+from flask import Flask, jsonify, request  # noqa: E402
 
 from shared import config, database  # noqa: E402
 from shared.fsacl import restrict_to_owner  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from server import agenthub, cloud, monitor, netinfo, notify, scheduler  # noqa: E402
 from server.routes import register_blueprints  # noqa: E402
-from server.routes.common import (  # noqa: E402
-    FILENAME_RE, ApiError, LoginLimiter, Runtime, _touch_agent, agent_auth, user_dir)
-from server.routes.serializers import ts  # noqa: E402
+from server.routes.common import ApiError, LoginLimiter, Runtime  # noqa: E402
 
 log = logging.getLogger("server")
-
-STREAM_BUF = 1024 * 1024
 
 
 # --- tien ich
@@ -129,117 +122,6 @@ def create_app(start_scheduler=False):
         return resp
 
     register_blueprints(app)
-
-    # --- kho (chi them, khong xoa)
-    @app.put("/api/storage/backups/<filename>")
-    @agent_auth
-    def api_storage_put(filename):
-        if not FILENAME_RE.match(filename):
-            raise ApiError(400, "Tên file không hợp lệ", "bad_filename")
-        d = user_dir(g.agent_user["id"])
-        dest = os.path.join(d, filename)
-        if os.path.exists(dest):
-            raise ApiError(409, "File đã tồn tại - kho không cho ghi đè", "exists")
-        tmp = os.path.join(d, f".{filename}.{secrets.token_hex(4)}.part")
-        h, size = hashlib.sha256(), 0
-        try:
-            with open(tmp, "wb") as out:
-                stream = request.stream
-                while True:
-                    block = stream.read(STREAM_BUF)
-                    if not block:
-                        break
-                    size += len(block)
-                    if size > config.MAX_UPLOAD_BYTES:
-                        raise ApiError(413, "File vượt giới hạn dung lượng", "too_large")
-                    h.update(block)
-                    out.write(block)
-                out.flush()
-                os.fsync(out.fileno())
-            if request.content_length is not None and size != request.content_length:
-                raise ApiError(400, "Nhận thiếu dữ liệu", "incomplete")
-            try:
-                os.link(tmp, dest)  # loi neu dich da co -> khong bao gio ghi de
-            except FileExistsError:
-                raise
-            except OSError:  # o dia khong ho tro hard link (FAT/exFAT...)
-                os.rename(tmp, dest)  # Windows: van loi neu dich da co
-            else:
-                os.remove(tmp)
-        except BaseException as e:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            if isinstance(e, FileExistsError):
-                raise ApiError(409, "File đã tồn tại - kho không cho ghi đè", "exists") from None
-            raise
-        log.info("Nhận %s của %s (%s byte)", filename, g.agent_user["username"], f"{size:,}")
-        return jsonify({"ok": True, "size": size, "sha256": h.hexdigest(),
-                        "path": f"user_{g.agent_user['id']}/{filename}"}), 201
-
-    @app.get("/api/storage/backups/<filename>")
-    @agent_auth
-    def api_storage_get(filename):
-        if not FILENAME_RE.match(filename):
-            raise ApiError(400, "Tên file không hợp lệ", "bad_filename")
-        path = os.path.join(user_dir(g.agent_user["id"]), filename)
-        if not os.path.isfile(path):
-            raise ApiError(404, "Không có file này", "not_found")
-        return send_file(path, mimetype="application/octet-stream", conditional=True, max_age=0)
-
-    @app.get("/api/storage/backups")
-    @agent_auth
-    def api_storage_list():
-        d = user_dir(g.agent_user["id"])
-        files = [{"filename": n, "size": os.path.getsize(os.path.join(d, n)),
-                  "modified": ts(datetime.fromtimestamp(os.path.getmtime(os.path.join(d, n))).isoformat())}
-                 for n in sorted(os.listdir(d)) if FILENAME_RE.match(n)]
-        return jsonify({"files": files})
-
-    # --- proxy kho v2 cho agent o may khac: chi 1 cong (server), xac thuc bang khoa may, kho van chi nghe 127.0.0.1
-    kho_paths = re.compile(r"^(chunks/(missing|locate)|packs/[0-9a-f]{64}|packs|snapshots(/[0-9a-f]{64})?|config|"
-                           r"keys(/[0-9a-f]{64})?|health|stats)$")
-    kho_http = runtime.kho_http
-
-    @app.route("/api/kho/<path:sub>", methods=["GET", "HEAD", "PUT", "POST"])
-    @agent_auth
-    def api_kho_proxy(sub):
-        if not kho_paths.match(sub):
-            raise ApiError(404, "Không có đường dẫn này trên kho", "not_found")
-        if not config.KHO_URL:
-            raise ApiError(503, "Server chưa cấu hình kho v2 (BACKUP_KHO_URL)", "no_kho")
-        _touch_agent(seen_only=True)
-        n = request.content_length
-        if request.method in ("PUT", "POST"):
-            if n is None:
-                raise ApiError(411, "Cần Content-Length", "length_required")
-            if n > 64 * 1024 * 1024 + 1024 * 1024:
-                raise ApiError(413, "Quá lớn", "too_large")
-        body = request.get_data() if request.method in ("PUT", "POST") else None
-        headers = {k: request.headers[k] for k in ("Content-Type", "Range") if k in request.headers}
-        headers["X-Client-Subject"] = "agent:" + quote(str(database.agent_label(g.agent) or "?"), safe="")
-        try:
-            r = kho_http.request(request.method, config.KHO_URL.rstrip("/") + "/" + sub, data=body, headers=headers,
-                                 stream=True, timeout=(5, 300),
-                                 cert=(config.KHO_CERT, config.KHO_KEY) if config.KHO_CERT else None,
-                                 verify=config.KHO_CA or True)
-        except requests.RequestException as e:
-            raise ApiError(503, f"Server không gọi được kho v2 ({config.KHO_URL}): {e.__class__.__name__}",
-                           "kho_unreachable") from None
-        r.raw.decode_content = False
-        keep = {k: r.headers[k] for k in ("Content-Type", "Content-Range", "Content-Length", "ETag", "Accept-Ranges")
-                if k in r.headers}
-
-        def gen():
-            try:
-                for block in r.raw.stream(256 * 1024, decode_content=False):
-                    yield block
-            finally:
-                r.close()
-        if request.method == "PUT" and r.status_code in (200, 201):
-            monitor.invalidate_kho()
-        return Response(stream_with_context(gen()), status=r.status_code, headers=keep)
 
     if start_scheduler:
         scheduler.start_scheduler()
