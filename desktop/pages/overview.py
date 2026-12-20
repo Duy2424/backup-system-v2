@@ -148,7 +148,9 @@ class OverviewPage(Page):
         self.t_backups.set(fmt.fmt_int(s.get("total_backups")),
                            f"{fmt.fmt_bytes(s.get('total_size'))} · gần nhất {fmt.fmt_relative(last['created_at']) if last else '–'}")
         dd, kho = v2.get("dedup") or {}, v2.get("kho") or {}
-        if kho and kho.get("reachable", True):
+        if kho.get("checking"):  # server vua bat / vua doi kho, dang doc o nen: lan hoi sau (4 giay) co ket qua
+            self.t_kho.set("–", "Đang kiểm tra kho…")
+        elif kho and kho.get("reachable", True):
             self.t_kho.set(fmt.fmt_ratio(dd.get("ratio")) if dd.get("ratio") else fmt.fmt_int(kho.get("snapshots")),
                            ("tỉ lệ khử trùng lặp · " if dd.get("ratio") else "snapshot · ") +
                            f"{fmt.fmt_int(kho.get('snapshots'))} snapshot, {fmt.fmt_bytes(kho.get('bytes_on_disk'))} trên đĩa")

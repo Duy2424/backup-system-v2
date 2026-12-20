@@ -2,13 +2,17 @@
 Kho du lieu (v2): dung luong, khu trung lap, snapshot gan day; kiem chung bang khoi phuc thu va kiem tra toan ven
 (chay tren mot may tram co khoa kho).
 """
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QSpinBox, QWidget
 
 from desktop import fmt
 from desktop.pages.base import Page
 from desktop.widgets import Card, Pill, StatTile, Table, button, kv_grid, label, plain_tip, progress
 
-KHO_TTL_NOTE = "Số liệu kho được server lưu đệm 30 giây."
+
+def ttl_note(seconds):
+    """Truoc day ghi cung "30 giay" trong khi server luu dem 20 giay: lay con so tu server (server cu: 20)."""
+    return f"Số liệu kho được server lưu đệm {fmt.fmt_int(seconds or 20)} giây, bấm Làm mới để đọc ngay."
 
 
 class KhoPage(Page):
@@ -25,6 +29,7 @@ class KhoPage(Page):
     def build(self):
         g = QGridLayout()
         g.setSpacing(14)
+        self._recheck = QTimer(self, singleShot=True, interval=1500, timeout=self._recheck_now)
         self.t_state = StatTile("Trạng thái", "database")
         self.t_size = StatTile("Trên đĩa", "drive")
         self.t_dedup = StatTile("Khử trùng lặp", "archive")
@@ -82,6 +87,10 @@ class KhoPage(Page):
         self.lay.addWidget(snaps)
         self.lay.addStretch(1)
 
+    def _recheck_now(self):
+        if self.isVisible():
+            self.refresh()
+
     def refresh(self, force=False):
         self.load("kho", lambda: (self.api.get("/api/ui/kho", {"refresh": "1"} if force else None),
                                   self.api.get("/api/ui/agents")), self._loaded)
@@ -101,8 +110,13 @@ class KhoPage(Page):
         i = self.agent.findData(cur)
         self.agent.setCurrentIndex(i if i >= 0 else (1 if self.agent.count() > 1 and len(agents) > 1 else 0))
 
+        self.t_state.setToolTip("")  # truoc day kho tot lai ma re chuot van hien loi cu
         if not k:
             self.t_state.set("Chưa cấu hình", "Đặt BACKUP_KHO_DIR hoặc BACKUP_KHO_URL cho server", "Tắt", "")
+        elif k.get("checking"):  # server dang doc kho o nen (vua bat / vua doi kho): hoi lai sau 1,5 giay, khong doi 30
+            self.t_state.set("Đang kiểm tra", ("Thư mục " if k.get("source") == "dir" else "Dịch vụ ")
+                             + (k.get("where") or ""))
+            self._recheck.start()
         elif not k.get("reachable"):
             self.t_state.set("Lỗi", k.get("error") or "Không truy cập được kho", "Lỗi", "err")
             self.t_state.setToolTip(plain_tip(f"{k.get('where') or ''}\n{k.get('detail') or ''}".strip()))
@@ -134,10 +148,10 @@ class KhoPage(Page):
             self.disk_bar.setValue(int(used))
             self.disk_bar.show()
             self.disk_text.setText(f"Ổ chứa kho: còn trống {fmt.fmt_bytes(disk['free'])} / {fmt.fmt_bytes(disk['total'])} "
-                                   f"({used:.0f}% đã dùng). {KHO_TTL_NOTE}")
+                                   f"({used:.0f}% đã dùng). {ttl_note(d.get('cache_seconds'))}")
         else:
             self.disk_bar.hide()
-            self.disk_text.setText(KHO_TTL_NOTE)
+            self.disk_text.setText(ttl_note(d.get("cache_seconds")))
         snaps = ((self.ctx.overview or {}).get("v2") or {}).get("snapshots") or []
         rows = []
         for s in snaps:
