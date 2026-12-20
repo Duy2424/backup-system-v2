@@ -306,6 +306,31 @@ def progress(value=0, kind=None):
     return p
 
 
+def fit_to_screen(win, width, height, margin=0.9):
+    """resize(width, height) nhung khong vuot vung lam viec cua man hinh (tru thanh tac vu) - man hinh 768 dong /
+    zoom 150% khong day nut cuoi hop thoai ra ngoai man hinh."""
+    par = win.parentWidget()
+    scr = (par.screen() if par is not None else None) or QGuiApplication.primaryScreen()
+    if scr is not None:
+        geo = scr.availableGeometry()
+        width, height = min(width, int(geo.width() * margin)), min(height, int(geo.height() * margin))
+    win.resize(width, height)
+
+
+def clear_layout(lay):
+    """Xoa het noi dung layout, ke ca widget nam trong layout con. Chi deleteLater() layout con thi widget ben trong
+    (cha la widget chua layout) van con, nam nguyen cho cu -> chu cu de len chu moi."""
+    while lay.count():
+        it = lay.takeAt(0)
+        w, sub = it.widget(), it.layout()
+        if w is not None:
+            w.hide()
+            w.deleteLater()
+        elif sub is not None:
+            clear_layout(sub)
+            sub.deleteLater()
+
+
 def scroll(widget):
     sa = QScrollArea()
     sa.setWidgetResizable(True)

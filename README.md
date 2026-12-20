@@ -177,7 +177,7 @@ nguyên thư mục. Kiểm tra bản đóng gói: `BackupConsole.exe --selftest 
 `deploy\agent\cai_dat_agent.ps1 -Exe <thư mục>\BackupAgent.exe -RepoDir <thư mục>`.
 
 Chạy thủ công để thử: `server\start_server.bat`, `kho\start_kho.bat`, `agent\start_agent.bat` (Administrator),
-`desktop\start_console.bat`.
+`desktop\start_console.bat`. Demo từng bước trên 2 máy (kho + server) và cloud B2: [HUONG_DAN_2_MAY.md](HUONG_DAN_2_MAY.md).
 
 Phím tắt trong app: `Ctrl+1`…`Ctrl+9` chuyển màn hình theo thứ tự thanh bên, `Ctrl+N` mở Sao lưu ngay, `Ctrl+F` tới ô
 tìm của màn hình đang mở, `F5` làm mới. Bấm vào một tác vụ sao lưu đã xong → "Xem bản sao lưu" mở đúng bản đó; bấm một
