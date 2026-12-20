@@ -152,6 +152,7 @@ def create_app(start_scheduler=False):
         cloud.start_scheduler(app.config["SECRET_KEY"])
         notify.start_poller()  # nhan nut Binh thuong / Su co tu Telegram
         monitor.start_rpo_monitor(notify.notify)  # RPO doi mau -> su kien + Telegram
+        monitor.prefetch_kho()  # doc kho san o nen: trang Tong quan dau tien da co so lieu kho
     return app
 
 
