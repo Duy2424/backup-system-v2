@@ -9,8 +9,8 @@ from desktop import fmt, tasks
 from desktop.browse import BrowseDialog
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
-from desktop.widgets import (Card, EmptyState, Table, button, confirm, fill_combo, hline, kv_grid, label,
-                             pill_cell, scroll, set_busy, toast)
+from desktop.widgets import (Card, EmptyState, Table, button, clear_layout, confirm, fill_combo, hline, kv_grid,
+                             label, pill_cell, scroll, set_busy, toast)
 
 PAGE = 500  # ban sao luu moi lan tai (server phan trang; hang nghin ban khong tai het mot luc)
 STATUS = {"completed": ("Hoàn tất", "ok"), "failed": ("Lỗi", "err"), "pending": ("Đang tạo", "info")}
@@ -291,12 +291,7 @@ class BackupsPage(Page):
         if sig == getattr(self, "_sig", None):
             return
         self._sig = sig
-        while self.dl.count():
-            it = self.dl.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-            elif it.layout():
-                it.layout().deleteLater()
+        clear_layout(self.dl)
         if not b:
             self.dl.addWidget(label("Chọn một bản sao lưu.", "muted"))
             self.dl.addStretch(1)

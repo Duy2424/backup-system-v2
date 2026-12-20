@@ -8,9 +8,9 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdi
 
 from desktop import fmt, tasks, theme
 from desktop.pages.base import Page
-from desktop.widgets import (Card, EmptyState, Table, agent_pill, agent_pill_cell, ask_text, button, confirm,
-                             copy_text, hline, kv_grid, label, pill_cell, progress, rpo_pill, rpo_pill_cell, scroll,
-                             set_busy, toast)
+from desktop.widgets import (Card, EmptyState, Table, agent_pill, agent_pill_cell, ask_text, button, clear_layout,
+                             confirm, copy_text, fit_to_screen, hline, kv_grid, label, pill_cell, progress, rpo_pill,
+                             rpo_pill_cell, scroll, set_busy, toast)
 
 
 EXPIRY_CHOICES = (("1 giờ", 1), ("24 giờ", 24), ("3 ngày", 72), ("7 ngày", 168))
@@ -30,9 +30,14 @@ class AddMachineDialog(QDialog):
         self.created = None   # ket qua POST /api/ui/enroll-tokens: ma chi hien 1 lan, khong lay lai duoc tu server
         self._seen_new = set()
         self.setWindowTitle("Thêm máy trạm")
-        self.resize(800, 780)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 16)
+        fit_to_screen(self, 800, 780)
+        # noi dung trong vung cuon, chan trang (nut Dong) nam ngoai: man hinh thap / zoom 125-150% van dong duoc
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(20, 18, 20, 10)
         v.setSpacing(10)
         v.addWidget(label("Thêm máy trạm", "h1"))
         v.addWidget(label("Máy mới đăng ký bằng MÃ ĐĂNG KÝ (có hạn, dùng cho số máy định trước) rồi nhận khoá riêng "
@@ -126,11 +131,14 @@ class AddMachineDialog(QDialog):
         self.codes.setMaximumHeight(160)
         v.addWidget(self.codes)
 
-        foot = QHBoxLayout()
+        outer.addWidget(scroll(body), 1)
+        footw = QWidget()
+        foot = QHBoxLayout(footw)
+        foot.setContentsMargins(20, 8, 20, 14)
         self.live = label("Đang chờ máy mới kết nối…", "subtle")
         foot.addWidget(self.live, 1)
         foot.addWidget(button("Đóng", on_click=self.accept))
-        v.addLayout(foot)
+        outer.addWidget(footw)
 
         tasks.run(lambda: api.get("/api/ui/enroll"), self._loaded, lambda e: self.live.setText(f"✗ {e}"), owner=self)
         self._load_codes()
@@ -258,7 +266,7 @@ class SysinfoDialog(QDialog):
     def __init__(self, parent, api, agent):
         super().__init__(parent)
         self.setWindowTitle(f"Thông tin hệ thống - {agent['name']}")
-        self.resize(640, 600)
+        fit_to_screen(self, 640, 600)
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(20, 18, 20, 16)
         self.v.addWidget(label(agent["name"], "h1"))
@@ -391,12 +399,7 @@ class AgentsPage(Page):
         self._render_detail(a)
 
     def _render_detail(self, a):
-        while self.dl.count():
-            it = self.dl.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-            elif it.layout():
-                it.layout().deleteLater()
+        clear_layout(self.dl)
         if not a:
             self.dl.addWidget(label("Chọn một máy để xem chi tiết.", "muted"))
             self.dl.addStretch(1)
