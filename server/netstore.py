@@ -26,6 +26,10 @@ class InputError(ValueError):
     """Du lieu nguoi dung nhap khong hop le (server tra 400 kem thong bao nay)."""
 
 
+class NameTaken(Exception):
+    """Da co profile cung ten (khong phan biet hoa thuong) - server tra 409."""
+
+
 def _loads(v, default=None):
     try:
         return json.loads(v) if v else default
@@ -229,7 +233,8 @@ def check_name(name):
     return n
 
 
-def save_profile(user_id, name, state, source, description="", host=None, profile_id=None):
+def save_profile(user_id, name, state, source, description="", host=None, profile_id=None, rename=True):
+    """rename=True (ket qua chup tu may): trung ten -> them " (2)", " (3)"...; False (tao tu app): trung -> NameTaken."""
     st = clean_state(state)
     now = database.now_iso()
     with database.get_db() as conn:
@@ -237,9 +242,14 @@ def save_profile(user_id, name, state, source, description="", host=None, profil
             conn.execute("UPDATE network_profiles SET state=?, components=?, source=?, host=?, updated_at=? WHERE id=?",
                          (json.dumps(st, ensure_ascii=False), json.dumps(st["components"]), source, host, now, profile_id))
             return profile_id
+        # kiem tra ten + chen trong CUNG 1 giao dich ghi: truoc day 2 yeu cau cung ten cung luc (bam tao 2 lan, 2 may
+        # chup cung 1 profile) deu qua buoc kiem tra roi va rang buoc UNIQUE -> loi 500 / mat ket qua chup
+        conn.execute("BEGIN IMMEDIATE")
         base, i = name, 2
         while conn.execute("SELECT 1 FROM network_profiles WHERE user_id=? AND name=? COLLATE NOCASE",
                            (user_id, name)).fetchone():
+            if not rename:
+                raise NameTaken(name)
             name, i = f"{base} ({i})", i + 1
         cur = conn.execute(
             "INSERT INTO network_profiles (user_id, name, description, source, host, components, state, created_at, updated_at)"
@@ -258,6 +268,12 @@ def update_profile_meta(pid, name=None, description=None):
         args.append(description)
     if sets:
         with database.get_db() as conn:
+            if name is not None:  # doi ten: kiem tra trung + ghi nguyen tu (2 profile doi cung 1 ten cung luc)
+                conn.execute("BEGIN IMMEDIATE")
+                r = conn.execute("SELECT user_id FROM network_profiles WHERE id=?", (pid,)).fetchone()
+                if r and conn.execute("SELECT 1 FROM network_profiles WHERE user_id=? AND name=? COLLATE NOCASE "
+                                      "AND id<>?", (r["user_id"], name, pid)).fetchone():
+                    raise NameTaken(name)
             conn.execute(f"UPDATE network_profiles SET {', '.join(sets)}, updated_at=? WHERE id=?",
                          (*args, database.now_iso(), pid))
 
