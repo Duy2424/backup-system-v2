@@ -7,6 +7,7 @@ hoac lan gan nhat that bai; do: qua 2 lan muc tieu hoac chua co ban nao.
 import itertools
 import json
 import logging
+import math
 import os
 import shutil
 import threading
@@ -20,9 +21,10 @@ from shared.text import vn_num
 
 log = logging.getLogger("monitor")
 KHO_TTL = 20
+KHO_FIRST_WAIT = 0.4  # chua co so lieu kho: cho lan doc o nen toi da chung nay roi tra "dang kiem tra"
 _kho_cache = {"at": 0.0, "value": None, "key": None}
 _kho_lock = threading.Lock()
-_kho_refreshing = threading.Event()
+_kho_busy = {}  # (KHO_DIR, KHO_URL) -> Event cua lan doc dang chay o nen: moi cau hinh kho chi 1 luong doc
 
 
 def invalidate_kho():
@@ -76,14 +78,22 @@ def _json(v, default=None):
 
 
 def _stats(b):
-    return _json(b.get("stats"))
+    v = _json(b.get("stats"))
+    return v if isinstance(v, dict) else {}
+
+
+def _n(v):
+    """So lieu da luu (ban ghi cu / agent loi co the la chuoi, am, vo cuc): so huu han >= 0 -> int, sai -> 0."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, float) and not math.isfinite(v)):
+        return 0
+    return max(0, int(v))
 
 
 def dedup(backups):
     """Tong du lieu logic cua moi snapshot v2 / tong byte da gui len kho. Vd 3 ban cua 500 MB chi gui 580 MB -> 2,6x."""
     v2 = [b for b in backups if b.get("status") == "completed" and _stats(b).get("engine") == "v2"]
-    logical = sum(int(_stats(b).get("bytes") or 0) for b in v2)
-    uploaded = sum(int(_stats(b).get("bytes_uploaded") or b.get("size") or 0) for b in v2)
+    logical = sum(_n(_stats(b).get("bytes")) for b in v2)
+    uploaded = sum(_n(_stats(b).get("bytes_uploaded") or b.get("size")) for b in v2)
     return {"snapshots": len(v2), "logical": logical, "uploaded": uploaded, "saved": max(0, logical - uploaded),
             "ratio": round(logical / uploaded, 2) if uploaded else None}
 
@@ -112,47 +122,111 @@ def _dir_stats(root):
 
 def kho_stats(force=False):
     """Tinh trang kho v2: doc thu muc (KHO_DIR) hoac goi GET /stats (KHO_URL). None = khong cau hinh.
-    Cache KHO_TTL giay; het han -> tra ngay so lieu cu va lam moi o 1 luong nen (kho cham / khong toi duoc khong lam
-    trang tong quan cua moi app quan tri cho 2 giay moi lan)."""
+    force (nut Lam moi o trang Kho): doc ngay. Con lai khong bat yeu cau cho kho: cache KHO_TTL giay, het han -> tra
+    so lieu cu va lam moi o nen. Chua co so lieu (vua bat server / vua doi kho) -> doc o nen, cho toi da
+    KHO_FIRST_WAIT giay (thu muc, kho trong LAN kip tra loi); khong kip -> {"checking": True}, app hoi lai sau.
+    Truoc day lan doc dau nam ngay trong yeu cau: kho tat -> Tong quan (ca trang thai ket noi, so tac vu cua app
+    quan tri) cho het 2 giay, thu muc tren NAS da tat con lau hon; nhieu app cung hoi thi moi yeu cau tu doi."""
     key = (config.KHO_DIR, config.KHO_URL)
-    if not force and _kho_cache["key"] == key:
-        if time.monotonic() - _kho_cache["at"] >= KHO_TTL and not _kho_refreshing.is_set():
-            _kho_refreshing.set()
-            threading.Thread(target=_kho_refresh, args=(key,), daemon=True, name="kho-stats").start()
-        return _kho_cache["value"]
-    return _kho_fetch(key)
+    if not any(key):
+        return None
+    if force:
+        return _kho_fetch(key)
+    with _kho_lock:
+        have = _kho_cache["key"] == key
+        if not have or time.monotonic() - _kho_cache["at"] >= KHO_TTL:
+            done = _kho_busy.get(key) or _kho_start(key)
+        if have:
+            return _kho_cache["value"]
+    if done.wait(KHO_FIRST_WAIT):
+        with _kho_lock:
+            if _kho_cache["key"] == key:
+                return _kho_cache["value"]
+    return {**_kho_where(key), "checking": True}
 
 
-def _kho_refresh(key):
+def prefetch_kho():
+    """Luc bat server: doc kho san o nen de trang Tong quan dau tien da co so lieu kho."""
+    key = (config.KHO_DIR, config.KHO_URL)
+    if any(key):
+        with _kho_lock:
+            if key not in _kho_busy:
+                _kho_start(key)
+
+
+def _kho_where(key):
+    return {"source": "dir", "where": key[0]} if key[0] else {"source": "url", "where": key[1].rstrip("/")}
+
+
+def _kho_start(key):
+    """Goi khi dang giu _kho_lock (luong nen chi xoa muc cua minh sau khi lay duoc khoa). Ghi sau khi luong chay that:
+    khong tao duoc luong thi khong de lai muc "dang doc" khien kho ket o "dang kiem tra" mai."""
+    done = threading.Event()
+    threading.Thread(target=_kho_refresh, args=(key, done), daemon=True, name="kho-stats").start()
+    _kho_busy[key] = done
+    return done
+
+
+def _kho_refresh(key, done):
     try:
         _kho_fetch(key)
-    except Exception:  # noqa: BLE001 - luong nen
-        log.exception("Đọc số liệu kho lỗi")
     finally:
-        _kho_refreshing.clear()
+        with _kho_lock:
+            _kho_busy.pop(key, None)
+        done.set()
 
 
-def _kho_fetch(key):
+def _kho_error(e):
+    """Loi doc /stats cua kho -> cau de hieu cho quan tri (chi tiet ky thuat nam o truong detail)."""
+    ex = requests.exceptions
+    if isinstance(e, ex.SSLError):
+        return "Lỗi chứng chỉ HTTPS khi kết nối tới kho"
+    if isinstance(e, ex.Timeout):
+        return "Kho không trả lời kịp (quá 2 giây)"
+    if isinstance(e, ex.ConnectionError):
+        return "Không kết nối được tới kho: máy kho tắt, sai địa chỉ / cổng hoặc tường lửa chặn"
+    if isinstance(e, ex.HTTPError):
+        code = e.response.status_code if e.response is not None else "?"
+        return f"Kho trả lỗi HTTP {code}" + (" - kho từ chối chứng chỉ của server" if code in (401, 403) else "")
+    if isinstance(e, ValueError):
+        return "Địa chỉ này trả lời không đúng định dạng của dịch vụ kho"
+    return "Không đọc được trạng thái kho"
+
+
+def _kho_read(kdir, kurl):
     v = None
-    if config.KHO_DIR:
-        if os.path.isdir(config.KHO_DIR):
-            v = {**_dir_stats(config.KHO_DIR), "source": "dir", "where": config.KHO_DIR}
+    if kdir:
+        if os.path.isdir(kdir):
+            v = {**_dir_stats(kdir), "source": "dir", "where": kdir}
         else:
-            v = {"source": "dir", "where": config.KHO_DIR, "reachable": False, "error": "Thư mục không tồn tại"}
-    elif config.KHO_URL:
-        url = config.KHO_URL.rstrip("/")
+            v = {"source": "dir", "where": kdir, "reachable": False, "error": "Thư mục không tồn tại"}
+    elif kurl:
+        url = kurl.rstrip("/")
         try:
             r = requests.get(url + "/stats", timeout=2,
                              cert=(config.KHO_CERT, config.KHO_KEY) if config.KHO_CERT else None,
                              verify=config.KHO_CA or True)
+            r.raise_for_status()
             d = r.json()
+            if not isinstance(d, dict):
+                raise ValueError("stats không phải JSON object")
             v = {"packs": d.get("packs"), "snapshots": d.get("snapshots"), "keys": d.get("keys"),
                  "bytes_on_disk": d.get("bytes_on_disk"), "disk": d.get("disk"), "initialized": d.get("has_config"),
                  "rejected": d.get("rejected"), "requests": d.get("requests"), "version": d.get("version"),
                  "started": d.get("started"), "last_write": d.get("last_write"), "source": "url", "where": url,
                  "reachable": True}
-        except (requests.RequestException, ValueError) as e:
-            v = {"source": "url", "where": url, "reachable": False, "error": str(e)[:200]}
+        except (requests.RequestException, ValueError) as e:  # truoc day hien nguyen van "HTTPConnectionPool(...)"
+            v = {"source": "url", "where": url, "reachable": False, "error": _kho_error(e), "detail": str(e)[:300]}
+    return v
+
+
+def _kho_fetch(key):
+    """Doc kho ngay (khong qua cache) roi luu cache neu cau hinh kho khong doi trong luc doc."""
+    try:
+        v = _kho_read(*key)
+    except Exception as e:  # noqa: BLE001 - loi la (vd khong co quyen doc thu muc kho): bao loi, khong 500 /
+        log.exception("Đọc số liệu kho lỗi")  # khong "dang kiem tra" mai
+        v = {**_kho_where(key), "reachable": False, "error": "Không đọc được trạng thái kho", "detail": str(e)[:300]}
     with _kho_lock:
         if (config.KHO_DIR, config.KHO_URL) == key:  # cau hinh doi trong luc doc -> bo ket qua cu
             _kho_cache.update(at=time.monotonic(), value=v, key=key)
@@ -167,6 +241,7 @@ def _online(agent):
 
 def snapshot_out(b):
     st, ss = _stats(b), _json(b.get("snapshot_summary"))
+    ss = ss if isinstance(ss, dict) else {}
     copy = st.get("engine") == "copy"  # chep nguyen file ra noi luu: khong gui gi len kho
     return {"backup_id": b["id"], "snapshot": b["filename"][3:] if b["filename"].startswith("v2-") else None,
             "kind": "copy" if copy else "v2",

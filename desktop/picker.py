@@ -8,7 +8,6 @@ Danh sach lay qua kenh dieu khien nguoc: app -> server -> agent (long-poll). May
 Tailscale. Hop Open that cua Windows chi duyet duoc o dia cua chinh may dang chay app nen khong dung duoc o day.
 """
 import re
-import unicodedata
 
 from PySide6.QtCore import QEvent, QRect, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut, QTextLayout, QTextOption
@@ -18,7 +17,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QStyleOptionViewItem, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from desktop import fmt, icons, tasks, theme
-from desktop.widgets import button, hline, label, tool_button
+from desktop.widgets import button, fit_to_screen, hline, label, plain_tip, tool_button
+from shared.text import fold, natural
 
 VIEW_KEY = "picker/view"  # "icons" | "details" - nho cach xem lan truoc
 LIST_TIMEOUT = 25
@@ -28,17 +28,6 @@ _DRIVE = re.compile(r"[A-Za-z]:\\?")
 
 
 # --- ham thuan (khong dung Qt) - dung chung cho hien thi va kiem thu
-def fold(s):
-    """Tim khong dau: "hop dong" khop "Hợp đồng"."""
-    s = unicodedata.normalize("NFD", s or "")
-    return "".join(c for c in s if unicodedata.category(c) != "Mn").lower().replace("đ", "d")
-
-
-def natural(s):
-    """Khoa sap xep tu nhien, khong dau: "Thang 2" dung truoc "Thang 10"."""
-    return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"(\d+)", fold(s)))]
-
-
 def ext_of(name):
     m = re.search(r"\.([0-9A-Za-z]{1,6})$", name or "")
     return m.group(1).lower() if m else ""
@@ -286,7 +275,7 @@ class _AddressBar(QFrame):
             b = QToolButton()
             b.setObjectName("xpCrumb")
             b.setText(fm.elidedText(text, Qt.ElideMiddle, 220).replace("&", "&&"))
-            b.setToolTip(p or self.root_label)
+            b.setToolTip(plain_tip(p or self.root_label))
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _c=False, p=p: self.navigate.emit(p))
             self.box_lay.addWidget(b)
@@ -379,7 +368,7 @@ class RemoteFolderDialog(QDialog):
         self.view = "details" if self.st.value(VIEW_KEY, "icons") == "details" else "icons"
 
         self.setWindowTitle(f"{title} - trên máy {self.root_label}")
-        self.resize(1000, 640)
+        fit_to_screen(self, 1000, 640)
         self.setStyleSheet(_qss())
         v = QVBoxLayout(self)
         v.setContentsMargins(14, 12, 14, 12)
@@ -663,7 +652,7 @@ class RemoteFolderDialog(QDialog):
         for i, e in enumerate(self.shown):
             it = QListWidgetItem(self._icon(e, 48), label_of(e))
             it.setData(Qt.UserRole, i)
-            it.setToolTip(e["path"])
+            it.setToolTip(plain_tip(e["path"]))
             g.addItem(it)
         if self.sel >= 0:
             g.setCurrentRow(self.sel)
@@ -683,7 +672,7 @@ class RemoteFolderDialog(QDialog):
                                   "" if e["dir"] else fmt.fmt_bytes(e.get("size"))])
             it.setIcon(0, self._icon(e, 20))
             it.setData(0, Qt.UserRole, i)
-            it.setToolTip(0, e["path"])
+            it.setToolTip(0, plain_tip(e["path"]))
             it.setTextAlignment(3, Qt.AlignRight | Qt.AlignVCenter)
             rows.append(it)
         t.addTopLevelItems(rows)
@@ -729,7 +718,7 @@ class RemoteFolderDialog(QDialog):
             it = QTreeWidgetItem([text])
             it.setIcon(0, icons.shell_icon(kind, 20))
             it.setData(0, Qt.UserRole, path)
-            it.setToolTip(0, path or self.root_label)
+            it.setToolTip(0, plain_tip(path or self.root_label))
             if parent:
                 parent.addChild(it)
             else:

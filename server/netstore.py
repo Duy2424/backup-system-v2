@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from shared import config, database
+from shared.text import natural
 
 PROFILE_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "defender", "router", "proxy"]
 MAX_STATE_BYTES = 2 * 1024 * 1024
@@ -24,6 +25,10 @@ _ALIAS_RE = re.compile(r'^[^"&|<>^%\r\n]{1,128}$')
 
 class InputError(ValueError):
     """Du lieu nguoi dung nhap khong hop le (server tra 400 kem thong bao nay)."""
+
+
+class NameTaken(Exception):
+    """Da co profile cung ten (khong phan biet hoa thuong) - server tra 409."""
 
 
 def _loads(v, default=None):
@@ -202,10 +207,16 @@ def profile_out(p, full=False):
     return out
 
 
+def _by_name(r):
+    """Sap ten nhu nguoi doc ("Tầng 2" truoc "Tầng 10"); ORDER BY name COLLATE NOCASE thi nguoc lai va day ten bat dau
+    bang chu co dau ("Đà Nẵng") xuong cuoi danh sach."""
+    return natural(r["name"]), r["name"] or "", r["id"]
+
+
 def list_profiles(user_id):
     with database.get_db() as conn:
-        return [dict(r) for r in conn.execute("SELECT * FROM network_profiles WHERE user_id=? ORDER BY name COLLATE NOCASE",
-                                              (user_id,))]
+        rows = [dict(r) for r in conn.execute("SELECT * FROM network_profiles WHERE user_id=?", (user_id,))]
+    return sorted(rows, key=_by_name)
 
 
 def get_profile(pid):
@@ -229,7 +240,8 @@ def check_name(name):
     return n
 
 
-def save_profile(user_id, name, state, source, description="", host=None, profile_id=None):
+def save_profile(user_id, name, state, source, description="", host=None, profile_id=None, rename=True):
+    """rename=True (ket qua chup tu may): trung ten -> them " (2)", " (3)"...; False (tao tu app): trung -> NameTaken."""
     st = clean_state(state)
     now = database.now_iso()
     with database.get_db() as conn:
@@ -237,9 +249,14 @@ def save_profile(user_id, name, state, source, description="", host=None, profil
             conn.execute("UPDATE network_profiles SET state=?, components=?, source=?, host=?, updated_at=? WHERE id=?",
                          (json.dumps(st, ensure_ascii=False), json.dumps(st["components"]), source, host, now, profile_id))
             return profile_id
+        # kiem tra ten + chen trong CUNG 1 giao dich ghi: truoc day 2 yeu cau cung ten cung luc (bam tao 2 lan, 2 may
+        # chup cung 1 profile) deu qua buoc kiem tra roi va rang buoc UNIQUE -> loi 500 / mat ket qua chup
+        conn.execute("BEGIN IMMEDIATE")
         base, i = name, 2
         while conn.execute("SELECT 1 FROM network_profiles WHERE user_id=? AND name=? COLLATE NOCASE",
                            (user_id, name)).fetchone():
+            if not rename:
+                raise NameTaken(name)
             name, i = f"{base} ({i})", i + 1
         cur = conn.execute(
             "INSERT INTO network_profiles (user_id, name, description, source, host, components, state, created_at, updated_at)"
@@ -258,6 +275,12 @@ def update_profile_meta(pid, name=None, description=None):
         args.append(description)
     if sets:
         with database.get_db() as conn:
+            if name is not None:  # doi ten: kiem tra trung + ghi nguyen tu (2 profile doi cung 1 ten cung luc)
+                conn.execute("BEGIN IMMEDIATE")
+                r = conn.execute("SELECT user_id FROM network_profiles WHERE id=?", (pid,)).fetchone()
+                if r and conn.execute("SELECT 1 FROM network_profiles WHERE user_id=? AND name=? COLLATE NOCASE "
+                                      "AND id<>?", (r["user_id"], name, pid)).fetchone():
+                    raise NameTaken(name)
             conn.execute(f"UPDATE network_profiles SET {', '.join(sets)}, updated_at=? WHERE id=?",
                          (*args, database.now_iso(), pid))
 
@@ -308,7 +331,8 @@ def router_backup_out(b):
 
 def list_routers(user_id):
     with database.get_db() as conn:
-        rows = [dict(r) for r in conn.execute("SELECT * FROM routers WHERE user_id=? ORDER BY name COLLATE NOCASE", (user_id,))]
+        rows = sorted((dict(r) for r in conn.execute("SELECT * FROM routers WHERE user_id=?", (user_id,))),
+                      key=_by_name)
         out = []
         for r in rows:
             last = conn.execute("SELECT * FROM router_backups WHERE router_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()

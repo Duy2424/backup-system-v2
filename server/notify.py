@@ -15,7 +15,7 @@ from datetime import datetime
 import requests
 
 from shared import config, database
-from shared.text import vn_int, vn_mb, vn_num
+from shared.text import vn_bytes, vn_int, vn_num
 
 log = logging.getLogger("notify")
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -304,7 +304,7 @@ def from_webhook(payload, user_id=None):
     if t == "verify":
         ok = payload.get("result") == "OK"
         msg = (f"{vn_int(payload.get('ok', 0))}/{vn_int(payload.get('checked', 0))} file khớp SHA-256, "
-               f"{vn_mb(payload.get('bytes', 0))}, {vn_num(payload.get('seconds', 0), 1)} giây"
+               f"{vn_bytes(payload.get('bytes', 0))}, {vn_num(payload.get('seconds', 0), 1)} giây"
                f" (snapshot {str(payload.get('snapshot', ''))[:12]})")
         if not ok and payload.get("failed"):
             msg += "; lỗi: " + "; ".join(f"{f.get('path')}: {f.get('error')}" for f in payload["failed"][:3])

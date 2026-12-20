@@ -9,8 +9,8 @@ from desktop import fmt, tasks
 from desktop.browse import BrowseDialog
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
-from desktop.widgets import (Card, EmptyState, Table, button, clear_layout, confirm, fill_combo, hline, kv_grid,
-                             label, pill_cell, scroll, set_busy, toast)
+from desktop.widgets import (Card, EmptyState, Pill, Table, button, clear_layout, confirm, fill_combo, fit_to_screen, hline, kv_grid,
+                             label, plain_tip, pill_cell, scroll, set_busy, toast)
 
 PAGE = 500  # ban sao luu moi lan tai (server phan trang; hang nghin ban khong tai het mot luc)
 STATUS = {"completed": ("Hoàn tất", "ok"), "failed": ("Lỗi", "err"), "pending": ("Đang tạo", "info")}
@@ -22,12 +22,12 @@ class RestoreDialog(QDialog):
         self.api, self.b, self.agents = api, b, agents
         self.job = None
         self.setWindowTitle(f"Khôi phục bản sao lưu #{b['id']}")
-        self.resize(640, 560)
+        fit_to_screen(self, 640, 560)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
         v.addWidget(label("Khôi phục", "h1"))
-        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {b.get('host') or '?'} · "
+        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {fmt.backup_machine(b, agents)} · "
                           f"{fmt.KIND.get(b.get('kind'), b.get('kind'))} · {fmt.comp_summary(b.get('components'), 5)}",
                           "muted", wrap=True))
         v.addWidget(hline())
@@ -183,7 +183,7 @@ class BackupsPage(Page):
         split.setChildrenCollapsible(False)
         c = Card(None).set_flush()
         self.table = Table(["#", "Thời gian", "Máy", "Loại", "Thành phần", "Số file", "Dung lượng", "Trạng thái"],
-                           stretch=4)
+                           stretch=4, optional=(5, 3, 6), min_stretch=130)
         self.table.itemSelectionChanged.connect(self._detail)
         self.table.activated_id.connect(lambda _i: self.restore())
         c.add(self.table, 1)
@@ -296,17 +296,27 @@ class BackupsPage(Page):
             self.dl.addWidget(label("Chọn một bản sao lưu.", "muted"))
             self.dl.addStretch(1)
             return
-        self.dl.addWidget(label(f"Bản #{b['id']}", "h2"))
+        st, kind = STATUS.get(b.get("status"), (b.get("status") or "?", ""))
+        top = QHBoxLayout()
+        top.addWidget(label(f"Bản #{b['id']}", "h2"), 1)
+        top.addWidget(Pill(st, kind))
+        self.dl.addLayout(top)
         self.dl.addWidget(label(fmt.fmt_date(b.get("created_at")), "muted"))
         s = b.get("stats") or {}
-        pairs = [("Máy", b.get("host")), ("Loại", fmt.KIND.get(b.get("kind"), b.get("kind"))),
+        name = next((a["name"] for a in self.agents if a["id"] == b.get("agent_id")), None)
+        pairs = [("Máy", name or b.get("host") or "–")]  # cung ten voi cot May cua bang (ten hien thi)
+        if name and b.get("host") and name != b.get("host"):
+            pairs.append(("Tên máy", b.get("host")))
+        pairs += [("Loại", fmt.KIND.get(b.get("kind"), b.get("kind"))),
                  ("Thành phần", ", ".join(map(fmt.comp_label, b.get("components") or [])) or "–"),
                  ("Số file", fmt.fmt_int(b.get("files"))), ("Dữ liệu gốc", fmt.fmt_bytes(b.get("source_bytes")))]
         if b.get("kind") == "v2":
-            pairs += [("Đã gửi lên kho", fmt.fmt_bytes(s.get("bytes_uploaded", b.get("size")))),
-                      ("Mẩu mới / tổng", f"{fmt.fmt_int(s.get('chunks_new'))} / {fmt.fmt_int(s.get('chunks'))}"),
-                      ("Thời gian chạy", fmt.fmt_duration(s.get("seconds"))),
-                      ("Snapshot", (b.get("filename") or "")[3:19] + "…")]
+            pairs.append(("Đã gửi lên kho", fmt.fmt_bytes(s.get("bytes_uploaded", b.get("size")))))
+            if s.get("chunks") is not None:  # khong co so lieu thi khong hien "– / –"
+                pairs.append(("Mẩu mới / tổng", f"{fmt.fmt_int(s.get('chunks_new'))} / {fmt.fmt_int(s.get('chunks'))}"))
+            if s.get("seconds") is not None:
+                pairs.append(("Thời gian chạy", fmt.fmt_duration(s.get("seconds"))))
+            pairs.append(("Snapshot", (b.get("filename") or "")[3:19] + "…"))
         elif b.get("kind") == "copy":
             cp = b.get("copy") or {}
             pairs += [("Nơi lưu", cp.get("dest")), ("Chế độ", "Lưu bản mới" if cp.get("mode") == "new" else "Thay thế bản cũ")]
@@ -321,10 +331,13 @@ class BackupsPage(Page):
             self.dl.addWidget(label("Thư mục nguồn", "h3"))
             for p in b["paths"][:12]:
                 lb = label(p.replace("\\", "\\​").replace("/", "/​"), "mono", wrap=True, select=True)
-                lb.setToolTip(p)  # duong dan dai: cho phep xuong dong sau moi dau "\"
+                lb.setToolTip(plain_tip(p))  # duong dan dai: cho phep xuong dong sau moi dau "\"
                 self.dl.addWidget(lb)
         self.dl.addWidget(hline())
         can = b.get("status") == "completed"
+        if not can:  # nut bi khoa: noi ly do thay vi de nguoi dung tu doan
+            self.dl.addWidget(label("Bản này chưa tạo xong hoặc tạo lỗi - không dùng để khôi phục được. "
+                                    "Chọn một bản “Hoàn tất” khác của máy này.", "muted", wrap=True))
         r = button("Khôi phục…", "restore", "primary", on_click=self.restore)
         r.setEnabled(can)
         self.dl.addWidget(r)

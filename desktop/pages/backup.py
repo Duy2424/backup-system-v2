@@ -3,6 +3,7 @@ Sao luu ngay: chon may, thanh phan (du lieu / cau hinh mang / he thong), nguon t
 noi luu: kho tap trung (ma hoa + khu trung lap + day cloud) hoac chep nguyen file ra o / NAS. Theo doi tien do ngay.
 """
 import json
+from html import escape
 
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
@@ -12,6 +13,7 @@ from desktop import fmt, tasks
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
 from desktop.widgets import Card, ask_text, button, job_pill, label, progress, set_busy, toast
+from shared.text import natural
 
 NET_SET = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "router", "wifi", "proxy"]
 
@@ -119,7 +121,7 @@ class BackupPage(Page):
         self.lay.addWidget(self.c3)
 
         c4 = Card("4. Xác nhận")
-        self.summary = label("", wrap=True)
+        self.summary = label("", wrap=True, rich=True)
         c4.add(self.summary)
         r4 = QHBoxLayout()
         r4.addStretch(1)
@@ -169,17 +171,21 @@ class BackupPage(Page):
         self.load("agents", lambda: self.api.get("/api/ui/agents"), self._agents_ok)
 
     def _agents_ok(self, d):
+        # lan dau (danh sach rong) chua ai chon gi: currentData() = None trung voi muc "May bat ky" -> truoc day
+        # luon chon "May bat ky" du co san may cu the; nay mac dinh may dau tien (dang truc tuyen)
+        first = self.agent.count() == 0
         cur = self.agent.currentData()
         self.agents = [a for a in d.get("agents") or []]
         self.agent.blockSignals(True)
         self.agent.clear()
         if len(self.agents) != 1:
             self.agent.addItem("Máy bất kỳ của tài khoản (máy nào nhận trước)", None)
-        for a in sorted(self.agents, key=lambda a: (a.get("disabled"), not a.get("online"), a["name"].lower())):
+        for a in sorted(self.agents,
+                        key=lambda a: (bool(a.get("disabled")), not a.get("online"), natural(a.get("name")))):
             self.agent.addItem(agent_combo_text(a), a["id"])
             if a.get("disabled"):
                 self.agent.model().item(self.agent.count() - 1).setEnabled(False)
-        idx = self.agent.findData(cur)
+        idx = -1 if first else self.agent.findData(cur)
         self.agent.setCurrentIndex(idx if idx >= 0 else (1 if len(self.agents) > 1 and self.agent.count() > 1 else 0))
         self.agent.blockSignals(False)
         self._select_wanted()
@@ -259,8 +265,9 @@ class BackupPage(Page):
                                  f"({'lưu bản mới' if self.mode_new.isChecked() else 'thay thế bản cũ'}).")
             else:
                 parts.append(f"Dữ liệu: {len(paths)} thư mục → kho tập trung (mã hoá, khử trùng lặp).")
+        parts = [escape(p) for p in parts]  # noi luu do nguoi dung go, ten may do agent khai: khong la HTML
         if a:
-            parts.insert(0, f"Máy: <b>{a['name']}</b>")
+            parts.insert(0, f"Máy: <b>{escape(a['name'])}</b>")
         self.summary.setText("<br>".join(parts))
         self.go.setEnabled(ok and not (a and a.get("disabled")))
 

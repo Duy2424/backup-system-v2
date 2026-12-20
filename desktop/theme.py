@@ -83,6 +83,9 @@ QToolTip {{ background: {ink}; color: {surface}; border: 0; padding: 6px 8px; bo
 #card {{ background: {surface}; border: 1px solid {line}; border-radius: 10px; }}
 #card #cardHead {{ border-bottom: 1px solid {line}; }}
 #banner {{ border-radius: 10px; border: 1px solid {line}; background: {surface}; }}
+#offlineStrip {{ border-radius: 0; border: 0; border-bottom: 1px solid {line}; background: {err-bg}; }}
+#offlineStrip QLabel {{ background: transparent; }}
+#offlineStrip #bannerTitle {{ color: {err}; font-size: 10.5pt; }}
 #banner[kind="ok"] {{ background: {ok-bg}; border-color: {ok-bg}; }}
 #banner[kind="warn"] {{ background: {warn-bg}; border-color: {warn-bg}; }}
 #banner[kind="err"] {{ background: {err-bg}; border-color: {err-bg}; }}
