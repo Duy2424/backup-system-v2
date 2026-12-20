@@ -571,10 +571,10 @@ def get_backup(backup_id):
 def backup_stats(user_id):
     with get_db() as conn:
         row = conn.execute(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS total FROM backups "
+            "SELECT COUNT(*) AS n, TOTAL(size) AS total FROM backups "  # TOTAL: khong loi tran so nhu SUM
             "WHERE user_id=? AND status='completed'", (user_id,)).fetchone()
         last = _one(conn, "SELECT * FROM backups WHERE user_id=? ORDER BY id DESC LIMIT 1", (user_id,))
-    return {"total_backups": row["n"], "total_size": row["total"], "last_backup": last}
+    return {"total_backups": row["n"], "total_size": int(row["total"]), "last_backup": last}
 
 
 # --- jobs
@@ -586,9 +586,29 @@ ACTIVE = ("pending", "running")
 job_listeners = []
 
 
-def create_job(user_id, job_type, params=None, backup_id=None, agent_id=None):
-    """agent_id: may phai chay job nay; None = may nao cua tai khoan nhan truoc cung duoc."""
+def _same_active_job(conn, user_id, job_type, params, agent_id):
+    """Job giong het (cung loai, cung may, cung tham so) dang cho / dang chay -> id cua no, khong co -> None.
+    Loc theo may ngay trong SQL: hang nghin job dang cho tren tram may khong bi doc + giai JSON moi lan tao job."""
+    want = json.loads(json.dumps(params or {}, ensure_ascii=False))  # so sanh dung dang da luu (tuple -> list...)
+    for r in conn.execute("SELECT id, params FROM jobs WHERE user_id=? AND job_type=? AND agent_id IS ? "
+                          "AND status IN ('pending','running')", (user_id, job_type, agent_id)):
+        try:
+            if (json.loads(r["params"] or "{}") or {}) == want:
+                return r["id"]
+        except ValueError:
+            continue
+    return None
+
+
+def create_job(user_id, job_type, params=None, backup_id=None, agent_id=None, unique=False):
+    """agent_id: may phai chay job nay; None = may nao cua tai khoan nhan truoc cung duoc.
+    unique=True: da co job giong het dang cho / dang chay thi KHONG tao, tra ve None. Kiem tra va tao trong CUNG 1
+    giao dich ghi: bam 2 lan / 2 cua so cung gui mot luc chi ra 1 job (truoc day ca 2 cung qua buoc kiem tra)."""
     with get_db() as conn:
+        if unique:
+            conn.execute("BEGIN IMMEDIATE")
+            if _same_active_job(conn, user_id, job_type, params, agent_id) is not None:
+                return None
         cur = conn.execute(
             "INSERT INTO jobs (user_id, job_type, params, backup_id, created_at, updated_at, agent_id) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -928,10 +948,15 @@ def update_agent(agent_id, display_name=..., disabled=None):
 
 def delete_agent(agent_id):
     """Go may khoi he thong: khoa cua may het hieu luc ngay (agent khong tu dang ky lai - can ma dang ky moi), huy job
-    dang cho cua no, tat lich cua no; ban sao luu da co van giu (agent_id chi con la so)."""
+    dang cho cua no, tat lich cua no; ban sao luu da co van giu (agent_id chi con la so).
+    Job may nay DANG CHAY (ke ca job "may bat ky" no da nhan) cung ket thuc luon: khoa da huy nen may khong bao cao
+    duoc nua - truoc day job nam "Dang chay" ~15 phut toi khi bi quet, chan lich va lam app dem sai."""
     with get_db() as conn:
         conn.execute("UPDATE jobs SET status='cancelled', message='Máy đã bị gỡ khỏi hệ thống', completed_at=?, "
                      "updated_at=? WHERE agent_id=? AND status='pending'", (now_iso(), now_iso(), agent_id))
+        conn.execute("UPDATE jobs SET status='cancelled', message='Máy đã bị gỡ khỏi hệ thống khi đang chạy tác vụ', "
+                     "completed_at=?, updated_at=? WHERE status='running' AND (claimed_by=? OR agent_id=?)",
+                     (now_iso(), now_iso(), agent_id, agent_id))
         conn.execute("UPDATE schedules SET enabled=0 WHERE agent_id=?", (agent_id,))
         conn.execute("DELETE FROM agents WHERE id=?", (agent_id,))
 

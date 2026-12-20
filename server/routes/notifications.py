@@ -103,6 +103,6 @@ def api_notify():
         raise ApiError(400, "Cần JSON", "bad_json")
     try:
         ev = notify.from_webhook(payload, user_id=user["id"])
-    except (TypeError, AttributeError, ValueError):
+    except (TypeError, AttributeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
         raise ApiError(400, "Nội dung thông báo không hợp lệ", "bad_payload") from None
     return jsonify({"ok": True, "event_id": ev["id"]})

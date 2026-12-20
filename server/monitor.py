@@ -7,6 +7,7 @@ hoac lan gan nhat that bai; do: qua 2 lan muc tieu hoac chua co ban nao.
 import itertools
 import json
 import logging
+import math
 import os
 import shutil
 import threading
@@ -76,14 +77,22 @@ def _json(v, default=None):
 
 
 def _stats(b):
-    return _json(b.get("stats"))
+    v = _json(b.get("stats"))
+    return v if isinstance(v, dict) else {}
+
+
+def _n(v):
+    """So lieu da luu (ban ghi cu / agent loi co the la chuoi, am, vo cuc): so huu han >= 0 -> int, sai -> 0."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, float) and not math.isfinite(v)):
+        return 0
+    return max(0, int(v))
 
 
 def dedup(backups):
     """Tong du lieu logic cua moi snapshot v2 / tong byte da gui len kho. Vd 3 ban cua 500 MB chi gui 580 MB -> 2,6x."""
     v2 = [b for b in backups if b.get("status") == "completed" and _stats(b).get("engine") == "v2"]
-    logical = sum(int(_stats(b).get("bytes") or 0) for b in v2)
-    uploaded = sum(int(_stats(b).get("bytes_uploaded") or b.get("size") or 0) for b in v2)
+    logical = sum(_n(_stats(b).get("bytes")) for b in v2)
+    uploaded = sum(_n(_stats(b).get("bytes_uploaded") or b.get("size")) for b in v2)
     return {"snapshots": len(v2), "logical": logical, "uploaded": uploaded, "saved": max(0, logical - uploaded),
             "ratio": round(logical / uploaded, 2) if uploaded else None}
 
@@ -132,6 +141,23 @@ def _kho_refresh(key):
         _kho_refreshing.clear()
 
 
+def _kho_error(e):
+    """Loi doc /stats cua kho -> cau de hieu cho quan tri (chi tiet ky thuat nam o truong detail)."""
+    ex = requests.exceptions
+    if isinstance(e, ex.SSLError):
+        return "Lỗi chứng chỉ HTTPS khi kết nối tới kho"
+    if isinstance(e, ex.Timeout):
+        return "Kho không trả lời kịp (quá 2 giây)"
+    if isinstance(e, ex.ConnectionError):
+        return "Không kết nối được tới kho: máy kho tắt, sai địa chỉ / cổng hoặc tường lửa chặn"
+    if isinstance(e, ex.HTTPError):
+        code = e.response.status_code if e.response is not None else "?"
+        return f"Kho trả lỗi HTTP {code}" + (" - kho từ chối chứng chỉ của server" if code in (401, 403) else "")
+    if isinstance(e, ValueError):
+        return "Địa chỉ này trả lời không đúng định dạng của dịch vụ kho"
+    return "Không đọc được trạng thái kho"
+
+
 def _kho_fetch(key):
     v = None
     if config.KHO_DIR:
@@ -145,14 +171,17 @@ def _kho_fetch(key):
             r = requests.get(url + "/stats", timeout=2,
                              cert=(config.KHO_CERT, config.KHO_KEY) if config.KHO_CERT else None,
                              verify=config.KHO_CA or True)
+            r.raise_for_status()
             d = r.json()
+            if not isinstance(d, dict):
+                raise ValueError("stats không phải JSON object")
             v = {"packs": d.get("packs"), "snapshots": d.get("snapshots"), "keys": d.get("keys"),
                  "bytes_on_disk": d.get("bytes_on_disk"), "disk": d.get("disk"), "initialized": d.get("has_config"),
                  "rejected": d.get("rejected"), "requests": d.get("requests"), "version": d.get("version"),
                  "started": d.get("started"), "last_write": d.get("last_write"), "source": "url", "where": url,
                  "reachable": True}
-        except (requests.RequestException, ValueError) as e:
-            v = {"source": "url", "where": url, "reachable": False, "error": str(e)[:200]}
+        except (requests.RequestException, ValueError) as e:  # truoc day hien nguyen van "HTTPConnectionPool(...)"
+            v = {"source": "url", "where": url, "reachable": False, "error": _kho_error(e), "detail": str(e)[:300]}
     with _kho_lock:
         if (config.KHO_DIR, config.KHO_URL) == key:  # cau hinh doi trong luc doc -> bo ket qua cu
             _kho_cache.update(at=time.monotonic(), value=v, key=key)
@@ -167,6 +196,7 @@ def _online(agent):
 
 def snapshot_out(b):
     st, ss = _stats(b), _json(b.get("snapshot_summary"))
+    ss = ss if isinstance(ss, dict) else {}
     copy = st.get("engine") == "copy"  # chep nguyen file ra noi luu: khong gui gi len kho
     return {"backup_id": b["id"], "snapshot": b["filename"][3:] if b["filename"].startswith("v2-") else None,
             "kind": "copy" if copy else "v2",
