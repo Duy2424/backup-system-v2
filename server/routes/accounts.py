@@ -4,6 +4,7 @@ import logging
 import platform
 import re
 import secrets
+import sqlite3
 
 from flask import Blueprint, g, jsonify, request, session
 
@@ -110,7 +111,10 @@ def ui_user_create():
         raise ApiError(400, "Mật khẩu cần ít nhất 8 ký tự", "weak_password")
     if database.get_user_by_username(username):
         raise ApiError(409, f"Tên '{username}' đã tồn tại", "exists")
-    uid = database.create_user(username, password, role)
+    try:
+        uid = database.create_user(username, password, role)
+    except sqlite3.IntegrityError:  # 2 yeu cau cung ten cung luc: ca 2 deu qua buoc kiem tra o tren
+        raise ApiError(409, f"Tên '{username}' đã tồn tại", "exists") from None
     return jsonify({"user": user_out(database.get_user_by_id(uid), with_token=True)}), 201
 
 
@@ -127,7 +131,10 @@ def ui_user_update(uid):
         raise ApiError(400, "Mật khẩu cần ít nhất 8 ký tự", "weak_password")
     if role == "user" and target["role"] == "admin" and database.count_admins() <= 1:
         raise ApiError(409, "Phải còn ít nhất một quản trị viên", "last_admin")
-    database.update_user(uid, password=password or None, role=role)
+    try:
+        database.update_user(uid, password=password or None, role=role)
+    except database.LastAdmin:  # 2 admin ha quyen nhau cung luc
+        raise ApiError(409, "Phải còn ít nhất một quản trị viên", "last_admin") from None
     return jsonify({"user": user_out(database.get_user_by_id(uid), with_token=True)})
 
 
@@ -146,5 +153,8 @@ def ui_user_delete(uid):
         raise ApiError(409, "Không thể tự xoá tài khoản đang dùng", "self")
     if not database.get_user_by_id(uid):
         raise ApiError(404, "Không tìm thấy người dùng", "not_found")
-    database.delete_user(uid)  # file backup trong kho khong bi xoa
+    try:
+        database.delete_user(uid)  # file backup trong kho khong bi xoa
+    except database.LastAdmin:  # 2 admin xoa nhau cung luc
+        raise ApiError(409, "Phải còn ít nhất một quản trị viên", "last_admin") from None
     return jsonify({"ok": True})

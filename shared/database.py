@@ -445,6 +445,20 @@ def create_user(username, password, role="user"):
         return cur.lastrowid
 
 
+class LastAdmin(Exception):
+    """Thao tac se lam he thong khong con quan tri vien nao."""
+
+
+def _keep_an_admin(conn, user_id):
+    """Goi trong giao dich BEGIN IMMEDIATE (kiem tra + ghi nguyen tu): user_id dang la quan tri vien thi phai con 1
+    quan tri vien KHAC. Truoc day route dem so admin roi moi ghi o 2 buoc rieng: 2 admin ha quyen / xoa nhau cung luc
+    deu qua buoc dem -> he thong mat het quan tri vien."""
+    r = conn.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+    if r and r["role"] == "admin" and not conn.execute(
+            "SELECT 1 FROM users WHERE role='admin' AND id<>? LIMIT 1", (user_id,)).fetchone():
+        raise LastAdmin()
+
+
 def update_user(user_id, username=None, password=None, role=None):
     sets, args = [], []
     if username:
@@ -458,6 +472,9 @@ def update_user(user_id, username=None, password=None, role=None):
         args.append(role)
     if sets:
         with get_db() as conn:
+            if role and role != "admin":
+                conn.execute("BEGIN IMMEDIATE")
+                _keep_an_admin(conn, user_id)
             conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*args, user_id))
 
 
@@ -470,6 +487,8 @@ def rotate_token(user_id):
 
 def delete_user(user_id):
     with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _keep_an_admin(conn, user_id)
         conn.execute("DELETE FROM users WHERE id=?", (user_id,))
 
 
