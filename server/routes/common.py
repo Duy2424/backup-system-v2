@@ -1,6 +1,7 @@
 """Phan dung chung cua cac nhom route: loi tra ve cho client, doc / kiem tra du lieu gui len, xac thuc (phien web
 + CSRF, khoa rieng cua may tram), trang thai rieng cua moi app (Runtime) va cac buoc tao job dung o nhieu trang."""
 import hmac
+import math
 import os
 import re
 import threading
@@ -11,7 +12,7 @@ import requests
 from flask import current_app, g, jsonify, request, session
 
 from shared import config, database
-from server.routes.serializers import _loads, job_out
+from server.routes.serializers import job_out
 
 FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.bkup$")
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -94,7 +95,7 @@ def _int(value, default, lo, hi):
     """So nguyen tu query/JSON; sai kieu -> 400 thay vi loi 500."""
     try:
         return max(lo, min(int(value if value not in (None, "") else default), hi))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON (agent loi / gia mao)
         raise ApiError(400, "Giá trị số không hợp lệ", "bad_number") from None
 
 
@@ -115,6 +116,54 @@ def _pick(value, allowed):
 def _obj(value):
     """Doi tuong JSON con do agent gui: sai kieu -> {} (ban sao luu van duoc ghi nhan)."""
     return value if isinstance(value, dict) else {}
+
+
+MAX_STAT = 2 ** 53  # so nguyen lon nhat JSON / JavaScript con giu dung tung don vi
+
+
+def _stat_num(v):
+    """So lieu agent bao (so file, so byte, so giay...): so huu han >= 0, toi da MAX_STAT; sai kieu, am, NaN, vo cuc,
+    true/false -> None. Truoc day luu nguyen van: mot chuoi 'abc' lam trang Tong quan loi 500 va dung luon viec
+    kiem tra RPO cua ca tai khoan."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if isinstance(v, float) and not math.isfinite(v) or v < 0:
+        return None
+    v = min(v, MAX_STAT)
+    return int(v) if isinstance(v, int) or v.is_integer() else v
+
+
+def _stats_obj(value, limit=64):
+    """Bang thong ke agent bao: chi giu cap ten -> so (da lam sach) hoac true/false."""
+    out = {}
+    for k, v in list(_obj(value).items())[:limit]:
+        if not isinstance(k, str) or len(k) > 64:
+            continue
+        if isinstance(v, bool):
+            out[k] = v
+        elif (n := _stat_num(v)) is not None:
+            out[k] = n
+    return out
+
+
+def _summary_obj(value):
+    """Tom tat snapshot agent bao: tong so file, tong dung luong, so file bo qua - so nguyen >= 0, sai -> bo."""
+    v = _obj(value)
+    return {k: int(n) for k in ("total_files", "total_size", "skipped") if (n := _stat_num(v.get(k))) is not None}
+
+
+def _copy_items(value, limit=50):
+    """Danh sach muc da chep (sao luu kieu sao chep) agent bao: dung kieu tung truong, app hien thang ra bang."""
+    out = []
+    for it in (value if isinstance(value, list) else [])[:limit]:
+        if not isinstance(it, dict):
+            continue
+        txt = {k: (str(it[k])[:4096] if isinstance(it.get(k), (str, int, float)) and not isinstance(it.get(k), bool)
+                   else None) for k in ("source", "target")}
+        n = {k: (int(x) if (x := _stat_num(it.get(k))) is not None else None) for k in ("files", "bytes")}
+        out.append({**txt, "kind": str(it["kind"])[:16] if isinstance(it.get("kind"), str) else None,
+                    "replaced": bool(it.get("replaced")) if isinstance(it.get("replaced"), (bool, int)) else False, **n})
+    return out
 
 
 def _strs(value, limit=1000, maxlen=4096):
@@ -162,15 +211,7 @@ def _copy_options(data, comps):
     return {"paths": paths, "dest": dest, "copy_mode": mode}
 
 
-def _reject_duplicate(user_id, job_type, params, agent_id=None):
-    """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay (tren cung may)."""
-    # loc theo may ngay trong SQL: hang nghin job dang cho tren tram may khong bi doc + giai JSON moi lan tao job
-    with database.get_db() as conn:
-        rows = conn.execute("SELECT params FROM jobs WHERE user_id=? AND job_type=? AND agent_id IS ? "
-                            "AND status IN ('pending','running')", (user_id, job_type, agent_id)).fetchall()
-    for r in rows:
-        if (_loads(r["params"], {}) or {}) == params:
-            raise ApiError(409, "Tác vụ giống hệt đang chờ hoặc đang chạy", "duplicate")
+DUPLICATE_MSG = "Tác vụ giống hệt đang chờ hoặc đang chạy"
 
 
 def _agent_names(user_id, agents=None):
@@ -306,7 +347,10 @@ def _target_agent(data, default=None):
 
 
 def _new_job(job_type, params, agent_id=None, backup_id=None, check_dup=True):
-    if check_dup:
-        _reject_duplicate(g.user["id"], job_type, params, agent_id)
-    jid = database.create_job(g.user["id"], job_type, params, backup_id=backup_id, agent_id=agent_id)
+    """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay (tren cung may); kiem tra va
+    tao nguyen tu trong CSDL (database.create_job unique=True)."""
+    jid = database.create_job(g.user["id"], job_type, params, backup_id=backup_id, agent_id=agent_id,
+                              unique=check_dup)
+    if jid is None:
+        raise ApiError(409, DUPLICATE_MSG, "duplicate")
     return jsonify({"job": job_out(database.get_job(jid), _agent_names(g.user["id"]))}), 201

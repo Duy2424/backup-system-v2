@@ -53,11 +53,13 @@ def backup_kind(filename):
 
 def backup_out(b):
     ss = _loads(b.get("snapshot_summary"), {}) or {}
+    ss = ss if isinstance(ss, dict) else {}  # ban ghi cu / hong: khong de 1 ban lam loi ca danh sach
     return {"id": b["id"], "filename": b["filename"], "size": b.get("size") or 0, "status": b["status"],
             "created_at": ts(b.get("created_at")), "backup_type": b.get("backup_type"),
             "components": ss.get("components") or [], "files": ss.get("total_files"),
             "source_bytes": ss.get("total_size"), "paths": _loads(b.get("paths"), []) or [],
-            "stats": _loads(b.get("stats"), {}) or {}, "kind": backup_kind(b["filename"]),
+            "stats": st if isinstance(st := _loads(b.get("stats"), {}) or {}, dict) else {},
+            "kind": backup_kind(b["filename"]),
             "copy": ss.get("copy"), "host": b.get("host"), "agent_id": b.get("agent_id")}
 
 
