@@ -64,6 +64,12 @@ def longpoll_limit():
 
 # --- app
 
+BIG_BODY_PATHS = ("/api/storage/", "/api/kho/")  # file .bkup / mau kho: route tu kiem tra kich thuoc
+OPEN_PATHS = ("/api/agents/enroll", "/api/ui/login", "/api/notify")  # goi duoc khi chua dang nhap
+OPEN_BODY_LIMIT = 1024 ** 2  # 1 MB - cac yeu cau nay chi vai tram byte
+JSON_BODY_LIMIT = 64 * 1024 ** 2  # bao cao agent lon nhat (file .backup router dang base64...) con xa moi toi
+
+
 def create_app(start_scheduler=False):
     config.ensure_dirs()
     app = Flask(__name__, static_folder="static", template_folder="templates")
@@ -113,6 +119,19 @@ def create_app(start_scheduler=False):
     def _not_allowed(e):
         return jsonify({"error": "method_not_allowed", "message": "Phương thức không được phép"}), 405
 
+    @app.before_request
+    def _body_limit():
+        """Than yeu cau JSON qua lon -> 413 TRUOC khi doc: MAX_CONTENT_LENGTH de trong cho file .bkup / mau kho
+        (route rieng tu kiem tra), nen truoc day /api/agents/enroll hay /api/ui/login (khong can dang nhap) se doc +
+        giai JSON bao nhieu cung duoc - vai yeu cau 1 GB la het RAM server."""
+        if request.method not in ("POST", "PUT", "PATCH") or request.path.startswith(BIG_BODY_PATHS):
+            return None
+        n = request.content_length
+        limit = OPEN_BODY_LIMIT if request.path in OPEN_PATHS else JSON_BODY_LIMIT
+        if n is not None and n > limit:
+            raise ApiError(413, f"Dữ liệu gửi lên quá lớn (tối đa {limit // 1024 ** 2} MB)", "too_large")
+        return None
+
     @app.after_request
     def _headers(resp):
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -133,6 +152,7 @@ def create_app(start_scheduler=False):
         cloud.start_scheduler(app.config["SECRET_KEY"])
         notify.start_poller()  # nhan nut Binh thuong / Su co tu Telegram
         monitor.start_rpo_monitor(notify.notify)  # RPO doi mau -> su kien + Telegram
+        monitor.prefetch_kho()  # doc kho san o nen: trang Tong quan dau tien da co so lieu kho
     return app
 
 

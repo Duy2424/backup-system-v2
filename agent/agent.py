@@ -18,7 +18,7 @@ import requests  # noqa: E402
 
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
-from shared.text import vn_int, vn_mb, vn_num  # noqa: E402
+from shared.text import vn_bytes, vn_int, vn_num  # noqa: E402
 from agent import backup_logic, copy_guard, file_copy, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
@@ -226,7 +226,7 @@ def _legacy_backup(api, job, rep):
         api.backup_done(job["id"], payload)
         s = payload["stats"]
         return (f"Sao lưu v2 xong: {vn_int(s['files'])} file, mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
-                f"gửi {vn_mb(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
+                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
     result = backup_logic.perform_backup(user, paths=params.get("paths"),
                                          components=params.get("components"), progress_cb=rep)
     api.backup_done(job["id"], {
@@ -235,7 +235,7 @@ def _legacy_backup(api, job, rep):
         "paths": params.get("paths") or config.DEFAULT_BACKUP_PATHS, "components": result["components"],
     })
     s = result["stats"]
-    return (f"Sao lưu xong: {vn_int(s['files'])} file, gửi {vn_mb(s['bytes_uploaded'])}, "
+    return (f"Sao lưu xong: {vn_int(s['files'])} file, gửi {vn_bytes(s['bytes_uploaded'])}, "
             f"{vn_num(s['seconds'])} giây" + (f", bỏ qua {s['skipped']} file" if s["skipped"] else ""))
 
 
@@ -278,7 +278,7 @@ def handle_backup(api, job):
                                     "stats": {"seconds": round(secs, 2), "files": r["files"], "bytes_source": r["bytes"],
                                               "skipped": len(r["skipped"])}})
         replaced = sum(1 for it in r["items"] if it["replaced"])
-        msgs.append(f"Chép {vn_int(r['files'])} file ({vn_mb(r['bytes'])}) vào {r['dest']}"
+        msgs.append(f"Chép {vn_int(r['files'])} file ({vn_bytes(r['bytes'])}) vào {r['dest']}"
                     + (f", thay thế {replaced} bản cũ" if replaced else "")
                     + (f", bỏ qua {len(r['skipped'])} file không đọc được" if r["skipped"] else ""))
     if not sys_comps:
@@ -293,7 +293,7 @@ def handle_backup(api, job):
         api.backup_done(job["id"], payload)
         s = payload["stats"]
         msgs.append(f"cấu hình hệ thống lên kho v2 (mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
-                    f"gửi {vn_mb(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây)")
+                    f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây)")
         return "Sao lưu xong: " + "; ".join(msgs)
     result = backup_logic.perform_backup(user, components=sys_comps, progress_cb=rep_sys, full=full)
     api.backup_done(job["id"], {
@@ -303,7 +303,7 @@ def handle_backup(api, job):
     })
     s = result["stats"]
     msgs.append(f"cấu hình hệ thống ({len(sys_comps)} thành phần{', kèm SQL + Registry' if full else ''}) "
-                f"vào {result['filename']}, gửi {vn_mb(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
+                f"vào {result['filename']}, gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
     return "Sao lưu xong: " + "; ".join(msgs)
 
 
@@ -323,7 +323,7 @@ def handle_restore(api, job):
         if r.get("selected"):
             if r["dry_run"]:
                 return f"Chạy thử tải về: {vn_int(r['to_add_or_overwrite'])} file sẽ được ghi vào {r['target']}"
-            return (f"Tải về xong: {vn_int(r['files'])} file ({vn_mb(r['bytes'])}) từ {vn_int(r['selected'])} mục "
+            return (f"Tải về xong: {vn_int(r['files'])} file ({vn_bytes(r['bytes'])}) từ {vn_int(r['selected'])} mục "
                     f"đã chọn, vào {r['target']}")
         head = "Chạy thử" if r["dry_run"] else "Khôi phục v2 xong"
         return (f"{head}: ghi {vn_int(r['to_add_or_overwrite'])}, giữ nguyên {vn_int(r['unchanged'])}, "
@@ -474,7 +474,7 @@ def handle_router_backup(api, job):
     nbin = len(res["binary_b64"]) * 3 // 4
     return (f"Sao lưu router '{info['identity']}' (RouterOS {info['version']}) xong: "
             f"cấu hình {vn_int(res['rsc'].count(chr(10)))} dòng"
-            + (f" + file .backup {vn_mb(nbin) if nbin >= 1048576 else f'{vn_num(nbin / 1024, 1)} KB'}" if nbin else ""))
+            + (f" + file .backup {vn_bytes(nbin)}" if nbin else ""))
 
 
 def handle_router_restore(api, job):
@@ -514,7 +514,7 @@ def handle_verify(api, job):
     rep(5, "Đang khôi phục thử vài file ngẫu nhiên từ snapshot mới nhất…", force=True)
     r = eng.verify(sample=int(params.get("sample") or 20))
     msg = (f"Khôi phục thử snapshot {r['snapshot'][:12]} ({str(r['snapshot_time'])[:16]}): "
-           f"{vn_int(r['ok'])}/{vn_int(r['checked'])} file khớp SHA-256, {vn_mb(r['bytes'])}, {vn_num(r['seconds'])} giây")
+           f"{vn_int(r['ok'])}/{vn_int(r['checked'])} file khớp SHA-256, {vn_bytes(r['bytes'])}, {vn_num(r['seconds'])} giây")
     if r["result"] != "OK":
         raise RuntimeError(msg + "; LỖI: " + "; ".join(f"{f['path']}: {f['error']}" for f in r["failed"][:3]))
     return msg

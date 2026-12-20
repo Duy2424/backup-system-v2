@@ -2,6 +2,7 @@
 import json
 import time
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QPlainTextEdit, QSplitter, QVBoxLayout
 
 from desktop import fmt
@@ -45,7 +46,8 @@ class JobsPage(Page):
         split = QSplitter()
         split.setChildrenCollapsible(False)
         c = Card(None).set_flush()
-        self.table = Table(["#", "Tác vụ", "Máy", "Trạng thái", "Tiến độ", "Tạo lúc", "Thời gian chạy", "Kết quả"], stretch=7)
+        self.table = Table(["#", "Tác vụ", "Máy", "Trạng thái", "Tiến độ", "Tạo lúc", "Thời gian chạy", "Kết quả"], stretch=7,
+                           optional=(6, 5, 4), min_stretch=120)
         self.table.itemSelectionChanged.connect(self._detail)
         c.add(self.table, 1)
         self.empty = EmptyState("activity", "Chưa có tác vụ nào")
@@ -122,8 +124,8 @@ class JobsPage(Page):
             self.dl.addStretch(1)
             return
         top = QHBoxLayout()
-        top.addWidget(label(f"#{j['id']} {fmt.job_title(j)}", "h2"), 1)
-        top.addWidget(job_pill(j["status"]))
+        top.addWidget(label(f"#{j['id']} {fmt.job_title(j)}", "h2", wrap=True), 1)
+        top.addWidget(job_pill(j["status"]), 0, Qt.AlignTop)
         self.dl.addLayout(top)
         self.dl.addWidget(progress(j.get("progress") or 0, {"completed": "ok", "failed": "err"}.get(j["status"])))
         if j.get("message"):

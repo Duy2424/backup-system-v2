@@ -14,6 +14,8 @@ bp = Blueprint("network", __name__)
 def _net_err(fn, *a, **kw):
     try:
         return fn(*a, **kw)
+    except netstore.NameTaken as e:
+        raise ApiError(409, f"Đã có profile tên '{e}'", "exists") from None
     except netstore.InputError as e:
         raise ApiError(400, str(e), "bad_input") from None
 
@@ -71,7 +73,7 @@ def ui_profile_create():
         state = d.get("state")
     else:
         raise ApiError(400, "Kiểu tạo profile không hợp lệ", "bad_mode")
-    pid = _net_err(netstore.save_profile, g.user["id"], name, state, mode, desc)
+    pid = _net_err(netstore.save_profile, g.user["id"], name, state, mode, desc, rename=False)
     return jsonify({"profile": netstore.profile_out(netstore.get_profile(pid))}), 201
 
 
@@ -86,7 +88,8 @@ def ui_profile_update(pid):
     if d.get("adapters") is not None or d.get("routes") is not None:  # sua noi dung (kieu nhap tay)
         _net_err(netstore.save_profile, g.user["id"], p["name"], _net_err(netstore.manual_state, d), "manual",
                  profile_id=pid)
-    netstore.update_profile_meta(pid, name, str(d["description"]).strip()[:300] if "description" in d else None)
+    _net_err(netstore.update_profile_meta, pid, name,
+             str(d["description"]).strip()[:300] if "description" in d else None)
     return jsonify({"profile": netstore.profile_out(netstore.get_profile(pid))})
 
 

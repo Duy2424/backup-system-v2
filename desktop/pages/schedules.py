@@ -6,7 +6,8 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFor
 from desktop import fmt, tasks
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
-from desktop.widgets import Card, EmptyState, Pill, Table, ask_text, button, confirm, label, set_busy, toast
+from desktop.widgets import (Card, EmptyState, Pill, Table, ask_text, button, confirm, fit_to_screen, label, set_busy,
+                             toast)
 
 
 class ScheduleDialog(QDialog):
@@ -15,7 +16,7 @@ class ScheduleDialog(QDialog):
         self.api, self.agents = api, [a for a in agents if not a.get("disabled")]
         self.created = None
         self.setWindowTitle("Tạo lịch tự động")
-        self.resize(720, 720)
+        fit_to_screen(self, 720, 720)  # 720 dong cao hon ca vung lam viec cua laptop zoom 150% (672)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.addWidget(label("Lịch tự động", "h1"))
@@ -85,6 +86,7 @@ class ScheduleDialog(QDialog):
         for b in (self.st_kho, self.st_copy):
             b.toggled.connect(self._update)
             fl.addWidget(b)
+        fl.addWidget(label("Thư mục nguồn trên máy đã chọn", "muted"))  # truoc day: o trang khong ghi gi
         sr = QHBoxLayout()
         self.sources = QListWidget()
         self.sources.setObjectName("plainList")
@@ -191,7 +193,7 @@ class SchedulesPage(Page):
         self.items, self.agents = [], []
         c = Card(None).set_flush()
         self.table = Table(["Tên", "Máy", "Việc", "Tần suất", "Thành phần / nơi lưu", "Lần tới", "Lần trước", "Trạng thái"],
-                           stretch=4)
+                           stretch=4, optional=(6, 2), min_stretch=140)
         c.add(self.table, 1)
         self.empty = EmptyState("calendar", "Chưa có lịch nào", "Lịch giúp sao lưu đều đặn mà không cần nhớ bấm.",
                                 button("Tạo lịch", "plus", "primary", on_click=self.create))
@@ -222,7 +224,9 @@ class SchedulesPage(Page):
                     detail = fmt.comp_summary(x.get("components"))
                     if "files" in (x.get("components") or []):
                         detail += f" → {x['dest']}" if x.get("dest") else " → kho"
-                rows.append((x["id"], [x["name"], x.get("agent_name") or "Máy bất kỳ", what, fmt.schedule_text(x),
+                # lich cua may da go: server khong con ten may -> noi ro thay vi "May bat ky" (sai: lich khong chay)
+                machine = x.get("agent_name") or (f"Máy đã gỡ (#{x['agent_id']})" if x.get("agent_id") else "Máy bất kỳ")
+                rows.append((x["id"], [x["name"], machine, what, fmt.schedule_text(x),
                                        (detail, "\n".join(x.get("paths") or [])),
                                        (fmt.fmt_relative(x.get("next_run")), fmt.fmt_date(x.get("next_run"))) if x.get("enabled") else "–",
                                        fmt.fmt_relative(x.get("last_run")) if x.get("last_run") else "Chưa chạy",

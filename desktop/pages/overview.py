@@ -1,4 +1,6 @@
 """Tong quan: trang thai truoc tien - RPO toan he thong, tung may, viec dang chay, su kien moi."""
+from html import escape
+
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from desktop import fmt, theme
@@ -48,6 +50,7 @@ class OverviewPage(Page):
         self.lay.addWidget(self.banner)
 
         tiles = QGridLayout()
+        tiles.setContentsMargins(0, 0, 0, 0)  # thang le voi banner va the Su kien (truoc day lech ~10 px)
         tiles.setSpacing(14)
         self.t_agents = StatTile("Máy trạm", "computer")
         self.t_backups = StatTile("Bản sao lưu", "archive")
@@ -61,8 +64,10 @@ class OverviewPage(Page):
         self.lay.addWidget(tw)
 
         mid = QHBoxLayout()
+        mid.setContentsMargins(0, 0, 0, 0)
         mid.setSpacing(14)
-        self.machines = Table(["Máy", "Trạng thái", "RPO", "Sao lưu thành công gần nhất", "Đang làm"], stretch=3)
+        self.machines = Table(["Máy", "Trạng thái", "RPO", "Sao lưu thành công gần nhất", "Đang làm"], stretch=3,
+                              optional=(4,), min_stretch=130)
         self.machines.setMinimumHeight(220)
         self.machines.activated_id.connect(lambda _id: self.ctx.navigate("agents", select=_id))
         mc = Card("Máy trạm", (button("Quản lý máy", "chev", "ghost", on_click=lambda: self.ctx.navigate("agents")),))
@@ -75,6 +80,7 @@ class OverviewPage(Page):
         mid.addWidget(mc, 3)
 
         right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)  # the ben phai thang hang tren voi the May tram
         right.setSpacing(14)
         self.active_card = Card("Đang chạy", (button("Tất cả tác vụ", "chev", "ghost",
                                                      on_click=lambda: self.ctx.navigate("jobs")),))
@@ -85,7 +91,7 @@ class OverviewPage(Page):
         self.active_card.add(holder)
         right.addWidget(self.active_card)
         self.next_card = Card("Lịch kế tiếp")
-        self.next_text = label("–", wrap=True)
+        self.next_text = label("–", wrap=True, rich=True)
         self.next_card.add(self.next_text)
         right.addWidget(self.next_card)
         right.addStretch(1)
@@ -96,11 +102,16 @@ class OverviewPage(Page):
         mw.setLayout(mid)
         self.lay.addWidget(mw)
 
-        self.events = Table(["Thời gian", "Mức", "Loại", "Nội dung"], stretch=3)
+        self.events = Table(["Thời gian", "Mức", "Loại", "Nội dung"], stretch=3, optional=(2,), min_stretch=200)
         self.events.setMinimumHeight(260)
         self.events.activated_id.connect(lambda _id: self.ctx.navigate("events", select=_id))
         ec = Card("Sự kiện gần đây", (button("Xem tất cả", "chev", "ghost", on_click=lambda: self.ctx.navigate("events")),))
         ec.set_flush().add(self.events, 1)
+        # chua co su kien: truoc day chi con dong tieu de bang trong tron
+        self.events_empty = EmptyState("bell", "Chưa có sự kiện nào",
+                                       "Sao lưu xong / lỗi, máy đăng ký, cảnh báo RPO… sẽ hiện ở đây.")
+        self.events_empty.hide()
+        ec.add(self.events_empty)
         self.lay.addWidget(ec)
         self.lay.addStretch(1)
 
@@ -116,7 +127,13 @@ class OverviewPage(Page):
                  "vang": "Cần chú ý - bản sao lưu sắp quá hạn",
                  "do": "Chưa an toàn - bản sao lưu đã quá hạn"}.get(st, "Chưa có dữ liệu RPO")
         target = rpo.get("target_hours")
-        self.banner.set(kind, title, (rpo.get("message") or "") + (f"  (mục tiêu {fmt.fmt_hours(target)})" if target else ""))
+        msg = rpo.get("message") or ""
+        if target and "mục tiêu" not in msg:  # thong diep da noi muc tieu thi khong lap lai "(muc tieu 24,0 gio)"
+            msg += f"  (mục tiêu {fmt.fmt_hours(target)})"
+        if not (d.get("agents") or []):  # moi cai: chua co may nao - khong bao dong do "qua han"
+            kind, title = "info", "Chưa có máy nào được bảo vệ"
+            msg = "Thêm máy trạm (cài agent rồi đăng ký bằng mã) để bắt đầu sao lưu - RPO được tính từ bản đầu tiên."
+        self.banner.set(kind, title, msg)
         n_alert = d.get("alerts_open") or 0
         self.alert_btn.setText(f"{n_alert} cảnh báo chưa xác nhận")
         self.alert_btn.setVisible(bool(n_alert))
@@ -131,7 +148,9 @@ class OverviewPage(Page):
         self.t_backups.set(fmt.fmt_int(s.get("total_backups")),
                            f"{fmt.fmt_bytes(s.get('total_size'))} · gần nhất {fmt.fmt_relative(last['created_at']) if last else '–'}")
         dd, kho = v2.get("dedup") or {}, v2.get("kho") or {}
-        if kho and kho.get("reachable", True):
+        if kho.get("checking"):  # server vua bat / vua doi kho, dang doc o nen: lan hoi sau (4 giay) co ket qua
+            self.t_kho.set("–", "Đang kiểm tra kho…")
+        elif kho and kho.get("reachable", True):
             self.t_kho.set(fmt.fmt_ratio(dd.get("ratio")) if dd.get("ratio") else fmt.fmt_int(kho.get("snapshots")),
                            ("tỉ lệ khử trùng lặp · " if dd.get("ratio") else "snapshot · ") +
                            f"{fmt.fmt_int(kho.get('snapshots'))} snapshot, {fmt.fmt_bytes(kho.get('bytes_on_disk'))} trên đĩa")
@@ -180,7 +199,8 @@ class OverviewPage(Page):
             self.active_box.addWidget(e)
         ns = d.get("next_schedule")
         self.next_text.setText(
-            f"<b>{ns['name']}</b><br>{fmt.schedule_text(ns)} · {ns.get('agent_name') or 'máy bất kỳ'}<br>"
+            f"<b>{escape(ns['name'])}</b><br>{escape(fmt.schedule_text(ns))} · "
+            f"{escape(ns.get('agent_name') or 'máy bất kỳ')}<br>"
             f"<span style='color:{theme.color('ink-2')}'>Lần tới: {fmt.fmt_date(ns['next_run'])} "
             f"({fmt.fmt_relative(ns['next_run'])})</span>" if ns else "Chưa có lịch tự động nào đang bật.")
 
@@ -191,3 +211,5 @@ class OverviewPage(Page):
                                       fmt.EVENT_KIND.get(e.get("kind"), e.get("kind")),
                                       (e.get("title"), e.get("message"))]))
         self.events.fill(ev_rows)
+        self.events.setVisible(bool(ev_rows))
+        self.events_empty.setVisible(not ev_rows)

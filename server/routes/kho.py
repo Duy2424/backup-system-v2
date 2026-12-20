@@ -12,7 +12,8 @@ bp = Blueprint("kho", __name__)
 @ui_auth()
 def ui_kho():
     return jsonify({"kho": monitor.kho_stats(force=request.args.get("refresh") == "1"),
-                    "dedup": monitor.dedup(database.list_backups(g.user["id"], 300)), "rpo_hours": config.RPO_HOURS})
+                    "dedup": monitor.dedup(database.list_backups(g.user["id"], 300)), "rpo_hours": config.RPO_HOURS,
+                    "cache_seconds": monitor.KHO_TTL})
 
 
 @bp.post("/api/ui/kho/verify")

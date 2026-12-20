@@ -16,8 +16,9 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from shared import config, database
 from server import agenthub, monitor, netstore, notify
-from server.routes.common import (FILENAME_RE, ApiError, _agent_id, _body, _float, _int, _json_obj, _obj, _open_sockets,
-                                  _strs, _touch_agent, agent_auth, rt, user_dir)
+from server.routes.common import (FILENAME_RE, MAX_STAT, ApiError, _agent_id, _body, _copy_items, _float, _int,
+                                  _json_obj, _obj, _open_sockets, _stats_obj, _strs, _summary_obj, _touch_agent,
+                                  agent_auth, rt, user_dir)
 from server.routes.serializers import _loads
 
 JOB_STATUSES = {"running", "completed", "failed", "cancelled"}
@@ -27,6 +28,7 @@ BUSY_RETRY = (2, 6)   # giay: het cho long-poll -> agent quay lai sau ngau nhien
 
 log = logging.getLogger("server")
 bp = Blueprint("agent_api", __name__)
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")  # dieu khien + dao chieu chu
 
 
 @bp.post("/api/agents/enroll")
@@ -49,8 +51,13 @@ def api_agent_enroll():
         enroll_limiter.fail(ip)
         raise ApiError(401, "Đây là token tài khoản - không còn dùng để đăng ký máy. Tạo mã đăng ký ở app quản trị: "
                             "Máy trạm > Thêm máy", "account_token")
-    hostname = (str(d.get("hostname") or "").strip() or ip)[:100]
-    info = {k: d[k] for k in ("engine", "elevated", "os") if k in d}
+    # ky tu dieu khien (xuong dong, NUL...) trong ten may lam lech dong bang / thong bao cua app -> doi thanh dau cach
+    hostname = (" ".join(_CTRL.sub(" ", str(d.get("hostname") or "")).split()) or ip)[:100]
+    # cung kieu / do dai nhu header X-Agent-* (_agent_info): truoc day luu nguyen van - engine la danh sach / so lam
+    # trang May tram cua app loi khi ve (goi .upper())
+    info = {k: v for k, v in (("engine", d.get("engine")[:10] if isinstance(d.get("engine"), str) else None),
+                              ("elevated", d.get("elevated") if isinstance(d.get("elevated"), bool) else None),
+                              ("os", d.get("os")[:120] if isinstance(d.get("os"), str) else None)) if v is not None}
     try:
         aid, key, t = database.enroll_with_code(code, agent_uid, hostname,
                                                 str(d.get("platform") or "")[:120] or None,
@@ -298,48 +305,49 @@ def _backup_done(job_id):
         if not re.fullmatch(r"v2-[0-9a-f]{64}", filename):
             raise ApiError(400, "Tên snapshot v2 không hợp lệ", "bad_filename")
         comps = _strs(d.get("components"), 64, 64)
-        ss = dict(_obj(d.get("snapshot_summary")), components=comps)
+        ss = dict(_summary_obj(d.get("snapshot_summary")), components=comps)
         bid = database.create_backup_record(g.agent_user["id"], filename, _strs(d.get("paths")),
                                             "full" if set(comps) >= set(config.BACKUP_COMPONENTS) else "selected")
-        database.update_backup(bid, size=_int(d.get("size"), 0, 0, 2 ** 62), status="completed",
+        database.update_backup(bid, size=_int(d.get("size"), 0, 0, MAX_STAT), status="completed",
                                host=_host(), agent_id=_agent_id(),
                                snapshot_summary=json.dumps(ss, ensure_ascii=False),
-                               stats=json.dumps(dict(_obj(d.get("stats")), engine="v2"), ensure_ascii=False))
+                               stats=json.dumps(dict(_stats_obj(d.get("stats")), engine="v2"), ensure_ascii=False))
         database.update_job(job_id, backup_id=bid)
         _after_backup(g.agent_user["id"])
         return jsonify({"ok": True, "backup_id": bid})
     if d.get("engine") == "copy":
         # sao luu file kieu sao chep: du lieu nam o noi nguoi dung chon tren may agent; server luu danh sach muc
         cp = _obj(d.get("copy"))
-        items = [{k: it.get(k) for k in ("source", "kind", "target", "replaced", "files", "bytes")}
-                 for it in (cp.get("items") if isinstance(cp.get("items"), list) else [])[:50] if isinstance(it, dict)]
+        items = _copy_items(cp.get("items"))
         name = f"copy_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id}"
-        ss = {"components": ["files"], "total_files": _int(cp.get("files"), 0, 0, 2 ** 62), "total_size": _int(cp.get("bytes"), 0, 0, 2 ** 62),
-              "copy": {"dest": str(cp.get("dest") or "")[:1024], "mode": str(cp.get("mode") or "")[:16] or None,
+        dest, mode = cp.get("dest"), cp.get("mode")
+        ss = {"components": ["files"], "total_files": _int(cp.get("files"), 0, 0, MAX_STAT),
+              "total_size": _int(cp.get("bytes"), 0, 0, MAX_STAT),
+              "copy": {"dest": dest[:1024] if isinstance(dest, str) else "",
+                       "mode": mode[:16] if isinstance(mode, str) and mode else None,
                        "items": items, "skipped": len(cp["skipped"]) if isinstance(cp.get("skipped"), list) else 0}}
-        bid = database.create_backup_record(g.agent_user["id"], name,
-                                            [str(it.get("source") or "")[:4096] for it in items], "selected")
-        database.update_backup(bid, size=_int(cp.get("bytes"), 0, 0, 2 ** 62), status="completed",
+        bid = database.create_backup_record(g.agent_user["id"], name, [it["source"] or "" for it in items], "selected")
+        database.update_backup(bid, size=_int(cp.get("bytes"), 0, 0, MAX_STAT), status="completed",
                                host=_host(), agent_id=_agent_id(),
                                snapshot_summary=json.dumps(ss, ensure_ascii=False),
-                               stats=json.dumps(dict(_obj(d.get("stats")), engine="copy"), ensure_ascii=False))
+                               stats=json.dumps(dict(_stats_obj(d.get("stats")), engine="copy"), ensure_ascii=False))
         database.update_job(job_id, backup_id=bid)
         _after_backup(g.agent_user["id"])
         return jsonify({"ok": True, "backup_id": bid})
     if not FILENAME_RE.match(filename):
         raise ApiError(400, "Tên file không hợp lệ", "bad_filename")
     path = os.path.join(user_dir(g.agent_user["id"]), filename)
-    if not os.path.isfile(path) or os.path.getsize(path) != _int(d.get("size"), -1, -1, 2 ** 62):
+    if not os.path.isfile(path) or os.path.getsize(path) != _int(d.get("size"), -1, -1, MAX_STAT):
         raise ApiError(409, "File backup trên kho không khớp báo cáo của agent", "mismatch")
     comps = _strs(d.get("components"), 64, 64)
-    ss = dict(_obj(d.get("snapshot_summary")), components=comps)
+    ss = dict(_summary_obj(d.get("snapshot_summary")), components=comps)
     is_full = set(comps) >= set(config.BACKUP_COMPONENTS)
     bid = database.create_backup_record(g.agent_user["id"], filename, _strs(d.get("paths")),
                                         "full" if is_full else "selected")
     database.update_backup(bid, size=os.path.getsize(path), status="completed",
                            host=_host(), agent_id=_agent_id(),
                            snapshot_summary=json.dumps(ss, ensure_ascii=False),
-                           stats=json.dumps(_obj(d.get("stats")), ensure_ascii=False))
+                           stats=json.dumps(_stats_obj(d.get("stats")), ensure_ascii=False))
     database.update_job(job_id, backup_id=bid)
     _after_backup(g.agent_user["id"])
     return jsonify({"ok": True, "backup_id": bid})

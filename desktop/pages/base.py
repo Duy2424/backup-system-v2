@@ -107,11 +107,16 @@ class Page(QWidget):
             try:
                 if on_err:
                     on_err(e)
-                elif not quiet and getattr(e, "status", None) != 401:
+                elif not quiet and getattr(e, "status", None) != 401 and not self._offline(e):
                     toast(str(e), "err")
             finally:
                 done()
         tasks.run(fn, ok, err, owner=self)
+
+    def _offline(self, e):
+        """Loi mang (status 0) khi cua so chinh da biet mat ket noi: thanh trang thai dang bao roi - lam moi dinh ky
+        khong ban them thong bao loi moi vai giay."""
+        return getattr(e, "status", None) == 0 and getattr(self.ctx, "_online", None) is False
 
     def act(self, fn, on_ok=None, button=None, busy_text="Đang xử lý…", ok_msg=None, on_err=None):
         """Thao tac nguoi dung (bam nut): khoa nut, bao loi bang thong bao noi, xong thi lam moi."""
