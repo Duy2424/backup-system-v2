@@ -38,7 +38,7 @@ class BrowseDialog(QDialog):
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
         v.addWidget(label("Xem file và tải từng file", "h1"))
-        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {b.get('host') or '?'} · "
+        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {fmt.backup_machine(b, agents)} · "
                           f"{fmt.fmt_int(b.get('files'))} file", "muted", wrap=True))
         note = Banner()
         note.set("info", "Chỉ tên file được giải mã để xem",
