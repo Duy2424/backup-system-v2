@@ -27,7 +27,7 @@ class RestoreDialog(QDialog):
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
         v.addWidget(label("Khôi phục", "h1"))
-        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {b.get('host') or '?'} · "
+        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {fmt.backup_machine(b, agents)} · "
                           f"{fmt.KIND.get(b.get('kind'), b.get('kind'))} · {fmt.comp_summary(b.get('components'), 5)}",
                           "muted", wrap=True))
         v.addWidget(hline())

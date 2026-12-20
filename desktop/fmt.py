@@ -205,3 +205,10 @@ def schedule_text(s):
         dow = s.get("day_of_week") or 0
         return f"{DAYS[dow % 7]} hằng tuần lúc {s.get('time_of_day')}"
     return t or "–"
+
+
+def backup_machine(b, agents):
+    """Ten may cua ban sao luu giong cot "Máy" cua bang: ten hien thi cua may (neu may con), khong thi ten may
+    (hostname) luc sao luu. Truoc day hop thoai Khoi phuc / Xem file ghi hostname - khac ten o bang va panel."""
+    name = next((a.get("name") for a in agents or () if a.get("id") == b.get("agent_id")), None)
+    return name or b.get("host") or "?"
