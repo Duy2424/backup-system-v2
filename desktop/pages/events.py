@@ -3,7 +3,8 @@ from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QSplitter, QVBoxLa
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import Card, EmptyState, Pill, Table, button, hline, kv_grid, label, pill_cell, scroll
+from desktop.widgets import (Card, EmptyState, Pill, Table, button, clear_layout, hline, kv_grid, label, pill_cell,
+                             scroll)
 
 
 class EventsPage(Page):
@@ -86,12 +87,7 @@ class EventsPage(Page):
         if sig == getattr(self, "_sig", None):
             return
         self._sig = sig
-        while self.dl.count():
-            it = self.dl.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-            elif it.layout():
-                it.layout().deleteLater()
+        clear_layout(self.dl)
         if not e:
             self.dl.addWidget(label("Chọn một sự kiện.", "muted"))
             self.dl.addStretch(1)
