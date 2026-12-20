@@ -106,6 +106,17 @@ def job_params(s):
     return p
 
 
+def machine_problem(s):
+    """Lich gan voi 1 may: may da bi go -> "gone", dang bi khoa -> "locked", con lai None. Job cho may do khong ai
+    nhan: nam "Dang cho" mai va chan luon cac lan sau cua lich (lan truoc "chua xong")."""
+    if not s.get("agent_id"):
+        return None
+    a = database.get_agent(s["agent_id"])
+    if not a or a["user_id"] != s["user_id"]:
+        return "gone"
+    return "locked" if a.get("disabled") else None
+
+
 def _next_after_due(s, now):
     """Lich "moi N gio": moc ke tiep tinh tu moc DA HEN (khong tu luc vong quet 30 giay chay toi) - neu khong moi lan
     tre them toi 30 giay, lich moi gio troi ~6 phut/ngay. Server tat lau (qua nhieu moc) -> tinh lai tu bay gio."""
@@ -141,6 +152,18 @@ def check_due(now=None):
         except ValueError:
             due = True
         if not due:
+            continue
+        problem = machine_problem(s)
+        if problem == "gone":  # may da go (lich duoc bat lai tu du lieu cu...): tat lich, bao 1 lan
+            with database.get_db() as conn:
+                conn.execute("UPDATE schedules SET enabled=0 WHERE id=?", (s["id"],))
+            database.add_event("agent", f"Đã tắt lịch '{s['name']}'", "Máy của lịch này đã bị gỡ khỏi hệ thống - "
+                               "tạo lịch mới cho máy khác nếu vẫn cần.", "warn", s["user_id"])
+            log.warning("Lịch '%s': máy #%s đã bị gỡ - tắt lịch", s["name"], s["agent_id"])
+            continue
+        if problem == "locked":
+            log.info("Lịch '%s' đến hạn nhưng máy #%s đang bị khoá - bỏ qua lần này", s["name"], s["agent_id"])
+            _mark_run(s, now)
             continue
         # moi job dang cho/chay cua tai khoan (nhieu may chay song song), khong chi job dau tien
         busy = any((json.loads(j.get("params") or "{}") or {}).get("schedule_id") == s["id"]

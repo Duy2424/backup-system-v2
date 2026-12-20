@@ -19,6 +19,16 @@ def _own_schedule(sid):
     return s
 
 
+def _machine_ok(s):
+    """Bat lai / chay ngay lich cua may da go / dang khoa: bao ro thay vi tao job khong may nao nhan."""
+    problem = scheduler.machine_problem(s)
+    if problem == "gone":
+        raise ApiError(409, "Máy của lịch này đã bị gỡ khỏi hệ thống - xoá lịch hoặc tạo lịch mới cho máy khác",
+                       "agent_gone")
+    if problem == "locked":
+        raise ApiError(409, "Máy của lịch này đang bị khoá - mở khoá máy trước", "agent_disabled")
+
+
 @bp.get("/api/ui/schedules")
 @ui_auth()
 def ui_schedules():
@@ -54,7 +64,9 @@ def ui_schedule_create():
 @bp.post("/api/ui/schedules/<int:sid>/toggle")
 @ui_auth()
 def ui_schedule_toggle(sid):
-    _own_schedule(sid)
+    s = _own_schedule(sid)
+    if not s.get("enabled"):  # tat thi luc nao cung duoc; bat lai can may con dung duoc
+        _machine_ok(s)
     scheduler.toggle_schedule(sid)
     return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid), _agent_names(g.user["id"]))})
 
@@ -63,6 +75,7 @@ def ui_schedule_toggle(sid):
 @ui_auth()
 def ui_schedule_run(sid):
     s = _own_schedule(sid)
+    _machine_ok(s)
     jid = database.create_job(s["user_id"], s.get("job_type") or "backup", scheduler.job_params(s),
                               agent_id=s.get("agent_id"))
     return jsonify({"job": job_out(database.get_job(jid), _agent_names(g.user["id"]))}), 201
