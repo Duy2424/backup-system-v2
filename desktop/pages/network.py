@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
 
 from desktop import fmt, tasks
 from desktop.pages.base import Page
-from desktop.widgets import Card, EmptyState, Table, button, choose, confirm, label, set_busy, toast
+from desktop.widgets import Card, EmptyState, Table, button, choose, confirm, fit_to_screen, label, set_busy, toast
 
 SOURCE = {"capture": "Chụp từ máy", "manual": "Nhập tay", "import": "Nhập file"}
 
@@ -17,7 +17,7 @@ SOURCE = {"capture": "Chụp từ máy", "manual": "Nhập tay", "import": "Nh�
 def text_dialog(parent, title, text, save_name=None):
     dlg = QDialog(parent)
     dlg.setWindowTitle(title)
-    dlg.resize(900, 640)
+    fit_to_screen(dlg, 900, 640)
     v = QVBoxLayout(dlg)
     t = QPlainTextEdit(text)
     t.setObjectName("mono")
@@ -48,6 +48,16 @@ def _agent_combo(agents, allow_any=True):
     if len(live) > 1 and allow_any:
         cb.setCurrentIndex(1)
     return cb
+
+
+def _adapter_text(a):
+    """(ten card, dia chi) de hien thi. Profile cu / chup tu may loi co the thieu ten hoac prefix: khong hien "None"."""
+    if a.get("dhcp"):
+        addr = "DHCP"
+    else:
+        ip, prefix = a.get("ip"), a.get("prefix")
+        addr = f"{ip}/{prefix}" if ip and prefix not in (None, "") else (str(ip) if ip else "chưa có IP")
+    return str(a.get("name") or "").strip(), addr
 
 
 class CaptureDialog(QDialog):
@@ -103,7 +113,7 @@ class ApplyDialog(QDialog):
         super().__init__(parent)
         self.api, self.p, self.job = api, profile, None
         self.setWindowTitle(f"Áp profile “{profile['name']}”")
-        self.resize(640, 560)
+        fit_to_screen(self, 640, 560)
         v = QVBoxLayout(self)
         v.addWidget(label(f"Áp profile “{profile['name']}” lên máy", "h2"))
         f = QFormLayout()
@@ -125,11 +135,13 @@ class ApplyDialog(QDialog):
             v.addWidget(label("Ghép card mạng (tên card trên máy đích, để trống = cùng tên)", "h3"))
             mf = QFormLayout()
             for a in ads:
+                name, addr = _adapter_text(a)
+                if not name:  # card khong ten (profile loi): agent khong ghep duoc -> khong hien o ghep
+                    continue
                 ed = QLineEdit()
-                ed.setPlaceholderText(a["name"])
-                desc = "DHCP" if a.get("dhcp") else f"{a.get('ip')}/{a.get('prefix')}"
-                mf.addRow(f"{a['name']}  ({desc})", ed)
-                self.maps[a["name"]] = ed
+                ed.setPlaceholderText(name)
+                mf.addRow(label(f"{name}  ({addr})"), ed)  # ten card do agent khai: chu thuan
+                self.maps[name] = ed
             v.addLayout(mf)
         self.dry = QCheckBox("Chạy thử - chỉ liệt kê thay đổi, không áp")
         self.dry.setChecked(True)
@@ -251,7 +263,8 @@ class NetworkPage(Page):
             bar.addWidget(b)
         pl.addLayout(bar)
         c = Card(None).set_flush()
-        self.ptable = Table(["Tên", "Nguồn", "Máy", "Card mạng", "Route", "Rule tường lửa", "Thành phần", "Cập nhật"], stretch=0)
+        self.ptable = Table(["Tên", "Nguồn", "Máy", "Card mạng", "Route", "Rule tường lửa", "Thành phần", "Cập nhật"], stretch=0,
+                            optional=(5, 4, 3, 6), min_stretch=160)
         self.ptable.itemSelectionChanged.connect(self._psel)
         self.ptable.activated_id.connect(lambda _i: self.view_profile())
         c.add(self.ptable, 1)
@@ -282,7 +295,8 @@ class NetworkPage(Page):
         split = QSplitter()
         split.setChildrenCollapsible(False)
         rc = Card(None).set_flush()
-        self.rtable = Table(["Tên", "Địa chỉ", "Tài khoản", "RouterOS", "Sao lưu gần nhất"], stretch=0)
+        self.rtable = Table(["Tên", "Địa chỉ", "Tài khoản", "RouterOS", "Sao lưu gần nhất"], stretch=0, optional=(2, 3),
+                            min_stretch=140)
         self.rtable.itemSelectionChanged.connect(self._rsel)
         rc.add(self.rtable, 1)
         split.addWidget(rc)
@@ -318,9 +332,9 @@ class NetworkPage(Page):
             for x in self.profiles:
                 s = x.get("summary") or {}
                 ads = s.get("adapters") or []
+                tip = "\n".join(f"{n or 'card không tên'}: {addr}" for n, addr in map(_adapter_text, ads))
                 rows.append((x["id"], [(x["name"], x.get("description")), SOURCE.get(x.get("source"), x.get("source")),
-                                       x.get("host") or "–",
-                                       (str(len(ads)), "\n".join(f"{a['name']}: {'DHCP' if a.get('dhcp') else a.get('ip')}" for a in ads)),
+                                       x.get("host") or "–", (str(len(ads)), tip),
                                        fmt.fmt_int(s.get("routes")), fmt.fmt_int(s.get("firewall_rules")),
                                        fmt.comp_summary(x.get("components")),
                                        fmt.fmt_relative(x.get("updated_at") or x.get("created_at"))]))

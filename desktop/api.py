@@ -99,6 +99,11 @@ class Api:
             data = None
         if not r.ok:
             raise self._error(r, path, data)
+        if not isinstance(data, dict) and r.content.strip():
+            # 200 ma khong phai JSON object: dia chi tro vao web khac (dang nhap Wi-Fi, trang quan tri router, proxy...)
+            # - truoc day coi nhu {} -> dang nhap "thanh cong", bao "Da ket noi" va moi trang trong tron
+            raise ApiError(0, f"{self.host} không phải server sao lưu (trả về trang web khác thay vì dữ liệu). "
+                              "Kiểm tra lại địa chỉ / cổng, hoặc mạng đang yêu cầu đăng nhập Wi-Fi.", "not_api")
         return data if data is not None else {}
 
     def _error(self, r, path, data=None):
@@ -131,6 +136,8 @@ class Api:
 
     def login(self, username, password):
         d = self.post("/api/ui/login", {"username": username, "password": password})
+        if not d.get("csrf"):  # server that luon tra csrf; thieu = khong phai server sao luu (hoac ban qua cu)
+            raise ApiError(0, f"{self.host} không trả lời như server sao lưu - kiểm tra lại địa chỉ / cổng", "not_api")
         self.csrf, self.session_info = d.get("csrf", ""), d
         return d
 

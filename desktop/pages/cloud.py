@@ -161,7 +161,8 @@ class CloudPage(Page):
         self.lay.addWidget(ops)
 
         hist = Card("Lịch sử").set_flush()
-        self.hist = Table(["Lúc", "Việc", "Kết quả", "Nội dung", "Bởi", "Thời gian"], stretch=3)
+        self.hist = Table(["Lúc", "Việc", "Kết quả", "Nội dung", "Bởi", "Thời gian"], stretch=3, optional=(4, 5),
+                          min_stretch=180)
         self.hist.setMinimumHeight(220)
         hist.add(self.hist, 1)
         self.lay.addWidget(hist)
