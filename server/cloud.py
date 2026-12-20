@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from shared import config, database
-from shared.text import vn_int, vn_mb, vn_num
+from shared.text import vn_bytes, vn_int, vn_num
 
 log = logging.getLogger("server.cloud")
 
@@ -430,7 +430,7 @@ def sync(secret, by="lịch"):
                     with _lock:
                         _run["done"] = uploaded + len(errors)
                         _run["bytes"] = nbytes
-                        _run["message"] = f"Đã đẩy {vn_int(uploaded)}/{vn_int(len(todo))} file, {vn_mb(nbytes)}"
+                        _run["message"] = f"Đã đẩy {vn_int(uploaded)}/{vn_int(len(todo))} file, {vn_bytes(nbytes)}"
     except CloudError as e:
         return _finish("sync", t0, by, "error", f"Đẩy kho lên cloud LỖI: {e}", {"errors_count": 1})
     except Exception as e:  # noqa: BLE001
@@ -441,10 +441,10 @@ def sync(secret, by="lịch"):
              "retention_days": s["retention_days"]}
     lock = f"khoá {s['lock_mode']} {s['retention_days']} ngày" if s["lock_mode"] != "NONE" else "KHÔNG khoá"
     if errors:
-        msg = (f"Đẩy kho lên cloud: {len(errors)} lỗi, đã đẩy {vn_int(uploaded)} file ({vn_mb(nbytes)}); "
+        msg = (f"Đẩy kho lên cloud: {len(errors)} lỗi, đã đẩy {vn_int(uploaded)} file ({vn_bytes(nbytes)}); "
                f"snapshot mới chưa đẩy. Lỗi đầu: {errors[0][:200]}")
         return _finish("sync", t0, by, "error", msg, extra, notify_title="Đẩy kho lên cloud: CÓ LỖI")
-    msg = (f"Đẩy kho lên cloud: {vn_int(uploaded)} file mới ({vn_mb(nbytes)}), {vn_int(skipped)} đã có; "
+    msg = (f"Đẩy kho lên cloud: {vn_int(uploaded)} file mới ({vn_bytes(nbytes)}), {vn_int(skipped)} đã có; "
            f"{s['bucket']}/{s['prefix']}, {lock}, {vn_num(time.monotonic() - t0, 1)} giây")
     return _finish("sync", t0, by, "ok", msg, extra, notify_title="Đẩy kho lên cloud: OK")
 
@@ -677,7 +677,7 @@ def restore(secret, target_dir, by="?"):
             with _lock:
                 _run["done"] = n + skipped + len(bad)
                 _run["bytes"] = nbytes
-                _run["message"] = f"Đã tải {vn_int(n)} file ({vn_mb(nbytes)}), bỏ qua {vn_int(skipped)} đã có"
+                _run["message"] = f"Đã tải {vn_int(n)} file ({vn_bytes(nbytes)}), bỏ qua {vn_int(skipped)} đã có"
     except CloudError as e:
         return _finish("restore", t0, by, "error", f"Tải kho từ cloud LỖI: {e}")
     except Exception as e:  # noqa: BLE001
@@ -688,7 +688,7 @@ def restore(secret, target_dir, by="?"):
     if bad:
         return _finish("restore", t0, by, "error", f"Tải kho từ cloud: {len(bad)} file sai SHA-256 (không ghi)", extra)
     return _finish("restore", t0, by, "ok",
-                   f"Đã dựng lại kho từ cloud vào {target_dir}: {vn_int(n)} file ({vn_mb(nbytes)}), "
+                   f"Đã dựng lại kho từ cloud vào {target_dir}: {vn_int(n)} file ({vn_bytes(nbytes)}), "
                    f"{vn_int(skipped)} đã có. Chạy kho: python -m kho --kho \"{target_dir}\"", extra,
                    notify_title="Dựng lại kho từ cloud: xong")
 

@@ -21,7 +21,7 @@ import zstandard
 from shared import config
 from shared.encryption_utils import EncryptWriter
 from shared.snapshot import ExcludeMatcher, long_path, scan_files
-from shared.text import vn_int, vn_mb, vn_num
+from shared.text import vn_bytes, vn_int, vn_mb, vn_num
 from agent import sql_registry, system_state
 from agent.remote_storage import RemoteStorageClient
 
@@ -161,7 +161,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                                         on_error=lambda p, e: skipped.append({"path": p, "error": str(e)})))
         total_bytes = sum(st.st_size for _, _, st in file_list)
         if do_files:
-            progress(5, f"Tìm thấy {vn_int(len(file_list))} file, {vn_mb(total_bytes)}")
+            progress(5, f"Tìm thấy {vn_int(len(file_list))} file, {vn_bytes(total_bytes)}")
 
         # ===== 2. System state / SQL / Registry =====
         progress(6, "Đang ghi nhận cấu hình hệ thống...")
@@ -283,7 +283,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
         secs = time.perf_counter() - t_start
         stats = {"seconds": round(secs, 2), "bytes_source": total_bytes, "bytes_tar": counter.n,
                  "bytes_uploaded": upload_result["size"], "files": len(snap_files), "skipped": len(skipped)}
-        msg = (f"Sao lưu xong: {vn_int(len(snap_files))} file, gửi {vn_mb(upload_result['size'])} "
+        msg = (f"Sao lưu xong: {vn_int(len(snap_files))} file, gửi {vn_bytes(upload_result['size'])} "
                f"trong {vn_num(secs)} giây")
         if skipped:
             msg += f" (bỏ qua {len(skipped)} file không đọc được)"
