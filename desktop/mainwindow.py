@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
                                QStackedWidget, QStatusBar, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from desktop import APP_NAME, fmt, icons, tasks, theme
-from desktop.widgets import Toast, label
+from desktop.widgets import Banner, Toast, fit_to_screen, label, plain_tip, scroll
 
 log = logging.getLogger("desktop.main")
 
@@ -51,7 +51,7 @@ class NavButton(QPushButton):
     def set_badge(self, n, tip=""):
         self.badge.setText(str(n) if n else "")
         self.badge.setVisible(bool(n))
-        self.badge.setToolTip(tip)
+        self.badge.setToolTip(plain_tip(tip))
 
 
 class MainWindow(QMainWindow):
@@ -68,8 +68,7 @@ class MainWindow(QMainWindow):
         self._online = None
         self.setWindowTitle(f"{APP_NAME} - {api.host}")
         self.setWindowIcon(icons.app_icon())
-        self.resize(1360, 860)
-        self.setMinimumSize(1100, 680)
+        fit_to_screen(self, 1360, 860, margin=0.96, minimum=(1100, 680))
         api.on_auth_lost = self.auth_lost.emit  # goi tu luong nen -> signal ve luong giao dien
         self.auth_lost.connect(self._on_auth_lost, Qt.QueuedConnection)
 
@@ -78,8 +77,18 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self._build_sidebar())
+        main = QVBoxLayout()
+        main.setContentsMargins(0, 0, 0, 0)
+        main.setSpacing(0)
+        # mat ket noi: trang van hien du lieu lan cuoi (vd may "Truc tuyen") - noi ro day la du lieu cu
+        self.offline = Banner()
+        self.offline.setObjectName("offlineStrip")
+        self.offline.set("err", "Mất kết nối tới server - dữ liệu bên dưới có thể đã cũ")
+        self.offline.hide()
+        main.addWidget(self.offline)
         self.stack = QStackedWidget()
-        root.addWidget(self.stack, 1)
+        main.addWidget(self.stack, 1)
+        root.addLayout(main, 1)
         self.setCentralWidget(central)
         self._build_statusbar()
         self._build_tray()
@@ -119,12 +128,19 @@ class MainWindow(QMainWindow):
         bt.addWidget(label(APP_NAME, "brandTitle"))
         srv = (self.api.session_info or {}).get("server") or {}
         self.brand_sub = label(srv.get("hostname") or self.api.host, "brandSub")
-        self.brand_sub.setToolTip(f"Server: {self.api.base}")
+        self.brand_sub.setToolTip(plain_tip(f"Server: {self.api.base}"))
         bt.addWidget(self.brand_sub)
         brand.addLayout(bt, 1)
         v.addLayout(brand)
         v.addSpacing(10)
 
+        # menu cuon duoc: man hinh 720 dong (1366x768, laptop zoom 150%) khong du cao cho 11 muc + chan trang -
+        # truoc day nut Dang xuat bi day xuong duoi thanh trang thai, khong bam duoc
+        navw = QWidget()
+        navw.setObjectName("sideNav")
+        nv = QVBoxLayout(navw)
+        nv.setContentsMargins(0, 0, 0, 0)
+        nv.setSpacing(2)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         for gname, items in NAV:
@@ -136,14 +152,17 @@ class MainWindow(QMainWindow):
                 visible.append((key, pc))
             if not visible:
                 continue
-            v.addWidget(label(gname, "navGroup"))
+            nv.addWidget(label(gname, "navGroup"))
             for key, pc in visible:
                 b = NavButton(pc.title, pc.icon)
                 b.clicked.connect(lambda _c=False, k=key: self.navigate(k))
                 self.group.addButton(b)
-                v.addWidget(b)
+                nv.addWidget(b)
                 self.buttons[key], self.page_cls[key] = b, pc
-        v.addStretch(1)
+        nv.addStretch(1)
+        sc = scroll(navw)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        v.addWidget(sc, 1)
 
         foot = QWidget()
         foot.setObjectName("sideFoot")
@@ -170,17 +189,17 @@ class MainWindow(QMainWindow):
         sb.setSizeGripEnabled(False)
         self.setStatusBar(sb)
         self.conn_icon = QLabel()
-        self.conn_text = QLabel("Đang kết nối…")
+        self.conn_text = label("Đang kết nối…")  # loi mang / loi server hien nguyen van, khong doan HTML
         sb.addWidget(self.conn_icon)
         sb.addWidget(self.conn_text)
-        self.jobs_text = QLabel("")
+        self.jobs_text = label("")
         sb.addWidget(self.jobs_text)
-        self.age_text = QLabel("")
+        self.age_text = label("")
         self.age_text.setMinimumWidth(self.age_text.fontMetrics().horizontalAdvance("Cập nhật 9999 giây trước") + 16)
         self.age_text.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         sb.addPermanentWidget(self.age_text)
         srv = (self.api.session_info or {}).get("server") or {}
-        sb.addPermanentWidget(QLabel(f"{self.api.base}  ·  server {srv.get('version') or (self.api.session_info or {}).get('version', '?')}"))
+        sb.addPermanentWidget(label(f"{self.api.base}  ·  server {srv.get('version') or (self.api.session_info or {}).get('version', '?')}"))
 
     def _build_tray(self):
         self.tray = None
@@ -270,16 +289,26 @@ class MainWindow(QMainWindow):
     def _detect_changes(self, d):
         jobs = {j["id"]: j for j in (d.get("jobs") or []) + (d.get("active_jobs") or [])}
         if not self._first_poll:
-            for jid, j in jobs.items():
-                old = self._job_states.get(jid)
-                if old in ("pending", "running") and j["status"] in ("completed", "failed", "cancelled"):
-                    ok = j["status"] == "completed"
-                    title = f"{fmt.job_title(j)} - {fmt.JOB_STATUS.get(j['status'], (j['status'],))[0]}"
-                    text = f"{fmt.job_machine(j)}: {j.get('message') or ''}"[:240]
-                    kind = "ok" if ok else ("err" if j["status"] == "failed" else "info")
-                    from desktop.widgets import toast
-                    toast(f"{title}\n{text}", kind, 7000)
-                    self.notify_tray(title, text, "info" if ok else "err")
+            from desktop.widgets import toast
+            ended = [j for jid, j in sorted(jobs.items()) if self._job_states.get(jid) in ("pending", "running")
+                     and j["status"] in ("completed", "failed", "cancelled")]
+            if len(ended) > 3:  # lich chay nhieu may cung luc: 1 thong bao tong, khong 30 cai chong len nhau
+                n_ok = sum(j["status"] == "completed" for j in ended)
+                n_bad = sum(j["status"] == "failed" for j in ended)
+                parts = [f"{n_ok} thành công"] + ([f"{n_bad} thất bại"] if n_bad else []) + (
+                    [f"{len(ended) - n_ok - n_bad} đã huỷ"] if len(ended) - n_ok - n_bad else [])
+                title = f"{len(ended)} tác vụ vừa kết thúc"
+                text = ", ".join(parts) + (" - xem trang Tác vụ" if n_bad else "")
+                toast(f"{title}\n{text}", "err" if n_bad else "ok", 7000)
+                self.notify_tray(title, text, "err" if n_bad else "info")
+                ended = []
+            for j in ended:
+                ok = j["status"] == "completed"
+                title = f"{fmt.job_title(j)} - {fmt.JOB_STATUS.get(j['status'], (j['status'],))[0]}"
+                text = f"{fmt.job_machine(j)}: {j.get('message') or ''}"[:240]
+                kind = "ok" if ok else ("err" if j["status"] == "failed" else "info")
+                toast(f"{title}\n{text}", kind, 7000)
+                self.notify_tray(title, text, "info" if ok else "err")
         self._job_states.update({jid: j["status"] for jid, j in jobs.items()})
         evs = d.get("events") or []
         top = max((e["id"] for e in evs), default=None)
@@ -298,9 +327,16 @@ class MainWindow(QMainWindow):
         col = theme.color("ok" if ok else "err")
         self.conn_icon.setPixmap(icons.pixmap("ok" if ok else "err", col, 14))
         self.conn_text.setText(f"Đã kết nối {self.api.host}" if ok else f"Mất kết nối: {why}")
-        self.conn_text.setToolTip(why)
-        if not ok:
+        self.conn_text.setToolTip(plain_tip(why))
+        if ok:
+            self.offline.hide()
+        else:
             self.age_text.setText("")
+            seen = (f"lần cập nhật cuối {time.strftime('%H:%M:%S', time.localtime(time.time() - (time.monotonic() - self._last_ok)))}"
+                    if self._last_ok else "chưa tải được dữ liệu nào")
+            self.offline.set("err", "Mất kết nối tới server - dữ liệu bên dưới có thể đã cũ",
+                             f"{why.rstrip('. ')} · {seen} · app tự thử lại mỗi {POLL_MS // 1000} giây.")
+            self.offline.show()
 
     def _update_age(self):
         if self._online and self._last_ok:

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QSpinBox, QWi
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import Card, Pill, StatTile, Table, button, kv_grid, label, progress
+from desktop.widgets import Card, Pill, StatTile, Table, button, kv_grid, label, plain_tip, progress
 
 KHO_TTL_NOTE = "Số liệu kho được server lưu đệm 30 giây."
 
@@ -55,7 +55,7 @@ class KhoPage(Page):
         ver.lay.addLayout(row)
         r1 = QHBoxLayout()
         r1.addWidget(label("<b>Khôi phục thử</b> - giải mã và khôi phục ngẫu nhiên N file của snapshot mới nhất, "
-                           "so SHA-256 với bản gốc.", wrap=True), 1)
+                           "so SHA-256 với bản gốc.", wrap=True, rich=True), 1)
         self.sample = QSpinBox()
         self.sample.setRange(1, 500)
         self.sample.setValue(20)
@@ -66,7 +66,7 @@ class KhoPage(Page):
         ver.lay.addLayout(r1)
         r2 = QHBoxLayout()
         r2.addWidget(label("<b>Kiểm tra toàn vẹn</b> - nhanh: SHA-256 tên pack + cấu trúc snapshot; đầy đủ: giải mã "
-                           "từng mẩu (chậm, đọc toàn bộ kho).", wrap=True), 1)
+                           "từng mẩu (chậm, đọc toàn bộ kho).", wrap=True, rich=True), 1)
         self.b_check = button("Kiểm tra nhanh", "shield", on_click=lambda: self.check(False))
         self.b_full = button("Kiểm tra đầy đủ", "shield", on_click=lambda: self.check(True))
         r2.addWidget(self.b_check)
@@ -76,7 +76,7 @@ class KhoPage(Page):
 
         snaps = Card("Snapshot gần đây").set_flush()
         self.snaps = Table(["Thời gian", "Máy", "Thành phần", "Số file", "Dữ liệu", "Đã gửi", "Mẩu mới", "Ghi chú"],
-                           stretch=2)
+                           stretch=2, optional=(6, 3, 5), min_stretch=130)
         self.snaps.setMinimumHeight(280)
         snaps.add(self.snaps, 1)
         self.lay.addWidget(snaps)
@@ -105,6 +105,7 @@ class KhoPage(Page):
             self.t_state.set("Chưa cấu hình", "Đặt BACKUP_KHO_DIR hoặc BACKUP_KHO_URL cho server", "Tắt", "")
         elif not k.get("reachable"):
             self.t_state.set("Lỗi", k.get("error") or "Không truy cập được kho", "Lỗi", "err")
+            self.t_state.setToolTip(plain_tip(f"{k.get('where') or ''}\n{k.get('detail') or ''}".strip()))
         else:
             self.t_state.set("Hoạt động" if k.get("initialized") else "Chưa khởi tạo",
                              ("Thư mục " if k.get("source") == "dir" else "Dịch vụ ") + (k.get("where") or ""),

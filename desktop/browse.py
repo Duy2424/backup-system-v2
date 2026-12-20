@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QGridLayout, QHBoxLayout, QHe
 
 from desktop import fmt, icons, tasks, theme
 from desktop.picker import pick_remote
-from desktop.widgets import Banner, button, confirm, label, set_busy, toast, tool_button
+from desktop.widgets import Banner, button, confirm, fit_to_screen, label, plain_tip, set_busy, toast, tool_button
 
 PAGE = 300
 BROWSE_TIMEOUT = 130  # server cho agent toi 120 giay (lan dau mo ban lon); cho them chut cho duong mang
@@ -33,7 +33,7 @@ class BrowseDialog(QDialog):
         self.st = QSettings()
 
         self.setWindowTitle(f"Xem file · bản #{b['id']}")
-        self.resize(940, 680)
+        fit_to_screen(self, 940, 680)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
@@ -191,7 +191,7 @@ class BrowseDialog(QDialog):
             tip += f"\nThư mục gốc trên máy đã sao lưu: {e['source']}"
         if is_dir:
             tip += "\nNhấn đúp để mở"
-        it.setToolTip(0, tip)
+        it.setToolTip(0, plain_tip(tip))
         it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
         return it
 

@@ -1,4 +1,5 @@
 """Dinh dang + nhan tieng Viet dung chung (khop giao dien web static/js/lib.js)."""
+import math
 from datetime import datetime, timezone
 
 COMPONENTS = {
@@ -60,12 +61,18 @@ def _num(n, digits=0):
     return s.replace(",", "\0").replace(".", ",").replace("\0", ".")
 
 
+def _ok(n):
+    """So hien duoc: so huu han, khong phai true/false. Ban ghi cu / agent loi co the gui chuoi, vo cuc - hien "–"
+    thay vi lam hong ca trang."""
+    return isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+
+
 def fmt_int(n):
-    return "–" if n is None else _num(n)
+    return _num(n) if _ok(n) else "–"
 
 
 def fmt_bytes(n):
-    if n is None:
+    if not _ok(n):
         return "–"
     n = float(n)
     if n < 1024:
@@ -122,7 +129,7 @@ def fmt_relative(iso, now=None):
 
 
 def fmt_duration(sec):
-    if sec is None:
+    if not _ok(sec):
         return "–"
     sec = max(0, round(sec))
     if sec < 60:
@@ -135,7 +142,7 @@ def fmt_duration(sec):
 
 
 def fmt_hours(h):
-    if h is None:
+    if not _ok(h):
         return "–"
     if h < 1:
         return f"{round(h * 60)} phút"
@@ -145,7 +152,7 @@ def fmt_hours(h):
 
 
 def fmt_ratio(r):
-    return "–" if r is None else f"{_num(r, 1)}×"
+    return f"{_num(r, 1)}×" if _ok(r) and r > 0 else "–"
 
 
 def seconds_between(a, b=None):
@@ -154,6 +161,11 @@ def seconds_between(a, b=None):
         return None
     db = parse_iso(b) if b else datetime.now(timezone.utc)
     return (db - da).total_seconds() if db else None
+
+
+def _named(text, name):
+    """'Chup profile “Van phong”' - khong co ten thi bo cap ngoac rong (truoc day hien “”)."""
+    return f"{text} “{name}”" if name else text
 
 
 def job_title(j):
@@ -167,15 +179,15 @@ def job_title(j):
     if t == "check":
         return "Kiểm tra kho (đầy đủ)" if p.get("full") else "Kiểm tra kho"
     if t == "net_capture":
-        return f"Chụp profile “{p.get('name', '')}”"
+        return _named("Chụp profile mạng", p.get("name"))
     if t == "net_apply":
-        return f"{'Chạy thử' if p.get('dry_run') else 'Áp'} profile “{p.get('profile_name', '')}”"
+        return _named(f"{'Chạy thử' if p.get('dry_run') else 'Áp'} profile mạng", p.get("profile_name"))
     if t == "router_test":
-        return f"Kiểm tra router {p.get('router_name', '')}"
+        return f"Kiểm tra router {p.get('router_name') or ''}".strip()
     if t == "router_backup":
-        return f"Sao lưu router {p.get('router_name', '')}"
+        return f"Sao lưu router {p.get('router_name') or ''}".strip()
     if t == "router_restore":
-        return f"Khôi phục router {p.get('router_name', '')}"
+        return f"Khôi phục router {p.get('router_name') or ''}".strip()
     return "Sao lưu theo lịch" if p.get("schedule_id") else "Sao lưu"
 
 

@@ -332,7 +332,7 @@ class AgentsPage(Page):
         left = Card(None)
         left.set_flush()
         self.table = Table(["Máy", "Trạng thái", "Điều khiển", "Địa chỉ IP", "RPO", "Sao lưu gần nhất",
-                            "Phiên bản", "Engine"], stretch=0)
+                            "Phiên bản", "Engine"], stretch=0, optional=(7, 6, 3, 2), min_stretch=170)
         self.table.itemSelectionChanged.connect(self._show_detail)
         self.table.activated_id.connect(lambda _i: self.sysinfo())
         left.add(self.table, 1)
@@ -405,8 +405,8 @@ class AgentsPage(Page):
             self.dl.addStretch(1)
             return
         top = QHBoxLayout()
-        top.addWidget(label(a["name"], "h2"), 1)
-        top.addWidget(agent_pill(a))
+        top.addWidget(label(a["name"], "h2", wrap=True), 1)
+        top.addWidget(agent_pill(a), 0, Qt.AlignTop)
         self.dl.addLayout(top)
         if a.get("display_name") and a["display_name"] != a["hostname"]:
             self.dl.addWidget(label(f"Tên máy: {a['hostname']}", "subtle"))

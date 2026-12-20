@@ -1,4 +1,5 @@
 """Canh bao & su kien: sao luu xong / loi, bat thuong, RPO doi mau, cloud... xac nhan Binh thuong / Su co."""
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QSplitter, QVBoxLayout
 
 from desktop import fmt
@@ -30,7 +31,7 @@ class EventsPage(Page):
         split = QSplitter()
         split.setChildrenCollapsible(False)
         c = Card(None).set_flush()
-        self.table = Table(["Thời gian", "Mức", "Loại", "Nội dung", "Xác nhận"], stretch=3)
+        self.table = Table(["Thời gian", "Mức", "Loại", "Nội dung", "Xác nhận"], stretch=3, optional=(2,), min_stretch=200)
         self.table.itemSelectionChanged.connect(self._detail)
         c.add(self.table, 1)
         self.empty = EmptyState("bell", "Không có sự kiện nào")
@@ -94,8 +95,8 @@ class EventsPage(Page):
             return
         lvl, lk = fmt.EVENT_LEVEL.get(e.get("level"), (e.get("level"), ""))
         top = QHBoxLayout()
-        top.addWidget(label(e.get("title") or "", "h2"), 1)
-        top.addWidget(Pill(lvl, lk))
+        top.addWidget(label(e.get("title") or "", "h2", wrap=True), 1)
+        top.addWidget(Pill(lvl, lk), 0, Qt.AlignTop)
         self.dl.addLayout(top)
         self.dl.addWidget(label(fmt.fmt_date(e.get("created_at")) + " · " + fmt.EVENT_KIND.get(e.get("kind"), e.get("kind") or ""),
                                 "muted"))
