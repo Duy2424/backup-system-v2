@@ -13,6 +13,7 @@ from desktop import fmt, tasks
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
 from desktop.widgets import Card, ask_text, button, job_pill, label, progress, set_busy, toast
+from shared.text import natural
 
 NET_SET = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "router", "wifi", "proxy"]
 
@@ -179,7 +180,8 @@ class BackupPage(Page):
         self.agent.clear()
         if len(self.agents) != 1:
             self.agent.addItem("Máy bất kỳ của tài khoản (máy nào nhận trước)", None)
-        for a in sorted(self.agents, key=lambda a: (a.get("disabled"), not a.get("online"), a["name"].lower())):
+        for a in sorted(self.agents,
+                        key=lambda a: (bool(a.get("disabled")), not a.get("online"), natural(a.get("name")))):
             self.agent.addItem(agent_combo_text(a), a["id"])
             if a.get("disabled"):
                 self.agent.model().item(self.agent.count() - 1).setEnabled(False)

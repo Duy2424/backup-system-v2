@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from shared import config, database
+from shared.text import natural
 
 PROFILE_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "defender", "router", "proxy"]
 MAX_STATE_BYTES = 2 * 1024 * 1024
@@ -206,10 +207,16 @@ def profile_out(p, full=False):
     return out
 
 
+def _by_name(r):
+    """Sap ten nhu nguoi doc ("Tầng 2" truoc "Tầng 10"); ORDER BY name COLLATE NOCASE thi nguoc lai va day ten bat dau
+    bang chu co dau ("Đà Nẵng") xuong cuoi danh sach."""
+    return natural(r["name"]), r["name"] or "", r["id"]
+
+
 def list_profiles(user_id):
     with database.get_db() as conn:
-        return [dict(r) for r in conn.execute("SELECT * FROM network_profiles WHERE user_id=? ORDER BY name COLLATE NOCASE",
-                                              (user_id,))]
+        rows = [dict(r) for r in conn.execute("SELECT * FROM network_profiles WHERE user_id=?", (user_id,))]
+    return sorted(rows, key=_by_name)
 
 
 def get_profile(pid):
@@ -324,7 +331,8 @@ def router_backup_out(b):
 
 def list_routers(user_id):
     with database.get_db() as conn:
-        rows = [dict(r) for r in conn.execute("SELECT * FROM routers WHERE user_id=? ORDER BY name COLLATE NOCASE", (user_id,))]
+        rows = sorted((dict(r) for r in conn.execute("SELECT * FROM routers WHERE user_id=?", (user_id,))),
+                      key=_by_name)
         out = []
         for r in rows:
             last = conn.execute("SELECT * FROM router_backups WHERE router_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()

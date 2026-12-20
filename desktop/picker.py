@@ -8,7 +8,6 @@ Danh sach lay qua kenh dieu khien nguoc: app -> server -> agent (long-poll). May
 Tailscale. Hop Open that cua Windows chi duyet duoc o dia cua chinh may dang chay app nen khong dung duoc o day.
 """
 import re
-import unicodedata
 
 from PySide6.QtCore import QEvent, QRect, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut, QTextLayout, QTextOption
@@ -19,6 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
 
 from desktop import fmt, icons, tasks, theme
 from desktop.widgets import button, fit_to_screen, hline, label, plain_tip, tool_button
+from shared.text import fold, natural
 
 VIEW_KEY = "picker/view"  # "icons" | "details" - nho cach xem lan truoc
 LIST_TIMEOUT = 25
@@ -28,17 +28,6 @@ _DRIVE = re.compile(r"[A-Za-z]:\\?")
 
 
 # --- ham thuan (khong dung Qt) - dung chung cho hien thi va kiem thu
-def fold(s):
-    """Tim khong dau: "hop dong" khop "Hợp đồng"."""
-    s = unicodedata.normalize("NFD", s or "")
-    return "".join(c for c in s if unicodedata.category(c) != "Mn").lower().replace("đ", "d")
-
-
-def natural(s):
-    """Khoa sap xep tu nhien, khong dau: "Thang 2" dung truoc "Thang 10"."""
-    return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"(\d+)", fold(s)))]
-
-
 def ext_of(name):
     m = re.search(r"\.([0-9A-Za-z]{1,6})$", name or "")
     return m.group(1).lower() if m else ""
