@@ -413,7 +413,7 @@ def handle_net_apply(api, job):
     state = job.get("_profile") or {}
     only = params.get("components") or state.get("components") or None
     rep(10, "Đang đọc cấu hình hiện tại để so sánh…", force=True)
-    current = system_state.capture_system_state(only)
+    current = system_state.capture_system_state(only, firewall_rule_limit=None)  # du rule de khong xoa nham
     steps, warnings = netplan.build_plan(state, current, params.get("map") or {}, only)
     plan_text = netplan.render(steps, warnings)
     name = params.get("profile_name") or "?"

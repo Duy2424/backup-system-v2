@@ -116,8 +116,7 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
                           [f"{len(na_b['hosts_file'].splitlines())} dòng"], [network_advanced.HOSTS_PATH],
                           (lambda h=na_b["hosts_file"]: network_advanced.restore_hosts_file(h))))
     for key, comp, label, fn in (("network_shares", "shares", "SMB share", network_advanced.restore_network_shares),
-                                 ("port_proxy", "portproxy", "portproxy", network_advanced.restore_port_proxy),
-                                 ("firewall_rules", "firewall", "rule tường lửa", network_advanced.restore_firewall_rules)):
+                                 ("port_proxy", "portproxy", "portproxy", network_advanced.restore_port_proxy)):
         items = na_b.get(key) or []
         if comp in comps and items:
             have = {json.dumps(x, sort_keys=True) for x in na_c.get(key, [])}
@@ -125,6 +124,19 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
             if add:
                 steps.append(Step(comp, f"{label}: {len(add)} mục", [x.get("name") or str(x) for x in add[:10]],
                                   _preview(fn, add), (lambda f=fn, a=add: f(a))))
+    rules = na_b.get("firewall_rules") or []
+    if "firewall" in comps and rules:
+        # Theo nhom ten (netsh xoa theo ten): nhom giong het hien tai bo qua, nhom khong tao lai dung pham vi
+        # duoc thi canh bao va khong dong toi
+        cur = na_c.get("firewall_rules", [])
+        todo, skipped, _ = network_advanced.plan_firewall_rules(rules, cur)
+        warnings += [f"Bỏ qua rule tường lửa {s}" for s in skipped]
+        names = {n.lower() for n, _, _ in todo}
+        add = [r for r in rules if str(r.get("name", "")).lower() in names]
+        if add:
+            steps.append(Step("firewall", f"rule tường lửa: {len(add)} mục", [r.get("name") for r in add[:10]],
+                              _preview(network_advanced.restore_firewall_rules, add, cur),
+                              (lambda a=add, c=cur: network_advanced.restore_firewall_rules(a, c))))
     if "defender" in comps and backup_state.get("defender", {}).get("available"):
         d = backup_state["defender"]
         if d.get("realtime_enabled") != current_state.get("defender", {}).get("realtime_enabled"):
@@ -239,7 +251,8 @@ def main(argv=None):
         backup = json.load(f)
     mapping = dict(m.split("=", 1) for m in a.map)
     only = a.only.split(",") if a.only else None
-    steps, warnings = build_plan(backup, system_state.capture_system_state(only), mapping, only)
+    steps, warnings = build_plan(backup, system_state.capture_system_state(only, firewall_rule_limit=None),
+                                 mapping, only)
     print(render(steps, warnings))
     if a.cmd == "apply":
         if not a.yes:
