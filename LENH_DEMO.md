@@ -7,6 +7,7 @@ Script demo nằm trong `demo\`:
 
 | File | Làm gì |
 |---|---|
+| `demo\chay_demo.ps1` | Máy server: kiểm tra kho và `agent_config.txt`, mở 3 cửa sổ server / app quản trị / agent (Admin). `-KhoIp` bắt buộc; `-KhongApp`, `-KhongAgent` để bỏ bớt |
 | `demo\tao_du_lieu.ps1` | Tạo thư mục demo: 40 file văn bản, file mồi `~bks_canary.txt`, **1 GB dữ liệu ngẫu nhiên**. Chạy lại để đưa thư mục về trạng thái sạch |
 | `demo\gia_lap_ransomware.ps1` | Mã hoá 25 file thành `.locked`, thả thư tống tiền, sửa file mồi. Chỉ chạy trên thư mục do script trên tạo |
 | `demo\mang_demo.bat` | Kiểm tra / tạo / phá 4 mục mạng demo (hosts, share SMB, route, portproxy) để diễn tập áp lại cấu hình |
@@ -53,6 +54,14 @@ Chạy kho, để cửa sổ mở suốt buổi:
 ```
 
 ## 3. Máy SERVER
+
+Cách nhanh: một lệnh kiểm tra kho + `agent_config.txt`, rồi mở 3 cửa sổ server (đã đặt `BACKUP_KHO_URL`), app quản
+trị, agent (Administrator, bấm **Yes** ở hộp thoại UAC). Thành phần nào đang chạy thì bỏ qua:
+```powershell
+powershell -ExecutionPolicy Bypass -File demo\chay_demo.ps1 -KhoIp $IP_KHO
+```
+
+Hoặc từng bước:
 
 Kiểm tra tới được kho (phải có `initialized : True`):
 ```powershell
