@@ -1,4 +1,4 @@
-"""Bo icon net (stroke 1.8, 24x24) - cung bo voi giao dien web (templates/app.html) + vai icon rieng cua app."""
+"""Bo icon net (stroke 1.8, 24x24) cua app."""
 import re
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
@@ -100,8 +100,8 @@ def icon(name, color=None, size=18, active_color=None):
     return ic
 
 
-# --- bieu tuong co mau kieu Explorer cho hop chon thu muc (desktop/picker.py): cung hinh voi ban web
-# (server/static/js/picker.js), luoi 48x48, mau ghi thang trong hinh. {page}: nen trang giay, doi theo giao dien toi.
+# --- bieu tuong co mau kieu Explorer cho hop chon thu muc (desktop/picker.py): luoi 48x48, mau ghi thang trong
+# hinh. {page}: nen trang giay, doi theo giao dien toi.
 _PAGE = ('<path d="M12 5h17l10 10v27a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" fill="{page}" stroke="#9aa5b4" '
          'stroke-width="1.5" stroke-linejoin="round"/>'
          '<path d="M29 5v8a2 2 0 0 0 2 2h8" fill="#e7ebf0" stroke="#9aa5b4" stroke-width="1.5" stroke-linejoin="round"/>')
@@ -193,7 +193,7 @@ def shell_icon(kind, size=48, ext=""):
 
 
 def app_icon():
-    """Icon ung dung: khien navy + dau check (cung y voi favicon web)."""
+    """Icon ung dung: khien navy + dau check."""
     ic = QIcon()
     for size in (16, 24, 32, 48, 64, 128, 256):
         s = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'

@@ -1,6 +1,5 @@
 """
-Giao dien sang / toi cua app - cung bo mau voi giao dien web (static/css/app.css, oklch doi sang sRGB):
-trung tinh nghieng navy + 1 mau nhan navy. Mac dinh nen sang (doc ro tren may chieu).
+Giao dien sang / toi cua app: trung tinh nghieng navy + 1 mau nhan navy. Mac dinh nen sang (doc ro tren may chieu).
 """
 import os
 import tempfile
