@@ -88,9 +88,9 @@ Bấm **Sự cố** trên cảnh báo để ghi nhận.
 3. **Khôi phục** → mở Explorer: file gốc trở lại, `.locked` biến mất, file mồi về nội dung cũ.
 
 ### 7b. Áp lại cấu hình mạng (3 phút, tuỳ chọn)
-Dùng bộ `demo\mang\`: `check_all.bat` xem cấu hình → sao lưu **Toàn bộ** → `doi_all.bat` đổi (Admin) →
-`check_all.bat` → khôi phục có tick **Áp lại cấu hình hệ thống** → `check_all.bat`. Trình tự và lưu ý ở mục 9 của
-[LENH_DEMO.md](LENH_DEMO.md).
+Dùng bộ `demo\mang\`: `tao_11_wifi.bat` thêm Wi-Fi test (Admin, một lần) → `check_all.bat` xem cấu hình → sao lưu
+**Toàn bộ** → `doi_all.bat` đổi (Admin) → `check_all.bat` → khôi phục có tick **Áp lại cấu hình hệ thống** →
+`check_all.bat`. Trình tự và lưu ý ở mục 9 của [LENH_DEMO.md](LENH_DEMO.md).
 
 ### 8. Phát hiện hỏng dữ liệu trong kho (2 phút, tuỳ chọn)
 Làm trên **bản chép** của kho, không đụng kho thật (trên máy kho, PowerShell ở thư mục code):
