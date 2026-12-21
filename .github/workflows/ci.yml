@@ -1,4 +1,4 @@
-# Dong goi .exe khi gan tag v* (hoac chay tay tu tab Actions). Test chi chay tren may phat trien (tests/ khong dua len repo).
+# Dong goi .exe khi gan tag v* (hoac chay tay tu tab Actions). Test chi chay tren may phat trien (tests/ co tren repo nhung CI khong chay).
 name: ci
 
 on:
