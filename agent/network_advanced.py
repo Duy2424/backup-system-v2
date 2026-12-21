@@ -1,4 +1,5 @@
 """Route, hosts, rule tuong lua, SMB share, portproxy: doc ket qua netsh/route (du phong), khoi phuc va so sanh."""
+import json
 import logging
 import os
 import re
@@ -7,6 +8,7 @@ from agent.winexec import IS_WINDOWS, run_cmd, safe_arg
 
 log = logging.getLogger("agent.netadv")
 HOSTS_PATH = r"C:\Windows\System32\drivers\etc\hosts"
+FIREWALL_RULE_FORMAT = 2  # rule co du pham vi (chuong trinh, dia chi, profile...); ban chup cu khong co khoa nay
 _IPV4 = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 
@@ -93,28 +95,201 @@ def restore_hosts_file(content):
     return True
 
 
-def restore_firewall_rules(rules):
-    """Them lai rule (xoa rule cung ten truoc). Khong dong toi rule khac."""
-    added = 0
-    for r in rules:
+class RuleNotRestorable(ValueError):
+    """Rule khong tao lai dung pham vi bang netsh duoc: bo qua, khong tao ban rong hon."""
+
+
+_UNSUPPORTED = {"interfaces": "chỉ áp cho card mạng cụ thể", "package": "gắn với ứng dụng Store",
+                "owner": "có chủ sở hữu riêng", "authorized": "giới hạn người dùng / máy được phép",
+                "ipsec": "yêu cầu IPsec", "unknown": "không đọc đủ bộ lọc lúc sao lưu"}
+_ADDR_TOKEN = re.compile(r"^[0-9A-Fa-f:.\-/]+$")
+_ADDR_KEYWORDS = {"localsubnet", "dns", "dhcp", "wins", "defaultgateway"}
+_PORT_TOKEN = re.compile(r"^\d{1,5}(-\d{1,5})?$")
+_LOCALPORT_KEYWORDS = {"rpc", "rpc-epmap", "iphttps"}
+_PROTO_ALIAS = {"6": "tcp", "17": "udp", "1": "icmpv4", "58": "icmpv6", "256": "any"}
+_IFTYPE = {"wireless": "wireless", "lan": "lan", "remoteaccess": "ras", "ras": "ras"}
+
+
+def _value(v):
+    """'' khi khong gioi han (Any / *)."""
+    s = "" if v is None else str(v).strip()
+    return "" if s.lower() in ("", "any", "*") else s
+
+
+def _mask_to_cidr(tok):
+    """'10.0.0.0/255.0.0.0' (dang Windows tra ve) -> '10.0.0.0/8' (dang netsh chac chan nhan)."""
+    addr, sep, mask = tok.partition("/")
+    if not sep or not _IPV4.match(mask):
+        return tok
+    bits = "".join(f"{int(o):08b}" for o in mask.split("."))
+    if any(int(o) > 255 for o in mask.split(".")) or "01" in bits:
+        raise RuleNotRestorable(f"mặt nạ mạng '{mask}'")
+    return f"{addr}/{bits.count('1')}"
+
+
+def _token_list(value, token_re, keywords, what):
+    v = _value(value)
+    if not v:
+        return ""
+    out = []
+    for t in (t.strip() for t in v.split(",")):
+        if not t:
+            continue
+        if t.lower() in keywords:
+            out.append(t.lower())
+        elif token_re.match(t):
+            out.append(_mask_to_cidr(t))
+        else:
+            raise RuleNotRestorable(f"{what} '{t}' netsh không nhận")
+    return safe_arg(",".join(out))
+
+
+def firewall_add_command(r):
+    """Lenh netsh tao lai DUNG pham vi rule da chup. Thieu thong tin hoac netsh khong dien ta duoc thi
+    nem RuleNotRestorable: tao rule thieu chuong trinh / dia chi / profile la mo rong quyen (vd rule chi cho
+    python.exe thanh rule cho moi chuong trinh)."""
+    if r.get("fmt") != FIREWALL_RULE_FORMAT:
+        raise RuleNotRestorable("bản sao lưu cũ không ghi chương trình, địa chỉ, profile của rule - "
+                                "sao lưu lại để áp được")
+    bad = [c for c in str(r.get("unsupported") or "").split(",") if c.strip()]
+    if bad:
+        raise RuleNotRestorable("rule " + ", ".join(_UNSUPPORTED.get(c.strip(), c.strip()) for c in bad)
+                                + " - netsh không tạo lại được")
+    name = safe_arg(r.get("name", ""))
+    if not name.strip() or name.startswith("@"):
+        raise RuleNotRestorable("tên rule rỗng hoặc là chuỗi tài nguyên")
+    direction = "out" if str(r.get("direction", "")).lower().startswith("out") else "in"
+    action = "block" if str(r.get("action", "")).lower() == "block" else "allow"
+    parts = [f'name="{name}"', f"dir={direction}", f"action={action}"]
+
+    proto = (_value(r.get("protocol")) or "any").lower()
+    proto = _PROTO_ALIAS.get(proto, proto)
+    icmp = _value(r.get("icmp"))
+    if proto in ("tcp", "udp"):
+        # Windows chi cho dat cong voi TCP/UDP (Get-NetFirewallPortFilter con bao "RPC" cho rule ICMP): giao thuc
+        # khac thi bo qua cot cong
+        parts.append(f"protocol={proto}")
+        lport = _token_list(r.get("localport"), _PORT_TOKEN, _LOCALPORT_KEYWORDS, "cổng")
+        rport = _token_list(r.get("remoteport"), _PORT_TOKEN, set(), "cổng")
+        if lport:
+            parts.append(f"localport={lport}")
+        if rport:
+            parts.append(f"remoteport={rport}")
+    elif proto in ("icmpv4", "icmpv6"):
+        if icmp:
+            types = [t.strip() for t in icmp.split(",") if t.strip()]
+            t, _, code = (types[0] if len(types) == 1 else "").partition(":")
+            code = code or "*"
+            if not t.isdigit() or not (code == "*" or code.isdigit()):
+                raise RuleNotRestorable(f"loại ICMP '{icmp}' netsh không tạo trong một rule được")
+            parts.append(f"protocol={proto}:{t},{'any' if code == '*' else code}")
+        else:
+            parts.append(f"protocol={proto}")
+    elif proto.isdigit() and int(proto) <= 255:
+        parts.append(f"protocol={proto}")
+    elif proto != "any":
+        raise RuleNotRestorable(f"giao thức '{proto}'")
+
+    program = _value(r.get("program"))
+    if program:
+        # %SystemRoot%... -> duong dan that; bien khong biet con dau % thi safe_arg chan
+        parts.append(f'program="{safe_arg(os.path.expandvars(program))}"')
+    service = str(r.get("service") or "").strip()
+    if service:
+        parts.append("service=any" if service == "*" else f'service="{safe_arg(service)}"')
+    for key, arg in (("localip", "localip"), ("remoteip", "remoteip")):
+        v = _token_list(r.get(key), _ADDR_TOKEN, _ADDR_KEYWORDS if key == "remoteip" else set(), "địa chỉ")
+        if v:
+            parts.append(f"{arg}={v}")
+    prof = _value(r.get("profile"))
+    if prof:
+        names = [p.strip().lower() for p in prof.split(",") if p.strip()]
+        if not names or any(p not in ("domain", "private", "public") for p in names):
+            raise RuleNotRestorable(f"profile '{prof}'")
+        parts.append("profile=" + ",".join(names))
+    itype = _value(r.get("interfacetype"))
+    if itype and itype.lower() != "all":
+        toks = [t.strip().lower() for t in itype.split(",") if t.strip()]
+        if len(toks) != 1 or toks[0] not in _IFTYPE:
+            raise RuleNotRestorable(f"loại card '{itype}'")
+        parts.append(f"interfacetype={_IFTYPE[toks[0]]}")
+    edge = str(r.get("edge") or "").strip().lower()
+    if direction == "in" and edge not in ("", "no"):
+        if edge not in ("yes", "deferapp", "deferuser"):
+            raise RuleNotRestorable(f"edge traversal '{edge}'")
+        if edge.startswith("defer") and not program:
+            raise RuleNotRestorable("edge traversal theo ứng dụng nhưng rule không có chương trình")
+        parts.append(f"edge={edge}")
+    return "netsh advfirewall firewall add rule " + " ".join(parts)
+
+
+def _rule_key(r):
+    return json.dumps(r, sort_keys=True, default=str)
+
+
+def _by_name(rules):
+    groups = {}
+    for r in rules or []:
+        groups.setdefault(str(r.get("name", "")).lower(), []).append(r)
+    return groups
+
+
+def plan_firewall_rules(rules, current=None):
+    """Nhom rule theo ten (netsh xoa theo ten nen phai tao lai ca nhom). Tra ve (can_ap, bo_qua, giu_nguyen):
+    - can_ap = [(ten, [lenh add], [lenh add rule hien tai de tra lai khi loi])];
+    - bo_qua = ["ten: ly do"]: CA NHOM bi bo qua, khong xoa gi, khi mot rule cua nhom (trong ban sao luu, hoac
+      dang co tren may neu biet current) khong tao lai dung pham vi duoc;
+    - giu_nguyen = so rule cua cac nhom giong het hien tai."""
+    have = _by_name(current)
+    todo, skipped, unchanged = [], [], 0
+    for key, grp in _by_name(rules).items():
+        name = grp[0].get("name", "")
+        old = have.get(key, [])
+        if current is not None and sorted(map(_rule_key, old)) == sorted(map(_rule_key, grp)):
+            unchanged += len(grp)
+            continue
         try:
-            name = safe_arg(r.get("name", ""))
-            if not name or name.startswith("@"):
-                continue
-            direction = "out" if "out" in str(r.get("direction", "")).lower() else "in"
-            action = "block" if "block" in str(r.get("action", "")).lower() else "allow"
-            protocol, localport = safe_arg(r.get("protocol", "")), safe_arg(r.get("localport", ""))
-            run_cmd(f'netsh advfirewall firewall delete rule name="{name}"')
-            cmd = f'netsh advfirewall firewall add rule name="{name}" dir={direction} action={action}'
-            if protocol and protocol not in ("Any", "None"):
-                cmd += f" protocol={protocol}"
-                if localport and localport not in ("Any", "None"):
-                    cmd += f" localport={localport}"
-            out, rc = run_cmd(cmd)
-            added += rc == 0
+            cmds = [firewall_add_command(r) for r in grp]
         except ValueError as e:
-            log.warning("Bo qua rule: %s", e)
-    log.info("Firewall rule: %d/%d", added, len(rules))
+            skipped.append(f"{name}: {e}")
+            continue
+        try:
+            back = [firewall_add_command(r) for r in old]
+        except ValueError as e:
+            skipped.append(f"{name}: rule đang có trên máy sẽ bị xoá mà không tạo lại được ({e})")
+            continue
+        todo.append((safe_arg(name), cmds, back))
+    return todo, skipped, unchanged
+
+
+def restore_firewall_rules(rules, current=None):
+    """Tao lai rule theo nhom ten: xoa moi rule cung ten roi them dung cac rule cua nhom trong ban sao luu, giu
+    du pham vi. Nhom khong tao lai dung duoc thi bo qua (khong xoa). Them loi giua chung thi tra lai rule cu
+    (khi biet current). Khong dong toi rule ten khac."""
+    todo, skipped, unchanged = plan_firewall_rules(rules, current)
+    added = failed = 0
+    for name, cmds, back in todo:
+        delete = f'netsh advfirewall firewall delete rule name="{name}"'
+        run_cmd(delete)
+        errors = []
+        for cmd in cmds:
+            out, rc = run_cmd(cmd)
+            if rc != 0:
+                errors.append((out or "").strip()[:200])
+        if not errors:
+            added += len(cmds)
+            continue
+        failed += len(errors)
+        log.warning("Khong tao lai duoc %d rule '%s': %s", len(errors), name, errors[0])
+        if back:
+            run_cmd(delete)
+            for cmd in back:
+                run_cmd(cmd)
+            log.warning("Tra lai %d rule '%s' nhu truoc khi ap", len(back), name)
+    for s in skipped:
+        log.warning("Bo qua rule tuong lua %s", s)
+    log.info("Firewall rule: tao lai %d, loi %d, giu nguyen %d, bo qua %d nhom", added, failed, unchanged, len(skipped))
+    return {"added": added, "failed": failed, "unchanged": unchanged, "skipped": skipped}
 
 
 def restore_network_shares(shares):
@@ -153,16 +328,17 @@ def restore_port_proxy(proxies):
             log.info("Portproxy %s:%s -> %s:%s", la, lp, ca, cp)
 
 
-def restore_network_advanced(na):
-    """Chi khoi phuc khoa CO trong ban backup."""
+def restore_network_advanced(na, current_firewall_rules=None):
+    """Chi khoi phuc khoa CO trong ban backup. current_firewall_rules: rule dang co (cung dinh dang ban chup),
+    nhom ten giong het thi khong dong toi."""
     if not na:
         return
     if not IS_WINDOWS:
         log.info("(bo qua - khong phai Windows) restore network_advanced: %s", list(na))
         return
     steps = [("routing_table", restore_routing_table), ("hosts_file", restore_hosts_file),
-             ("firewall_rules", restore_firewall_rules), ("network_shares", restore_network_shares),
-             ("port_proxy", restore_port_proxy)]
+             ("firewall_rules", lambda rules: restore_firewall_rules(rules, current_firewall_rules)),
+             ("network_shares", restore_network_shares), ("port_proxy", restore_port_proxy)]
     for key, fn in steps:
         if key in na:
             try:
