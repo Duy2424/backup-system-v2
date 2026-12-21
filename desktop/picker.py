@@ -1,8 +1,7 @@
 """
 Hop chon thu muc / file TREN MAY TRAM (khong phai may dang chay app), kieu cua so Open cua Windows: nut lui / tien /
 len, thanh dia chi bam tung cap (bam vao cho trong de go duong dan), o tim trong thu muc, khung trai loi tat, luoi bieu
-tuong lon hoac danh sach chi tiet, o duong dan va nut Chon / Huy o duoi. Cung cach dung voi ban web
-(server/static/js/picker.js).
+tuong lon hoac danh sach chi tiet, o duong dan va nut Chon / Huy o duoi.
 
 Danh sach lay qua kenh dieu khien nguoc: app -> server -> agent (long-poll). May tram khong mo cong nao, chay qua NAT /
 Tailscale. Hop Open that cua Windows chi duyet duoc o dia cua chinh may dang chay app nen khong dung duoc o day.

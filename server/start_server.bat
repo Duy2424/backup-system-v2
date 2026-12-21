@@ -1,10 +1,10 @@
 @echo off
 title BACKUP SERVER
-echo BACKUP SYSTEM - SERVER (web dieu khien + API + kho)
+echo BACKUP SYSTEM - SERVER (API + kho)
 echo Lan dau chay: mat khau admin duoc in ra ben duoi va luu o
 echo instance\admin_password.txt - dang nhap xong hay doi mat khau.
 echo.
-echo Tu laptop: mo trinh duyet toi http://^<IP Tailscale cua PC^>:5000
+echo Tu laptop: mo app quan tri, dia chi server http://^<IP Tailscale cua PC^>:5000
 echo Dung server: dong cua so nay hoac Ctrl+C
 echo.
 

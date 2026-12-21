@@ -88,9 +88,9 @@ Bấm **Sự cố** trên cảnh báo để ghi nhận.
 3. **Khôi phục** → mở Explorer: file gốc trở lại, `.locked` biến mất, file mồi về nội dung cũ.
 
 ### 7b. Áp lại cấu hình mạng (3 phút, tuỳ chọn)
-Dùng `demo\mang_demo.bat`: tạo 4 mục mạng vô hại (hosts, share SMB, route, portproxy) → sao lưu riêng 4 mục đó →
-phá → khôi phục có tick **Áp lại cấu hình hệ thống** → kiểm tra 4 mục trở lại. Trình tự và lưu ý ở mục 9 của
-[LENH_DEMO.md](LENH_DEMO.md). Không đưa *Tường lửa*, *IPv4*, *IPv6* vào bản dùng để áp lại.
+Dùng bộ `demo\mang\`: `check_all.bat` xem cấu hình → sao lưu **Toàn bộ** → `doi_all.bat` đổi (Admin) →
+`check_all.bat` → khôi phục có tick **Áp lại cấu hình hệ thống** → `check_all.bat`. Trình tự và lưu ý ở mục 9 của
+[LENH_DEMO.md](LENH_DEMO.md).
 
 ### 8. Phát hiện hỏng dữ liệu trong kho (2 phút, tuỳ chọn)
 Làm trên **bản chép** của kho, không đụng kho thật (trên máy kho, PowerShell ở thư mục code):
@@ -138,6 +138,7 @@ tự động và GitHub Actions chạy mỗi lần push. Mở phần hỏi đáp
 | Màn hình còn cảnh báo cũ | Trang Sự kiện → **Bình thường** trên từng cảnh báo trước khi bắt đầu |
 
 ## Dọn dẹp sau demo
-- Xoá `D:\DemoData`, `D:\TaiVe`, `D:\kho-thu`, `D:\kho-tu-cloud`; chạy `demo\mang_demo.bat don` (Admin).
+- Xoá `D:\DemoData`, `D:\TaiVe`, `D:\kho-thu`, `D:\kho-tu-cloud`; gỡ mục `demo\mang\doi_*.bat` thêm vào
+  (mục 13 của [LENH_DEMO.md](LENH_DEMO.md)).
 - Trên B2: xoá application key đã dùng (file trên bucket tự hết khoá sau 1 ngày).
 - Đổi mật khẩu admin, xoá `instance\admin_password.txt`.

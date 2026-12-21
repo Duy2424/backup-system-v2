@@ -3,7 +3,7 @@
 #   May quan tri (app desktop):      python -m pip install -r requirements-console.txt
 #   May dev (test cloud, dong goi):  python -m pip install -r requirements-dev.txt
 #
-# Flask        - REST API (server) + giao dien web cu
+# Flask        - REST API (server)
 # Werkzeug     - WSGI core cua Flask
 # waitress     - WSGI server cho Windows khi chay that (thay server thu nghiem cua Flask)
 # Requests     - agent / app goi REST API len server

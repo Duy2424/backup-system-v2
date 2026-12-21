@@ -153,33 +153,3 @@ def ui_set_public_url():
         raise ApiError(400, "Không dùng 127.0.0.1/localhost: máy khác không truy cập được địa chỉ này", "loopback")
     database.set_setting("public_url", url or None)
     return jsonify({"public_url": url or None})
-
-
-# --- duyet thu muc may agent (giao dien web cu: khong chon may -> may dang ket noi dau tien)
-
-def _agent_browser(method, params=None):
-    """Chi qua kenh dieu khien nguoc (agent tu ket noi ra). Kieu cu - server goi vao cong 5001 cua agent kem token
-    tai khoan - da bo: may tram khong mo cong va khong bao gio nhan token tai khoan."""
-    want = request.args.get("agent_id")
-    agents = [a for a in database.list_agents(g.user["id"]) if not a.get("disabled")]
-    if want:
-        agents = [a for a in agents if str(a["id"]) == want]
-    if not agents:
-        raise ApiError(503, "Chưa có agent nào kết nối - hãy chạy agent trước", "no_agent")
-    hub = rt().hub
-    live = [a for a in agents if hub.is_connected(a["id"])]
-    if not live:
-        raise ApiError(503, "Agent chưa mở kênh điều khiển - kiểm tra agent đang chạy", "agent_offline")
-    return jsonify(_rpc(live[0]["id"], method, params))
-
-
-@bp.get("/api/ui/fs/quick")
-@ui_auth()
-def ui_fs_quick():
-    return _agent_browser("fs.quick")
-
-
-@bp.get("/api/ui/fs/list")
-@ui_auth()
-def ui_fs_list():
-    return _agent_browser("fs.list", {"path": request.args.get("path", "")[:1024]})
