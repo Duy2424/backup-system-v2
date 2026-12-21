@@ -10,7 +10,6 @@ Script demo nằm trong `demo\`:
 | `demo\chay_demo.ps1` | Máy server: kiểm tra kho và `agent_config.txt`, mở 3 cửa sổ server / app quản trị / agent (Admin). `-KhoIp` bắt buộc; `-KhongApp`, `-KhongAgent` để bỏ bớt |
 | `demo\tao_du_lieu.ps1` | Tạo thư mục demo: 40 file văn bản, file mồi `~bks_canary.txt`, **1 GB dữ liệu ngẫu nhiên**. Chạy lại để đưa thư mục về trạng thái sạch |
 | `demo\gia_lap_ransomware.ps1` | Mã hoá 25 file thành `.locked`, thả thư tống tiền, sửa file mồi. Chỉ chạy trên thư mục do script trên tạo |
-| `demo\mang_demo.bat` | Kiểm tra / tạo / phá 4 mục mạng demo (hosts, share SMB, route, portproxy) để diễn tập áp lại cấu hình |
 | `demo\mang\` | 9 cặp `check_N_*.bat` (xem) / `doi_N_*.bat` (đổi), `check_all.bat`, `doi_all.bat`, lấy từ repo cũ. Hướng dẫn: `demo\mang\README_TEST.txt` |
 
 ---
@@ -162,76 +161,23 @@ powershell -ExecutionPolicy Bypass -File demo\tao_du_lieu.ps1 -Dir $DATA -SizeGB
 
 ## 9. Sao lưu và áp lại cấu hình mạng (bat)
 
-`demo\mang_demo.bat` chỉ đụng 4 mục vô hại, không đổi IP, DNS, tường lửa, Defender:
-
-| Mục | Giá trị demo |
-|---|---|
-| File hosts | `10.254.254.10 kho-demo.local` |
-| Thư mục chia sẻ | `BKS_Demo` → `D:\DemoData\ChiaSe`, chỉ người chạy script được đọc |
-| Định tuyến tĩnh | `10.254.254.0/24` qua default gateway, persistent (dải không ai dùng) |
-| Port proxy | `127.0.0.1:15000 → 127.0.0.1:5000`, chỉ nghe loopback |
-
-Lệnh (có thể chạy trong PowerShell hoặc Command Prompt; `kiemtra` không cần Admin, các lệnh khác cần):
-
-```powershell
-demo\mang_demo.bat kiemtra
-```
-```powershell
-demo\mang_demo.bat tao
-```
-```powershell
-demo\mang_demo.bat pha
-```
-```powershell
-demo\mang_demo.bat don
-```
-
-Gõ `demo\mang_demo.bat` không kèm tham số để mở menu. Thư mục share lấy từ biến `DEMO_DIR` nếu có
-(`$env:DEMO_DIR = $DATA` trước khi chạy).
-
-Trình tự trên máy chạy agent:
-
-1. (Admin) `demo\mang_demo.bat tao` → 4 dòng `[CO]`.
-2. App: **Sao lưu ngay** → **Bỏ chọn** → chỉ tick *File hosts*, *Thư mục chia sẻ*, *Định tuyến tĩnh*, *Port proxy* →
-   sao lưu. Bản này chỉ chứa 4 mục đó, nên lúc áp lại chỉ 4 mục đó bị ghi.
-3. (Admin) `demo\mang_demo.bat pha` → 4 dòng `[THIEU]`. Chứng minh tên miền nội bộ đã mất:
-   ```powershell
-   [System.Net.Dns]::GetHostAddresses("kho-demo.local")    # báo lỗi không tìm thấy
-   ```
-4. App: **Bản sao lưu** → bản ở bước 2 → **Khôi phục…** → tick **Áp lại cấu hình hệ thống** → **Chạy thử** →
-   **Khôi phục**.
-5. Kiểm tra:
-   ```powershell
-   demo\mang_demo.bat kiemtra
-   ```
-   ```powershell
-   [System.Net.Dns]::GetHostAddresses("kho-demo.local")    # 10.254.254.10
-   ```
-6. (Admin) sau buổi demo: `demo\mang_demo.bat don`.
-
-Lưu ý khi chọn mục để áp lại (đọc từ mã `agent\network_advanced.py`, `agent\system_state.py`):
-
-- ***Tường lửa*: chỉ an toàn từ nhánh `fix/ap-lai-rule-tuong-lua` trở đi.** Bản cũ tạo lại rule mà bỏ mất chương
-  trình, IP nguồn, profile: rule "cho `python.exe` vào" thành "cho mọi chương trình vào qua TCP". Bản sửa giữ đủ phạm
-  vi, bỏ qua rule không tạo lại chính xác được, và bỏ qua toàn bộ rule trong bản sao lưu chụp bằng agent cũ (phải sao
-  lưu lại). Mục này còn đặt lại trạng thái bật/tắt của 3 profile, nên vẫn không cần đưa vào demo.
-- **Share được tạo lại với quyền mặc định của `net share`** (Everyone đọc), vì bản sao lưu không lưu quyền share.
-  Sau bước 4, `BKS_Demo` rộng quyền hơn lúc tạo; nhớ chạy `don`.
-- *IPv4 / IPv6* đổi IP, DNS của card đang dùng: không tick trên máy đang demo.
-- File hosts được ghi đè bằng nội dung trong bản sao lưu; bản đang có được chép ra `hosts.bak` trước.
-
-### Xem / đổi từng thành phần (`demo\mang\`)
-
-Bộ script lấy từ repo cũ `backup-system` (`test-scripts\`): mỗi thành phần một cặp `check_N_*.bat` (in thẳng kết quả
-lệnh Windows: `netsh`, `type hosts`, `net share`, `route print`…) và `doi_N_*.bat` (đổi sang giá trị khác, cần
-Admin). Card mạng ở dòng `set ADAPTER=Ethernet` đầu file. Hướng dẫn: `demo\mang\README_TEST.txt`.
+Bộ script `demo\mang\` lấy từ repo cũ `backup-system` (`test-scripts\`): mỗi thành phần một cặp `check_N_*.bat` (in
+thẳng kết quả lệnh Windows: `netsh`, `type hosts`, `net share`, `route print`…) và `doi_N_*.bat` (đổi sang giá trị
+khác, cần Admin). Card mạng ở dòng `set ADAPTER=Ethernet` đầu file. Hướng dẫn: `demo\mang\README_TEST.txt`.
 
 1. `demo\mang\check_all.bat` → xem cấu hình gốc.
 2. App: **Sao lưu ngay** → **Toàn bộ** → sao lưu.
 3. `demo\mang\doi_all.bat` → đổi 8 thành phần (bấm Yes ở UAC).
 4. `demo\mang\check_all.bat` → thấy cấu hình đã đổi.
 5. App: **Bản sao lưu** → bản ở bước 2 → **Khôi phục…** → tick **Áp lại cấu hình hệ thống** → **Khôi phục**.
-6. `demo\mang\check_all.bat` → cấu hình về như bước 1.
+6. `demo\mang\check_all.bat` → so với bước 1.
+
+Lưu ý (đọc từ mã `agent\network_advanced.py`, `agent\system_state.py`):
+
+- Khôi phục không gỡ mục `doi_*.bat` thêm vào (`DoiTestShare`, route `10.123.0.0/16`, portproxy cổng `9090`, IPv6
+  `2001:db8::99`): bước 6 vẫn thấy chúng. Gỡ ở mục 13.
+- `doi_3_ipv4.bat`, `doi_4_ipv6.bat` đổi IP, DNS của card `ADAPTER`: đừng để là card đang nối mạng.
+- File hosts được ghi đè bằng nội dung trong bản sao lưu; bản đang có được chép ra `hosts.bak` trước.
 
 ## 10. Lật 1 bit trong kho (trên bản chép, máy kho)
 
@@ -273,9 +219,14 @@ Không có Internet: chứng minh Object Lock trên S3 giả lập (cần `insta
 
 ## 13. Dọn dẹp
 
-(Admin) gỡ 4 mục mạng demo:
+(Admin) gỡ mục `demo\mang\doi_*.bat` thêm vào mà khôi phục không gỡ:
 ```powershell
-demo\mang_demo.bat don
+net share DoiTestShare /delete /y
+Remove-Item C:\DoiTestShare
+route delete 10.123.0.0
+netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=9090
+netsh interface ipv6 delete address "Ethernet" 2001:db8::99
+netsh interface ipv6 set dnsservers name="Ethernet" source=dhcp
 ```
 Xoá dữ liệu demo (kiểm tra lại đường dẫn trước khi chạy):
 ```powershell
