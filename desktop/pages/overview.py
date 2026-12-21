@@ -164,7 +164,7 @@ class OverviewPage(Page):
             else:
                 lst = c.get("last") or {}
                 okc = lst.get("status") == "ok"
-                self.t_cloud.set("Đang đẩy…" if c.get("running") else (fmt.fmt_relative(lst.get("finished_at")) if lst else "Chưa đẩy"),
+                self.t_cloud.set("Đang đẩy…" if c.get("running") else (fmt.fmt_relative(lst.get("finished_at")) if lst else "Chưa có"),
                                  f"{c.get('bucket')} · khoá {c.get('lock_mode')} {c.get('retention_days')} ngày",
                                  ("OK" if okc else "Lỗi") if lst else None, "ok" if okc else "err")
         else:
