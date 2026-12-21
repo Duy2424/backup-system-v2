@@ -57,27 +57,70 @@ if ($want -contains 'firewall') {
         inbound = $(if ($fw.DefaultInboundAction($p[1]) -eq 1) { 'Allow' } else { 'Block' })
         outbound = $(if ($fw.DefaultOutboundAction($p[1]) -eq 0) { 'Block' } else { 'Allow' }) } })
     $proto = @{ 1 = 'ICMPv4'; 6 = 'TCP'; 17 = 'UDP'; 58 = 'ICMPv6'; 256 = 'Any' }
-    $r.firewall_rules = @($fw.Rules | Where-Object { $_.Enabled -and $_.Name -notlike '@*' } | Select-Object -First 100 |
-      ForEach-Object {
+    $edge = @('no', 'yes', 'deferapp', 'deferuser')
+    $all = @($fw.Rules | Where-Object { $_.Enabled -and $_.Name -notlike '@*' })
+    # __FWLIMIT__ ten dau (mac dinh 100), lay tron nhom cung ten: ap lai xoa theo ten roi them ca nhom
+    $keep = @{}; foreach ($x in $all) { if ($keep.Count -ge __FWLIMIT__) { break }; $keep[$x.Name] = 1 }
+    $r.firewall_rules = @($all | Where-Object { $keep.ContainsKey($_.Name) } | ForEach-Object {
         $pr = @(); if ($_.Profiles -band 1) { $pr += 'Domain' }; if ($_.Profiles -band 2) { $pr += 'Private' }; if ($_.Profiles -band 4) { $pr += 'Public' }
+        # Thuoc tinh netsh khong tao lai duoc: rule do bi bo qua khi ap lai (khong tao ban rong hon)
+        $u = @()
+        if ($_.Interfaces) { $u += 'interfaces' }
+        if ($_.LocalAppPackageId) { $u += 'package' }
+        if ($_.LocalUserOwner) { $u += 'owner' }
+        if ($_.LocalUserAuthorizedList -or $_.RemoteUserAuthorizedList -or $_.RemoteMachineAuthorizedList) { $u += 'authorized' }
+        if ($_.SecureFlags) { $u += 'ipsec' }
         [ordered]@{ Name = $_.Name; Direction = $(if ($_.Direction -eq 2) { 'Outbound' } else { 'Inbound' })
           Action = $(if ($_.Action -eq 1) { 'Allow' } else { 'Block' })
           Protocol = $(if ($proto.ContainsKey([int]$_.Protocol)) { $proto[[int]$_.Protocol] } else { [string]$_.Protocol })
           LocalPort = $(if ($_.LocalPorts -and $_.LocalPorts -ne '*') { $_.LocalPorts } else { 'Any' })
           RemotePort = $(if ($_.RemotePorts -and $_.RemotePorts -ne '*') { $_.RemotePorts } else { 'Any' })
-          Profile = $(if ($pr.Count -eq 3 -or $pr.Count -eq 0) { 'Any' } else { $pr -join ', ' }) } })
+          Profile = $(if ($pr.Count -eq 3 -or $pr.Count -eq 0) { 'Any' } else { $pr -join ', ' })
+          Program = [string]$_.ApplicationName; Service = [string]$_.serviceName
+          LocalIP = $(if ($_.LocalAddresses -and $_.LocalAddresses -ne '*') { $_.LocalAddresses } else { 'Any' })
+          RemoteIP = $(if ($_.RemoteAddresses -and $_.RemoteAddresses -ne '*') { $_.RemoteAddresses } else { 'Any' })
+          Icmp = $(if ($_.IcmpTypesAndCodes -and $_.IcmpTypesAndCodes -ne '*') { [string]$_.IcmpTypesAndCodes } else { '' })
+          InterfaceType = [string]$_.InterfaceTypes
+          Edge = $(if ($_.Direction -eq 1) { $edge[[int]$_.EdgeTraversalOptions] } else { '' })
+          Unsupported = ($u -join ',') } })
   } catch {
     $r.firewall_profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object {
       [ordered]@{ name = [string]$_.Name; enabled = [string]$_.Enabled
                   inbound = [string]$_.DefaultInboundAction; outbound = [string]$_.DefaultOutboundAction } })
-    $rules = @(Get-NetFirewallRule -Enabled True | Where-Object { $_.DisplayName -notlike '@*' } | Select-Object -First 100)
-    $pf = @{}
-    try { Get-NetFirewallPortFilter -All -ErrorAction Stop | ForEach-Object { $pf[$_.InstanceID] = $_ } }
-    catch { foreach ($f in @($rules | Get-NetFirewallPortFilter)) { $pf[$f.InstanceID] = $f } }
-    $r.firewall_rules = @($rules | ForEach-Object { $f = $pf[$_.Name]
+    $rules = @(Get-NetFirewallRule -Enabled True | Where-Object { $_.DisplayName -notlike '@*' })
+    $keep = @{}; foreach ($x in $rules) { if ($keep.Count -ge __FWLIMIT__) { break }; $keep[$x.DisplayName] = 1 }
+    $rules = @($rules | Where-Object { $keep.ContainsKey($_.DisplayName) })
+    function Get-FwFilter($cmd) {
+      $h = @{}
+      try { & $cmd -All -ErrorAction Stop | ForEach-Object { $h[$_.InstanceID] = $_ } }
+      catch { foreach ($f in @($rules | & $cmd)) { $h[$f.InstanceID] = $f } }
+      return $h
+    }
+    function Join-FwList($v) { (@($v) | Where-Object { "$_" -ne '' }) -join ',' }
+    $pf = Get-FwFilter 'Get-NetFirewallPortFilter'; $af = Get-FwFilter 'Get-NetFirewallAddressFilter'
+    $apf = Get-FwFilter 'Get-NetFirewallApplicationFilter'; $sf = Get-FwFilter 'Get-NetFirewallServiceFilter'
+    $tf = Get-FwFilter 'Get-NetFirewallInterfaceTypeFilter'; $nf = Get-FwFilter 'Get-NetFirewallInterfaceFilter'
+    $sec = Get-FwFilter 'Get-NetFirewallSecurityFilter'
+    $edgeMap = @{ Block = 'no'; Allow = 'yes'; DeferToApp = 'deferapp'; DeferToUser = 'deferuser' }
+    $r.firewall_rules = @($rules | ForEach-Object { $id = $_.Name
+      $f = $pf[$id]; $a = $af[$id]; $p = $apf[$id]; $s = $sf[$id]; $t = $tf[$id]; $i = $nf[$id]; $c = $sec[$id]
+      $u = @()
+      if (-not ($f -and $a -and $p -and $s -and $t -and $i -and $c)) { $u += 'unknown' }
+      if ($i -and (Join-FwList $i.InterfaceAlias) -ne 'Any') { $u += 'interfaces' }
+      if ($p -and $p.Package) { $u += 'package' }
+      if ($_.Owner) { $u += 'owner' }
+      if ($c -and ("$($c.LocalUser)" -ne 'Any' -or "$($c.RemoteUser)" -ne 'Any' -or "$($c.RemoteMachine)" -ne 'Any')) { $u += 'authorized' }
+      if ($c -and "$($c.Authentication)" -ne 'NotRequired') { $u += 'ipsec' }
       [ordered]@{ Name = $_.DisplayName; Direction = [string]$_.Direction; Action = [string]$_.Action
-                  Protocol = [string]$f.Protocol; LocalPort = [string]$f.LocalPort
-                  RemotePort = [string]$f.RemotePort; Profile = [string]$_.Profile } })
+                  Protocol = [string]$f.Protocol; LocalPort = (Join-FwList $f.LocalPort)
+                  RemotePort = (Join-FwList $f.RemotePort); Profile = [string]$_.Profile
+                  Program = $(if ($p -and "$($p.Program)" -ne 'Any') { [string]$p.Program } else { '' })
+                  Service = $(if ($s -and "$($s.Service)" -ne 'Any') { [string]$s.Service } else { '' })
+                  LocalIP = (Join-FwList $a.LocalAddress); RemoteIP = (Join-FwList $a.RemoteAddress)
+                  Icmp = $(if ($f -and "$($f.IcmpType)" -ne 'Any') { Join-FwList $f.IcmpType } else { '' })
+                  InterfaceType = $(if ($t) { [string]$t.InterfaceType } else { '' })
+                  Edge = $(if ("$($_.Direction)" -eq 'Inbound') { $edgeMap["$($_.EdgeTraversalPolicy)"] } else { '' })
+                  Unsupported = ($u -join ',') } })
   }
 }
 if ($want -contains 'defender') {
@@ -195,11 +238,27 @@ def _read_hosts():
         return ""
 
 
-def capture_system_state(components=None):
+def _firewall_rule(r):
+    """Rule tu PowerShell -> dang luu. Giu du pham vi (chuong trinh, dich vu, dia chi, profile, ICMP...) de ap lai
+    khong tao rule rong hon ban goc; 'fmt' danh dau ban chup co pham vi (ban cu khong co -> khong ap lai)."""
+    def s(key, default=""):
+        v = r.get(key)
+        return default if v is None or v == "" else str(v)
+    return {"name": s("Name"), "direction": s("Direction"), "action": s("Action"), "protocol": s("Protocol"),
+            "localport": s("LocalPort", "Any"), "remoteport": s("RemotePort", "Any"), "profile": s("Profile", "Any"),
+            "enabled": True, "program": s("Program"), "service": s("Service"), "localip": s("LocalIP", "Any"),
+            "remoteip": s("RemoteIP", "Any"), "icmp": s("Icmp"), "interfacetype": s("InterfaceType", "All"),
+            "edge": s("Edge"), "unsupported": s("Unsupported"), "fmt": network_advanced.FIREWALL_RULE_FORMAT}
+
+
+def capture_system_state(components=None, firewall_rule_limit=100):
     """
     Ghi nhan cau hinh cho cac thanh phan duoc chon (None = tat ca).
     Ket qua co cung cau truc voi ban cu, da loc theo thanh phan
     (khoa nao khong co nghia la thanh phan do khong duoc backup).
+
+    firewall_rule_limit: so TEN rule tuong lua toi da (lay tron nhom cung ten); None = tat ca. Khi so voi ban
+    sao luu de ap lai can tat ca, de khong xoa nham rule nam ngoai danh sach so sanh.
     """
     comps = [c for c in (components or NETWORK_COMPONENTS)]
     state = {"platform": platform.platform(), "hostname": platform.node(), "components": list(comps)}
@@ -212,7 +271,9 @@ def capture_system_state(components=None):
 
     data = {}
     if want and IS_WINDOWS:
-        out, _ = run_ps(_PS_CAPTURE.replace("__WANT__", ",".join(f"'{w}'" for w in sorted(want))))
+        limit = 1_000_000 if firewall_rule_limit is None else max(1, int(firewall_rule_limit))
+        out, _ = run_ps(_PS_CAPTURE.replace("__WANT__", ",".join(f"'{w}'" for w in sorted(want)))
+                        .replace("__FWLIMIT__", str(limit)))
         try:
             data = json.loads(out) if out.strip() else {}
         except json.JSONDecodeError:
@@ -231,11 +292,7 @@ def capture_system_state(components=None):
     if "hosts" in comps:
         na["hosts_file"] = _read_hosts()
     if "firewall" in comps:
-        na["firewall_rules"] = [{"name": r.get("Name", ""), "direction": r.get("Direction", ""),
-                                 "action": r.get("Action", ""), "protocol": r.get("Protocol", ""),
-                                 "localport": r.get("LocalPort", ""), "remoteport": r.get("RemotePort", ""),
-                                 "profile": r.get("Profile", ""), "enabled": True}
-                                for r in data.get("firewall_rules") or []]
+        na["firewall_rules"] = [_firewall_rule(r) for r in data.get("firewall_rules") or []]
     if "shares" in comps:
         na["network_shares"] = [{"name": s.get("Name", ""), "path": s.get("Path", ""),
                                  "description": s.get("Description") or ""} for s in data.get("shares") or []]
@@ -338,6 +395,16 @@ def restore_defender_state(d):
     return True
 
 
+def _restore_network_advanced(na):
+    """Doc rule tuong lua dang co (cung dinh dang ban chup) de bo qua nhom ten khong doi: ap lai cung ban sao luu
+    tren may chua doi gi thi khong xoa / tao lai rule nao."""
+    current = None
+    if na.get("firewall_rules"):
+        current = (capture_system_state(["firewall"], firewall_rule_limit=None)
+                   .get("network_advanced", {}).get("firewall_rules"))
+    network_advanced.restore_network_advanced(na, current_firewall_rules=current)
+
+
 def restore_system_state(state):
     """Chi khoi phuc thanh phan CO trong ban backup."""
     steps = []
@@ -348,7 +415,7 @@ def restore_system_state(state):
     if "defender" in state:
         steps.append(("defender", restore_defender_state, state["defender"]))
     if state.get("network_advanced"):
-        steps.append(("mạng nâng cao", network_advanced.restore_network_advanced, state["network_advanced"]))
+        steps.append(("mạng nâng cao", _restore_network_advanced, state["network_advanced"]))
     if any(k in state for k in router_win.COMPONENTS):
         steps.append(("router Windows", router_win.restore, state))
     for label, fn, arg in steps:

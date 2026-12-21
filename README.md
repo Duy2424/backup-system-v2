@@ -60,6 +60,11 @@ không có gì bị ghi đè, và web hiện thông báo đỏ "CỔNG CHẶN B�
 khác; file thừa (ví dụ file `.locked` do ransomware tạo) chỉ bị xoá khi người dùng tick. Với bản cấu hình, có thể tick
 "Áp dụng lại cấu hình mạng và hệ thống".
 
+Rule tường lửa được tạo lại đúng phạm vi đã chụp: chương trình, dịch vụ, địa chỉ, cổng, profile, loại card, ICMP, edge
+traversal. Các rule cùng tên được xoá và tạo lại cả nhóm; nhóm giống hệt máy hiện tại thì để nguyên. Agent bỏ qua cả nhóm,
+không xoá gì, khi `netsh` không tạo lại được chính xác: rule gắn với card cụ thể, ứng dụng Store, IPsec, danh sách người
+dùng được phép, hoặc bản sao lưu cũ chưa ghi phạm vi rule. Nếu tạo lại thất bại giữa chừng, agent trả lại các rule cũ.
+
 **Xem file và tải từng file (bản kho v2, cả web lẫn app).** Kho và cloud vẫn mã hoá cả tên lẫn nội dung, nhưng người
 dùng vẫn biết trong bản có gì:
 
