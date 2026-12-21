@@ -74,6 +74,3 @@ deploy/kho/logs/
 
 # Chi giu tren may, khong dua len repo
 scripts/vss_test.ps1
-
-# Ket qua cua demo\mang (moc, lan chay, trang thai goc)
-demo/mang/ket_qua/

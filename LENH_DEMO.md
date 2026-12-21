@@ -7,10 +7,11 @@ Script demo nằm trong `demo\`:
 
 | File | Làm gì |
 |---|---|
+| `demo\chay_demo.ps1` | Máy server: kiểm tra kho và `agent_config.txt`, mở 3 cửa sổ server / app quản trị / agent (Admin). `-KhoIp` bắt buộc; `-KhongApp`, `-KhongAgent` để bỏ bớt |
 | `demo\tao_du_lieu.ps1` | Tạo thư mục demo: 40 file văn bản, file mồi `~bks_canary.txt`, **1 GB dữ liệu ngẫu nhiên**. Chạy lại để đưa thư mục về trạng thái sạch |
 | `demo\gia_lap_ransomware.ps1` | Mã hoá 25 file thành `.locked`, thả thư tống tiền, sửa file mồi. Chỉ chạy trên thư mục do script trên tạo |
 | `demo\mang_demo.bat` | Kiểm tra / tạo / phá 4 mục mạng demo (hosts, share SMB, route, portproxy) để diễn tập áp lại cấu hình |
-| `demo\mang\` | 11 cặp `check_NN_*.bat` / `doi_NN_*.bat`, `check_all.bat`, `doi_all.bat`, `chuan_bi.bat`, `don_dep.bat`: kiểm tra và đổi **toàn bộ** cấu hình mạng để demo áp lại cả 11 thành phần. Hướng dẫn: `demo\mang\README_TEST.txt` |
+| `demo\mang\` | 9 cặp `check_N_*.bat` (xem) / `doi_N_*.bat` (đổi), `check_all.bat`, `doi_all.bat`, lấy từ repo cũ. Hướng dẫn: `demo\mang\README_TEST.txt` |
 
 ---
 
@@ -53,6 +54,14 @@ Chạy kho, để cửa sổ mở suốt buổi:
 ```
 
 ## 3. Máy SERVER
+
+Cách nhanh: một lệnh kiểm tra kho + `agent_config.txt`, rồi mở 3 cửa sổ server (đã đặt `BACKUP_KHO_URL`), app quản
+trị, agent (Administrator, bấm **Yes** ở hộp thoại UAC). Thành phần nào đang chạy thì bỏ qua:
+```powershell
+powershell -ExecutionPolicy Bypass -File demo\chay_demo.ps1 -KhoIp $IP_KHO
+```
+
+Hoặc từng bước:
 
 Kiểm tra tới được kho (phải có `initialized : True`):
 ```powershell
@@ -211,25 +220,18 @@ Lưu ý khi chọn mục để áp lại (đọc từ mã `agent\network_advance
 - *IPv4 / IPv6* đổi IP, DNS của card đang dùng: không tick trên máy đang demo.
 - File hosts được ghi đè bằng nội dung trong bản sao lưu; bản đang có được chép ra `hosts.bak` trước.
 
-### Toàn bộ 11 thành phần (`demo\mang\`)
+### Xem / đổi từng thành phần (`demo\mang\`)
 
-Mỗi thành phần có một file `check_NN_*.bat` (chỉ đọc, không cần Admin) và một file `doi_NN_*.bat` (tự xin quyền
-Admin). Chế độ an toàn: IPv4/IPv6, forwarding, ARP chỉ đổi trên card demo đang rút dây (`set "CARD=Ethernet"` trong
-`demo\mang\_cau_hinh.bat`); tường lửa chỉ đổi profile không card nào dùng; share, route, portproxy, Wi-Fi, NAT chỉ
-xoá mục demo. Chi tiết từng file: `demo\mang\README_TEST.txt`.
+Bộ script lấy từ repo cũ `backup-system` (`test-scripts\`): mỗi thành phần một cặp `check_N_*.bat` (in thẳng kết quả
+lệnh Windows: `netsh`, `type hosts`, `net share`, `route print`…) và `doi_N_*.bat` (đổi sang giá trị khác, cần
+Admin). Card mạng ở dòng `set ADAPTER=Ethernet` đầu file. Hướng dẫn: `demo\mang\README_TEST.txt`.
 
-1. (Admin) `demo\mang\chuan_bi.bat` → tạo mục demo, cuối cùng lưu **mốc** (`check_all.bat moc`).
+1. `demo\mang\check_all.bat` → xem cấu hình gốc.
 2. App: **Sao lưu ngay** → **Toàn bộ** → sao lưu.
-3. (Admin) `demo\mang\doi_all.bat` → đổi 11 thành phần.
-4. `demo\mang\check_all.bat` → các dòng `[KHAC MOC]` kèm chi tiết khác biệt.
-5. App: **Bản sao lưu** → bản ở bước 2 → **Khôi phục…** → tick **Áp lại cấu hình hệ thống** → **Chạy thử** →
-   **Khôi phục**.
-6. `demo\mang\check_all.bat` → `11 giong moc, 0 khac moc`.
-7. (Admin) sau buổi demo: `demo\mang\don_dep.bat` (trả cấu hình thật về như trước demo, kể cả khi bước 5 lỗi).
-
-Áp lại *IPv4 / IPv6* ghi lại cấu hình của **mọi** card trong bản sao lưu, không chỉ card demo: an toàn khi card đang
-dùng nhận IP qua DHCP, hoặc bản sao lưu vừa chụp trên cùng mạng. Tamper Protection bật thì Defender không đổi được
-(`doi_11` báo `[BI CHAN]`).
+3. `demo\mang\doi_all.bat` → đổi 8 thành phần (bấm Yes ở UAC).
+4. `demo\mang\check_all.bat` → thấy cấu hình đã đổi.
+5. App: **Bản sao lưu** → bản ở bước 2 → **Khôi phục…** → tick **Áp lại cấu hình hệ thống** → **Khôi phục**.
+6. `demo\mang\check_all.bat` → cấu hình về như bước 1.
 
 ## 10. Lật 1 bit trong kho (trên bản chép, máy kho)
 

@@ -144,15 +144,11 @@ class CloudPage(Page):
         self.b_verify = button("Kiểm tra cloud", "shield", on_click=lambda: self.start("verify"))
         self.b_del = button("Thử xoá bản đang khoá", "trash", on_click=self.test_delete)
         self.b_restore = button("Dựng lại kho từ cloud…", "download", on_click=self.restore)
-        items = [(self.b_sync, "Chỉ đẩy file mới (chỉ thêm, không xoá / ghi đè); snapshot đẩy sau cùng; kiểm MD5 từng file."),
-                 (self.b_verify, "So từng file của kho với cloud, đọc chế độ khoá thực tế của một file mẫu."),
-                 (self.b_del, "Đẩy 1 file thử (khoá 1 ngày) rồi xoá đúng phiên bản đó - phải BỊ TỪ CHỐI."),
-                 (self.b_restore, "Thảm hoạ: tải toàn bộ kho từ cloud về một thư mục trên server, kiểm SHA-256 từng file.")]
-        for i, (b, t) in enumerate(items):
+        # 2 nut moi hang: van vua man hinh laptop hep
+        for i, b in enumerate((self.b_sync, self.b_verify, self.b_del, self.b_restore)):
             b.setMinimumWidth(220)
-            g.addWidget(b, i, 0)
-            g.addWidget(label(t, "muted", wrap=True), i, 1)
-        g.setColumnStretch(1, 1)
+            g.addWidget(b, i // 2, i % 2)
+        g.setColumnStretch(2, 1)
         gw = QWidget()
         gw.setLayout(g)
         ops.add(gw)
