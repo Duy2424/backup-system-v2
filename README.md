@@ -63,6 +63,10 @@ traversal. Các rule cùng tên được xoá và tạo lại cả nhóm; nhóm 
 không xoá gì, khi `netsh` không tạo lại được chính xác: rule gắn với card cụ thể, ứng dụng Store, IPsec, danh sách người
 dùng được phép, hoặc bản sao lưu cũ chưa ghi phạm vi rule. Nếu tạo lại thất bại giữa chừng, agent trả lại các rule cũ.
 
+Route, SMB share và portproxy được đưa về đúng bản sao lưu: mục thiếu được thêm, mục có trên máy mà bản sao lưu
+không có thì bị gỡ. Gỡ share chỉ bỏ chia sẻ, thư mục giữ nguyên. Route mặc định `0.0.0.0` thuộc cấu hình IPv4
+của card nên không bị gỡ.
+
 **Xem file và tải từng file (bản kho v2).** Kho và cloud vẫn mã hoá cả tên lẫn nội dung, nhưng người
 dùng vẫn biết trong bản có gì:
 

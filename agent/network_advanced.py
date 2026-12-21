@@ -328,20 +328,74 @@ def restore_port_proxy(proxies):
             log.info("Portproxy %s:%s -> %s:%s", la, lp, ca, cp)
 
 
-def restore_network_advanced(na, current_firewall_rules=None):
-    """Chi khoi phuc khoa CO trong ban backup. current_firewall_rules: rule dang co (cung dinh dang ban chup),
-    nhom ten giong het thi khong dong toi."""
+# --- go muc thua: co tren may ma ban sao luu khong co (ap lai cau hinh = dua ve dung ban sao luu)
+
+def remove_extra_routes(routes, current):
+    """Route mac dinh 0.0.0.0 thuoc cau hinh IPv4 cua card: khong dong toi. Xoa theo dich + mask (xoa ca route
+    persistent khong con hoat dong) nen phai chay TRUOC khi them lai route cua ban sao luu."""
+    keep = {(r.get("destination"), r.get("mask"), r.get("gateway")) for r in routes}
+    for r in current:
+        if (r.get("destination"), r.get("mask"), r.get("gateway")) in keep or r.get("destination") == "0.0.0.0":
+            continue
+        try:
+            dest, mask = safe_arg(r.get("destination")), safe_arg(r.get("mask"))
+        except ValueError as e:
+            log.warning("Bo qua route: %s", e)
+            continue
+        if dest and mask:
+            run_cmd(f"route delete {dest} mask {mask}")
+            log.info("Go route thua %s/%s -> %s", dest, mask, r.get("gateway"))
+
+
+def remove_extra_shares(shares, current):
+    """Chi bo chia se, thu muc van giu nguyen. Share he thong (ten ket thuc $) khong co trong ban chup."""
+    keep = {str(s.get("name", "")).lower() for s in shares}
+    for s in current:
+        try:
+            name = safe_arg(s.get("name", ""))
+        except ValueError as e:
+            log.warning("Bo qua share: %s", e)
+            continue
+        if name and name.lower() not in keep:
+            run_cmd(f'net share "{name}" /delete /y')
+            log.info("Go share thua %s", name)
+
+
+def remove_extra_port_proxy(proxies, current):
+    keep = {(str(p.get("listen_address")), str(p.get("listen_port"))) for p in proxies}
+    for p in current:
+        if (str(p.get("listen_address")), str(p.get("listen_port"))) in keep:
+            continue
+        try:
+            la, lp = safe_arg(p.get("listen_address")), safe_arg(p.get("listen_port"))
+        except ValueError as e:
+            log.warning("Bo qua portproxy: %s", e)
+            continue
+        if lp:
+            addr = f" listenaddress={la}" if la and la != "*" else ""  # '*' = tao khong kem listenaddress
+            run_cmd(f"netsh interface portproxy delete v4tov4{addr} listenport={lp}")
+            log.info("Go portproxy thua %s:%s", la, lp)
+
+
+def restore_network_advanced(na, current=None):
+    """Chi khoi phuc khoa CO trong ban backup. current: network_advanced dang co tren may (cung dinh dang ban chup):
+    nhom rule tuong lua giong het thi khong dong toi; route, share, portproxy co tren may ma ban sao luu khong co
+    thi go truoc khi them lai muc cua ban sao luu. Khong co current thi khong go gi."""
     if not na:
         return
     if not IS_WINDOWS:
         log.info("(bo qua - khong phai Windows) restore network_advanced: %s", list(na))
         return
-    steps = [("routing_table", restore_routing_table), ("hosts_file", restore_hosts_file),
-             ("firewall_rules", lambda rules: restore_firewall_rules(rules, current_firewall_rules)),
-             ("network_shares", restore_network_shares), ("port_proxy", restore_port_proxy)]
-    for key, fn in steps:
+    cur = current or {}
+    steps = [("routing_table", remove_extra_routes, restore_routing_table), ("hosts_file", None, restore_hosts_file),
+             ("firewall_rules", None, lambda rules: restore_firewall_rules(rules, cur.get("firewall_rules"))),
+             ("network_shares", remove_extra_shares, restore_network_shares),
+             ("port_proxy", remove_extra_port_proxy, restore_port_proxy)]
+    for key, remove_extra, fn in steps:
         if key in na:
             try:
+                if remove_extra and cur.get(key):
+                    remove_extra(na[key], cur[key])
                 fn(na[key])
             except Exception as e:  # noqa: BLE001
                 log.error("Khoi phuc %s loi: %s", key, e)

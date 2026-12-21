@@ -170,12 +170,14 @@ khác, cần Admin). Card mạng ở dòng `set ADAPTER=Ethernet` đầu file. H
 3. `demo\mang\doi_all.bat` → đổi 8 thành phần (bấm Yes ở UAC).
 4. `demo\mang\check_all.bat` → thấy cấu hình đã đổi.
 5. App: **Bản sao lưu** → bản ở bước 2 → **Khôi phục…** → tick **Áp lại cấu hình hệ thống** → **Khôi phục**.
-6. `demo\mang\check_all.bat` → so với bước 1.
+6. `demo\mang\check_all.bat` → giống bước 1, trừ IPv6 (xem lưu ý).
 
 Lưu ý (đọc từ mã `agent\network_advanced.py`, `agent\system_state.py`):
 
-- Khôi phục không gỡ mục `doi_*.bat` thêm vào (`DoiTestShare`, route `10.123.0.0/16`, portproxy cổng `9090`, IPv6
-  `2001:db8::99`): bước 6 vẫn thấy chúng. Gỡ ở mục 13.
+- Khôi phục gỡ share, route, portproxy có trên máy mà bản sao lưu không có: `DoiTestShare`, route `10.123.0.0/16`,
+  portproxy cổng `9090` mất ở bước 6 (thư mục `C:\DoiTestShare` còn). IPv6 `2001:db8::99` và DNS IPv6 do
+  `doi_4_ipv6.bat` đặt thì vẫn còn: card rút dây không có địa chỉ IPv6 trong bản sao lưu nên khôi phục bỏ qua IPv6
+  của card đó. Gỡ ở mục 13.
 - `doi_3_ipv4.bat`, `doi_4_ipv6.bat` đổi IP, DNS của card `ADAPTER`: đừng để là card đang nối mạng.
 - File hosts được ghi đè bằng nội dung trong bản sao lưu; bản đang có được chép ra `hosts.bak` trước.
 
@@ -219,7 +221,7 @@ Không có Internet: chứng minh Object Lock trên S3 giả lập (cần `insta
 
 ## 13. Dọn dẹp
 
-(Admin) gỡ mục `demo\mang\doi_*.bat` thêm vào mà khôi phục không gỡ:
+(Admin) gỡ mục `demo\mang\doi_*.bat` còn sót (mục đã gỡ thì lệnh chỉ báo không tìm thấy):
 ```powershell
 net share DoiTestShare /delete /y
 Remove-Item C:\DoiTestShare
