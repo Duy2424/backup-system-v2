@@ -396,13 +396,16 @@ def restore_defender_state(d):
 
 
 def _restore_network_advanced(na):
-    """Doc rule tuong lua dang co (cung dinh dang ban chup) de bo qua nhom ten khong doi: ap lai cung ban sao luu
-    tren may chua doi gi thi khong xoa / tao lai rule nao."""
-    current = None
+    """Doc cau hinh dang co (cung dinh dang ban chup) de so voi ban sao luu: nhom rule tuong lua khong doi thi khong
+    xoa / tao lai; route, share, portproxy co tren may ma ban sao luu khong co thi go."""
+    comps = [c for c, key in (("route", "routing_table"), ("shares", "network_shares"), ("portproxy", "port_proxy"))
+             if key in na]
     if na.get("firewall_rules"):
-        current = (capture_system_state(["firewall"], firewall_rule_limit=None)
-                   .get("network_advanced", {}).get("firewall_rules"))
-    network_advanced.restore_network_advanced(na, current_firewall_rules=current)
+        comps.append("firewall")
+    current = None
+    if comps:
+        current = capture_system_state(comps, firewall_rule_limit=None).get("network_advanced", {})
+    network_advanced.restore_network_advanced(na, current=current)
 
 
 def restore_system_state(state):
