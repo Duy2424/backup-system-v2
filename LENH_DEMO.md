@@ -164,10 +164,13 @@ powershell -ExecutionPolicy Bypass -File demo\tao_du_lieu.ps1 -Dir $DATA -SizeGB
 Bộ script `demo\mang\` lấy từ repo cũ `backup-system` (`test-scripts\`): mỗi thành phần một cặp `check_N_*.bat` (in
 thẳng kết quả lệnh Windows: `netsh`, `type hosts`, `net share`, `route print`…) và `doi_N_*.bat` (đổi sang giá trị
 khác, cần Admin). Card mạng ở dòng `set ADAPTER=Ethernet` đầu file. Hướng dẫn: `demo\mang\README_TEST.txt`.
+Cặp 10–12 (máy làm router, Wi-Fi, proxy) viết thêm cùng kiểu, repo cũ không có.
 
+0. (Một lần, Admin) `demo\mang\tao_11_wifi.bat` → thêm mạng Wi-Fi test `DoiTestWifi` (mật khẩu `DoiTest123`,
+   không tự kết nối) để bước 3 có cái mà xoá.
 1. `demo\mang\check_all.bat` → xem cấu hình gốc.
 2. App: **Sao lưu ngay** → **Toàn bộ** → sao lưu.
-3. `demo\mang\doi_all.bat` → đổi 8 thành phần (bấm Yes ở UAC).
+3. `demo\mang\doi_all.bat` → đổi 11 thành phần (bấm Yes ở UAC).
 4. `demo\mang\check_all.bat` → thấy cấu hình đã đổi.
 5. App: **Bản sao lưu** → bản ở bước 2 → **Khôi phục…** → tick **Áp lại cấu hình hệ thống** → **Khôi phục**.
 6. `demo\mang\check_all.bat` → giống bước 1, trừ IPv6 (xem lưu ý).
@@ -180,6 +183,13 @@ Lưu ý (đọc từ mã `agent\network_advanced.py`, `agent\system_state.py`):
   của card đó. Gỡ ở mục 13.
 - `doi_3_ipv4.bat`, `doi_4_ipv6.bat` đổi IP, DNS của card `ADAPTER`: đừng để là card đang nối mạng.
 - File hosts được ghi đè bằng nội dung trong bản sao lưu; bản đang có được chép ra `hosts.bak` trước.
+- Máy làm router: bước 3 bật forwarding IPv4 của card `ADAPTER` và `IPEnableRouter = 1`, bước 6 thấy lại
+  `Disabled`, `0x0`. NAT, ARP tĩnh, route theo card thì khôi phục chỉ thêm mục thiếu.
+- Wi-Fi: khôi phục thêm lại profile thiếu kèm mật khẩu (bước 6 thấy lại `DoiTestWifi`, Key Content `DoiTest123`),
+  không xoá profile thừa.
+- Proxy: `doi_12_proxy.bat` đặt proxy giả `10.0.0.123:3128` cho WinHTTP và người dùng nhưng không bật
+  `ProxyEnable`. Agent và app gọi server bằng `requests`, thư viện này đọc proxy người dùng của Windows: bật proxy giả
+  thì app và agent không tới được server để khôi phục.
 
 ## 10. Lật 1 bit trong kho (trên bản chép, máy kho)
 
@@ -229,6 +239,11 @@ route delete 10.123.0.0
 netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=9090
 netsh interface ipv6 delete address "Ethernet" 2001:db8::99
 netsh interface ipv6 set dnsservers name="Ethernet" source=dhcp
+netsh interface ipv4 set interface "Ethernet" forwarding=disabled
+reg add HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters /v IPEnableRouter /t REG_DWORD /d 0 /f
+netsh wlan delete profile name="DoiTestWifi"
+netsh winhttp reset proxy
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name ProxyServer, ProxyOverride
 ```
 Xoá dữ liệu demo (kiểm tra lại đường dẫn trước khi chạy):
 ```powershell
