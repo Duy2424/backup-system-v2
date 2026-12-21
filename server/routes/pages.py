@@ -1,14 +1,9 @@
-"""Trang web (giao dien quan tri chay tren trinh duyet) va /api/ping de kiem tra server con song."""
-from flask import Blueprint, jsonify, render_template
+"""/api/ping de kiem tra server con song."""
+from flask import Blueprint, jsonify
 
 from shared import config, database
 
 bp = Blueprint("pages", __name__)
-
-
-@bp.get("/")
-def index():
-    return render_template("app.html", version=config.VERSION)
 
 
 @bp.get("/api/ping")

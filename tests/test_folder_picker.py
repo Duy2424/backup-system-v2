@@ -1,5 +1,5 @@
 """
-Hop chon thu muc / file TREN MAY TRAM kieu cua so Open cua Windows (app desktop; giao dien web dung cung API). Agent
+Hop chon thu muc / file TREN MAY TRAM kieu cua so Open cua Windows (app desktop). Agent
 liet ke thu muc qua kenh dieu khien nguoc: kem ngay sua, gioi han so file, an muc vua an vua he thong ($RECYCLE.BIN...).
 App: thanh dia chi tung cap, lui / tien / len cha chon san thu muc vua roi, tim khong dau, thu muc luon dung truoc,
 sap xep tu nhien, nho cach xem; duong dan ban dau la file / chua ton tai thi mo thu muc cha gan nhat va giu chu da go.

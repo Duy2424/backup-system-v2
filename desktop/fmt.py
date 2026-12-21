@@ -1,4 +1,4 @@
-"""Dinh dang + nhan tieng Viet dung chung (khop giao dien web static/js/lib.js)."""
+"""Dinh dang + nhan tieng Viet dung chung."""
 import math
 from datetime import datetime, timezone
 
