@@ -4,7 +4,6 @@ admin app, and a big history behind every screen. Same rules as the rest of test
 import concurrent.futures as cf
 import json
 import os
-import random
 import sys
 import threading
 import time
@@ -13,7 +12,7 @@ import uuid
 import pytest
 import requests
 
-from shared import config, database
+from shared import database
 from tests.agent_helpers import enroll, make_code
 
 

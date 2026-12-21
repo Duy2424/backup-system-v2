@@ -77,7 +77,7 @@ class LoginDialog(QDialog):
         fl = QVBoxLayout(form_w)
         fl.setContentsMargins(34, 30, 34, 26)
         fl.addWidget(label("Đăng nhập", "h1"))
-        fl.addWidget(label("Dùng tài khoản trên server sao lưu (giống giao diện web).", "muted", wrap=True))
+        fl.addWidget(label("Dùng tài khoản trên server sao lưu.", "muted", wrap=True))
         fl.addSpacing(14)
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignLeft)

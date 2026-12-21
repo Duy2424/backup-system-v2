@@ -1,5 +1,5 @@
 """
-Client API cua app quan tri: dang nhap bang phien (cookie) + ma CSRF nhu giao dien web.
+Client API cua app quan tri: dang nhap bang phien (cookie) + ma CSRF.
 
 Moi luong (QThreadPool) co requests.Session rieng nhung dung CHUNG mot hu cookie, nen goi song song an toan
 (vd trang Tong quan dang tu lam moi trong khi hop thoai duyet thu muc dang cho may agent tra loi).

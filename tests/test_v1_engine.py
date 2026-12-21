@@ -18,15 +18,6 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
-def tree_hashes(root):
-    out = {}
-    for dp, _, files in os.walk(root):
-        for f in files:
-            p = os.path.join(dp, f)
-            out[os.path.relpath(p, root).replace("\\", "/")] = sha(p)
-    return out
-
-
 # --- ma hoa
 
 @pytest.mark.parametrize("size", [0, 1, eu.SEG_SIZE - 1, eu.SEG_SIZE, eu.SEG_SIZE + 1, 3 * eu.SEG_SIZE + 7])

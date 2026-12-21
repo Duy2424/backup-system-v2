@@ -1,5 +1,5 @@
 """
-Xem file trong mot ban sao luu kho v2 va tai ve tung file / thu muc - ban app desktop (cung API voi giao dien web).
+Xem file trong mot ban sao luu kho v2 va tai ve tung file / thu muc.
 Server khong giu mat khau kho: mot agent dang truc tuyen mo snapshot va chi giai ma DANH SACH (ten, kich thuoc,
 ngay sua). Noi dung van ma hoa trong kho va cloud; chi giai ma khi tai ve, tren may nhan file.
 """

@@ -18,8 +18,6 @@ nhiều thời gian nhất khi dựng lại một máy chủ.
 | `core/` | Dùng chung | Chia mẩu, khử trùng lặp, mã hoá, cổng chặn bất thường |
 | Cloud S3 | AWS S3 / Backblaze B2 / Wasabi / MinIO | Bản sao bất biến của kho (Object Lock): không ai xoá được trước hạn |
 
-Giao diện web cũ (`http://<server>:5000`) vẫn chạy được, nhưng công cụ chính là app desktop.
-
 ## Luồng hoạt động
 
 ```
@@ -54,7 +52,7 @@ cũ, mỗi bản có ngày giờ trong tên.
 
 **4. Cổng chặn bất thường.** Hệ thống báo động khi file mồi `~bks_canary*` bị sửa hoặc xoá, hoặc khi nhiều file đổi
 cùng lúc mà phần lớn trông như đã bị mã hoá (entropy cao, đuôi `.locked`, `.encrypted`...). Khi đó sao lưu dừng,
-không có gì bị ghi đè, và web hiện thông báo đỏ "CỔNG CHẶN BẤT THƯỜNG".
+không có gì bị ghi đè, và tác vụ thất bại với lý do *Phát hiện bất thường*.
 
 **5. Khôi phục.** Luôn có nút Chạy thử để xem trước sẽ thêm, ghi đè, xoá bao nhiêu file. Agent chỉ ghi file thiếu hoặc
 khác; file thừa (ví dụ file `.locked` do ransomware tạo) chỉ bị xoá khi người dùng tick. Với bản cấu hình, có thể tick
@@ -65,7 +63,7 @@ traversal. Các rule cùng tên được xoá và tạo lại cả nhóm; nhóm 
 không xoá gì, khi `netsh` không tạo lại được chính xác: rule gắn với card cụ thể, ứng dụng Store, IPsec, danh sách người
 dùng được phép, hoặc bản sao lưu cũ chưa ghi phạm vi rule. Nếu tạo lại thất bại giữa chừng, agent trả lại các rule cũ.
 
-**Xem file và tải từng file (bản kho v2, cả web lẫn app).** Kho và cloud vẫn mã hoá cả tên lẫn nội dung, nhưng người
+**Xem file và tải từng file (bản kho v2).** Kho và cloud vẫn mã hoá cả tên lẫn nội dung, nhưng người
 dùng vẫn biết trong bản có gì:
 
 - Server không giữ mật khẩu kho, nên danh sách do một agent đang trực tuyến có mật khẩu kho đọc. Agent mở snapshot và
@@ -84,7 +82,7 @@ Giới hạn:
 - File trùng tên ở thư mục đích bị ghi đè.
 - Bản `.bkup` cũ và bản sao chép file không dùng tính năng này. Bản sao chép vốn là file thường, không mã hoá.
 
-**Hộp chọn thư mục / file trên máy trạm (nút "Chọn…", cả web lẫn app).** Trông và dùng như cửa sổ Open của Windows:
+**Hộp chọn thư mục / file trên máy trạm (nút "Chọn…").** Trông và dùng như cửa sổ Open của Windows:
 
 - Nút lùi, tiến, lên (Alt+←, Alt+→, Alt+↑). Lên thư mục cha thì thư mục vừa rời được chọn sẵn.
 - Thanh địa chỉ bấm được từng cấp. Bấm vào chỗ trống (hoặc Ctrl+L) để gõ đường dẫn.

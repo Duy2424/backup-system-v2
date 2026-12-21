@@ -140,8 +140,6 @@ def test_control_channel_browses_folders_via_server(env, tmp_path, monkeypatch):
         assert [f["name"] for f in d["folders"]] == ["Hợp đồng"] and [f["name"] for f in d["files"]] == ["bao_cao.docx"]
         info = s.get(f"{env.url}/api/ui/agents/{aid}/sysinfo").json()
         assert info["hostname"] and info["agent_version"] == config.VERSION
-        # giao dien web cu (khong chon may) cung di qua kenh nguoc
-        assert s.get(f"{env.url}/api/ui/fs/quick").status_code == 200
     finally:
         ch.stop()
 
