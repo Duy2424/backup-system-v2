@@ -12,14 +12,28 @@ import zlib
 
 import pytest
 
+from shared import config
+
 STRESS = os.environ.get("BKS_STRESS") == "1"
 collect_ignore_glob = [] if STRESS else ["test_*.py"]
 
 _SEED = int(os.environ.get("BKS_STRESS_SEED") or random.SystemRandom().randrange(1, 1 << 30))
 
 
-def pytest_report_header(config):
+def pytest_report_header():
     return f"stress seed: {_SEED} (replay with BKS_STRESS_SEED={_SEED})" if STRESS else None
+
+
+@pytest.fixture()
+def env(env, monkeypatch):
+    """Same as the normal tests, but behind the web server used in production."""
+    from server.server import web_server
+    from tests.stress._util import WebServer
+    web = WebServer(web_server(env.app, "127.0.0.1", 0))
+    env.url = web.url
+    monkeypatch.setattr(config, "SERVER_URL", web.url)
+    yield env
+    web.close()
 
 
 @pytest.fixture()

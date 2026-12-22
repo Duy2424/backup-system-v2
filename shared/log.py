@@ -24,7 +24,8 @@ def setup_logging(name, logs_dir=None, level=logging.INFO):
         if logs_dir:
             os.makedirs(logs_dir, exist_ok=True)
             fh = RotatingFileHandler(os.path.join(logs_dir, f"{name}.log"),
-                                     maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8")
+                                     maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8",
+                                     errors="backslashreplace")  # ten file la: van ghi duoc dong log
             fh.setFormatter(logging.Formatter(_FMT))
             fh._backup_system = True
             root.addHandler(fh)

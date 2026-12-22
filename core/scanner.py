@@ -103,7 +103,3 @@ class FileCache:
         if e and e.get("size") == entry.size and e.get("mtime_ns") == entry.mtime_ns:
             return e
         return None
-
-    def lookup(self, entry):
-        e = self.match(entry)
-        return e.get("chunks") if e else None

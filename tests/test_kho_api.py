@@ -5,6 +5,7 @@ va dien tap K5 (xoa / ghi de qua API) chay thang vao kho that (khong phai stub).
 import hashlib
 import os
 import threading
+from datetime import datetime
 
 import pytest
 import requests
@@ -171,3 +172,17 @@ def test_logs_client_certificate_subject(kho, caplog):
     with caplog.at_level(logging.INFO, logger="kho"):
         requests.get(f"{kho.url}/health", headers={"X-Client-Subject": "CN=laptop-duy"})
     assert any("CN=laptop-duy GET /health -> 200" in m for m in caplog.messages)
+
+
+def test_last_write_is_still_known_after_a_restart(kho, data):
+    """Dich vu kho khoi dong lai (Windows cap nhat): trang Kho khong duoc hien "Ghi gần nhất: –" nhu chua tung ghi."""
+    repo = init_repo(http(kho.url), PASSWORD, SMALL, pack_target=256 * 1024, scrypt=FAST_SCRYPT)
+    repo.backup([str(data)])
+    before = requests.get(f"{kho.url}/stats", timeout=10).json()["last_write"]
+    again = Kho(kho.root)
+    try:
+        after = requests.get(f"{again.url}/stats", timeout=10).json()["last_write"]
+    finally:
+        again.close()
+    t0, t1 = (datetime.fromisoformat(t).timestamp() for t in (before, after))
+    assert abs(t0 - t1) < 5, (before, after)

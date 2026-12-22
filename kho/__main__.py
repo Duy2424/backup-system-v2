@@ -18,6 +18,14 @@ from kho.app import VERSION, create_app  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 
 log = logging.getLogger("kho")
+THREADS = 8
+
+
+def web_server(app, host, port, threads=THREADS):
+    """waitress cau hinh nhu khi chay that (stress test cung chay qua day)."""
+    from waitress import create_server
+    return create_server(app, host=host, port=port, threads=threads,
+                         max_request_body_size=MAX_SNAPSHOT + 2 * 1024 * 1024, channel_timeout=300, ident="backup-kho")
 
 
 def main(argv=None):
@@ -30,7 +38,7 @@ def main(argv=None):
                     help="mặc định 127.0.0.1: chỉ Caddy cùng máy gọi vào được")
     ap.add_argument("--port", type=int, default=int(os.environ.get("KHO_PORT", "8080")))
     ap.add_argument("--log-dir", default=None, help="mặc định <kho>\\logs")
-    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--threads", type=int, default=THREADS)
     args = ap.parse_args(argv)
     if not args.kho:
         ap.error("cần --kho <thư mục> hoặc biến môi trường KHO_DIR")
@@ -53,13 +61,13 @@ def main(argv=None):
         log.warning("Đang nghe %s (không chỉ loopback): chỉ làm vậy khi mạng đã được bảo vệ (Tailscale/firewall)", args.host)
     try:
         try:
-            from waitress import serve
+            srv = web_server(app, args.host, args.port, args.threads)
         except ImportError:
             log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
             app.run(host=args.host, port=args.port, threaded=True)
             return 0
-        serve(app, host=args.host, port=args.port, threads=args.threads,
-              max_request_body_size=MAX_SNAPSHOT + 2 * 1024 * 1024, channel_timeout=300, ident="backup-kho")
+        srv.print_listen("Serving on http://{}:{}")
+        srv.run()
         return 0
     finally:
         app.config["kho_lock"].release()

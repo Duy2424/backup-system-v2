@@ -36,6 +36,8 @@ def _is_stale(path, now=None):
         return (now or time.time()) - path.stat().st_mtime > STALE_SECONDS
     except FileNotFoundError:
         return True
+    except OSError:  # Windows: just deleted by its owner but still open elsewhere (antivirus, SMB) - treat as live
+        return False
 
 
 def _info(kind):
@@ -71,19 +73,24 @@ class RepoLock:
         return self
 
     def _acquire_exclusive(self):
-        self.dir.mkdir(parents=True, exist_ok=True)
-        path = self.dir / EXCLUSIVE_NAME
-        for attempt in (0, 1):
+        path, tries = self.dir / EXCLUSIVE_NAME, 5
+        while True:
+            tries -= 1
             try:
+                self.dir.mkdir(parents=True, exist_ok=True)
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 break
             except FileExistsError:
-                if attempt == 0 and _is_stale(path):
+                if tries and _is_stale(path):
                     log.warning("Bỏ khoá dọn kho cũ của tiến trình đã dừng: %s", path)
                     self._unlink(path)
                     continue
                 raise RepoError(f"Đang có tiến trình dọn kho khác ({path}). Nếu chắc chắn không có, xoá file này "
                                 f"(hoặc chờ {STALE_SECONDS // 60} phút để khoá tự hết hạn)") from None
+            except OSError as e:  # Windows: previous lock deleted but still open elsewhere (antivirus, SMB)
+                if not tries:
+                    raise RepoError(f"Không tạo được khoá {path}: {e}") from None
+                time.sleep(0.2)
         with os.fdopen(fd, "wb") as f:
             f.write(_info("prune"))
         self.path = path

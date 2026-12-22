@@ -5,6 +5,7 @@ server, khoa / go may (go = thu hoi, khong tu dang ky lai), nang cap CSDL cu.
 """
 from pathlib import Path
 import json
+import hashlib
 import os
 import sqlite3
 import threading
@@ -258,6 +259,22 @@ def test_kho_proxy_via_server_with_machine_key(env, kho_srv, tmp_path):
     assert file_hashes(out / "DuLieu") == file_hashes(src)
     assert (kho_srv / "snapshots" / sid).is_file()  # du lieu nam trong kho that phia sau server
     assert requests.get(f"{base}/packs", headers=ha).json()["packs"]
+
+
+def test_large_snapshot_goes_through_the_proxy(env, kho_srv, monkeypatch):
+    """May co hang trieu file: danh muc snapshot lon hon gioi han cua 1 pack. Server truoc day tu choi 413 -> moi lan
+    sao luu qua server deu hong o buoc cuoi, sau khi da gui het du lieu."""
+    from core.repo_local import SNAP_MAGIC
+    from server.routes import storage
+    ha, _ = enroll(env, "MAY-A")
+    monkeypatch.setattr(storage, "MAX_PACK_SIZE", 1000)
+    body = SNAP_MAGIC + os.urandom(2 * 1024 * 1024)
+    name = hashlib.sha256(body).hexdigest()
+    r = requests.put(f"{env.url}/api/kho/snapshots/{name}", data=body, headers=ha, timeout=30)
+    assert r.status_code in (200, 201), r.text
+    assert (kho_srv / "snapshots" / name).read_bytes() == body
+    r = requests.put(f"{env.url}/api/kho/packs/{name}", data=body, headers=ha, timeout=30)
+    assert r.status_code == 413  # pack thi van gioi han
 
 
 def test_v2_agent_sends_via_server_by_default(env, kho_srv, tmp_path, monkeypatch):

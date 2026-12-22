@@ -7,7 +7,7 @@ from flask import Blueprint, g, jsonify, request
 from shared import database
 from server.routes.common import (ApiError, _body, _components, _copy_options, _int, _new_job, _target_agent, rt,
                                   ui_auth)
-from server.routes.serializers import _loads, backup_kind, backup_out
+from server.routes.serializers import backup_kind, backup_out
 
 BROWSE_TIMEOUT = 120.0  # lan dau mo snapshot lon qua proxy kho co the mat vai chuc giay; sau do agent giu danh muc
 
@@ -114,7 +114,7 @@ def _browse_agents(b, want=None):
     if not live:
         raise ApiError(503, "Không có máy nào đang trực tuyến để mở bản sao lưu - cần một agent có mật khẩu kho "
                             "đang chạy", "agent_offline")
-    live.sort(key=lambda a: (a["id"] != b.get("agent_id"), (_loads(a.get("info"), {}) or {}).get("engine") != "v2"))
+    live.sort(key=lambda a: (a["id"] != b.get("agent_id"), (database.load_json(a.get("info")) or {}).get("engine") != "v2"))
     return live[:3]
 
 

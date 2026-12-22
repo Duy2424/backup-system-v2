@@ -79,3 +79,35 @@ def test_malicious_values_are_blocked():
         assert steps2 == []
         assert "Bỏ qua" in warns2[0]
     assert steps
+
+
+def test_explicit_map_wins_over_automatic_match():
+    """--map chi dinh tay luon thang, du card khac dung truoc trong ban sao luu va trung MAC voi card do."""
+    backup = [card("LAN Kho", "00-0C-29-AA-BB-02", "10.0.0.5"), card("Ethernet0", "00-0C-29-AA-BB-01", "192.168.10.1")]
+    m = netplan.match_adapters(backup, MAY_MOI["adapters"], {"Ethernet0": "ethernet 2"})
+    got = {b["name"]: (c and c["name"], how) for b, c, how in m}
+    assert got["Ethernet0"] == ("Ethernet 2", "chỉ định") and got["LAN Kho"][0] is None
+    # trung ten khong duoc gianh mat card ma mot card dung sau khop MAC
+    backup = [card("Ethernet 2", "FF-FF-FF-FF-FF-01", "10.9.9.9"), card("LAN Kho", "00-0C-29-AA-BB-02", "10.0.0.5")]
+    m = netplan.match_adapters(backup, MAY_MOI["adapters"])
+    assert [(b["name"], c and c["name"]) for b, c, _ in m] == [("Ethernet 2", None), ("LAN Kho", "Ethernet 2")]
+
+
+def test_two_cards_sharing_one_mac_keep_their_own_settings():
+    """May co Hyper-V: card ao vEthernet dung chung MAC voi card that. Ghep theo MAC thoi thi IP cua 2 card bi trao."""
+    mac = "00-15-5D-01-02-03"
+    old = [card("vEthernet (LAN)", mac, "192.168.10.5"), card("Ethernet", mac, "10.0.0.5")]
+    for now in ([card("Ethernet", mac, "1.1.1.1"), card("vEthernet (LAN)", mac, "2.2.2.2")],
+                [card("vEthernet (LAN)", mac, "2.2.2.2"), card("Ethernet", mac, "1.1.1.1")]):
+        assert [(b["name"], c and c["name"]) for b, c, _ in netplan.match_adapters(old, now)] == [
+            ("vEthernet (LAN)", "vEthernet (LAN)"), ("Ethernet", "Ethernet")]
+
+
+def test_router_items_follow_the_card_matched_by_mac():
+    """Card ghep theo MAC (khong --map): route / ARP / forwarding cung phai doi sang ten card moi."""
+    old = dict(MAY_CU, router={"arp_static": [{"alias": "LAN Kho", "ip": "10.0.0.9", "mac": "00-11-22-33-44-55"}],
+                               "routes": [{"prefix": "10.7.0.0/16", "next_hop": "10.0.0.1", "alias": "LAN Kho",
+                                           "metric": 5}]})
+    steps, _ = netplan.build_plan(old, dict(MAY_MOI, router={"arp_static": [], "routes": []}), only=["ipv4", "router"])
+    text = "\n".join([c for s in steps if s.kind == "router" for c in s.changes])
+    assert "Ethernet 2" in text and "LAN Kho" not in text, text

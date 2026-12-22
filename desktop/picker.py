@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QStyleOptionViewItem, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from desktop import fmt, icons, tasks, theme
-from desktop.widgets import button, fit_to_screen, hline, label, plain_tip, tool_button
+from desktop.widgets import button, copy_text, fit_to_screen, hline, label, plain_tip, tool_button
 from shared.text import fold, natural
 
 VIEW_KEY = "picker/view"  # "icons" | "details" - nho cach xem lan truoc
@@ -334,7 +334,7 @@ class _AddressBar(QFrame):
         theme.repolish(self)
 
 
-class _SearchEdit(QLineEdit):
+class SearchEdit(QLineEdit):
     down = Signal()
 
     def keyPressEvent(self, ev):
@@ -351,9 +351,11 @@ class _SearchEdit(QLineEdit):
 
 # --- hop chon
 class RemoteFolderDialog(QDialog):
-    def __init__(self, parent, api, agent_id, agent_name, title="Chọn thư mục", initial="", allow_files=False):
+    def __init__(self, parent, api, agent_id, agent_name, title="Chọn thư mục", initial="", allow_files=False,
+                 pick=True):
+        """pick=False: chi xem (trang May tram) - khong co gi de "Chọn", nhan dup vao file khong dong hop."""
         super().__init__(parent)
-        self.api, self.agent_id, self.allow_files = api, agent_id, allow_files
+        self.api, self.agent_id, self.allow_files, self.pick = api, agent_id, allow_files, pick
         self.root_label = agent_name or "Máy trạm"
         self.result_path = None
         self.current, self.parent_path = "", None
@@ -387,7 +389,7 @@ class RemoteFolderDialog(QDialog):
         bar.addSpacing(4)
         bar.addWidget(self.addr, 1)
         bar.addSpacing(4)
-        self.search = _SearchEdit()
+        self.search = SearchEdit()
         self.search.setClearButtonEnabled(True)
         self.search.addAction(icons.icon("search", theme.color("ink-3"), 16), QLineEdit.LeadingPosition)
         self.search.setAccessibleName("Tìm trong thư mục đang xem")
@@ -397,7 +399,7 @@ class RemoteFolderDialog(QDialog):
         v.addLayout(bar)
 
         cmd = QHBoxLayout()
-        cmd.addWidget(label("Nhấn đúp vào thư mục để mở, vào file để chọn" if allow_files
+        cmd.addWidget(label("Nhấn đúp vào thư mục để mở, vào file để chọn" if allow_files and pick
                             else "Nhấn đúp vào thư mục để mở", "subtle"), 1)
         self.views = QButtonGroup(self)
         for key, icon_name, text, tip in (("icons", "grid", "Biểu tượng", "Biểu tượng lớn"),
@@ -497,17 +499,19 @@ class RemoteFolderDialog(QDialog):
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
-        foot.addWidget(label("Tên file:" if allow_files else "Thư mục:", "muted"))
+        foot.addWidget(label("Đường dẫn:" if not pick else "Tên file:" if allow_files else "Thư mục:", "muted"))
         self.name = QLineEdit(initial or "")
         self.name.setPlaceholderText("Gõ đường dẫn, vd D:\\DuLieu")
         self.name.setAccessibleName("Tên file hoặc thư mục" if allow_files else "Thư mục")
         self.name.textChanged.connect(lambda _t: self._sync())
-        self.name.returnPressed.connect(self._accept)
+        self.name.returnPressed.connect(self._accept if pick else self._open_typed)
         foot.addWidget(self.name, 1)
-        self.ok = button("Chọn" if allow_files else "Chọn thư mục", kind="primary", on_click=self._accept)
-        cancel = button("Huỷ", on_click=self.reject)
-        for b in (self.ok, cancel):  # Enter trong cac o nhap khong bam nham nut
-            b.setAutoDefault(False)
+        if pick:
+            self.ok = button("Chọn" if allow_files else "Chọn thư mục", kind="primary", on_click=self._accept)
+        else:
+            self.ok = button("Chép đường dẫn", "copy", on_click=lambda: copy_text(self.name.text().strip()))
+        cancel = button("Huỷ" if pick else "Đóng", on_click=self.reject)
+        for b in (self.ok, cancel):
             b.setMinimumWidth(110)
             foot.addWidget(b)
         v.addLayout(foot)
@@ -596,7 +600,8 @@ class RemoteFolderDialog(QDialog):
             return self._go(up, push=False, reselect=path, fallback=True, keep_name=keep_name or path,
                             focus_view=self._focus_view)
         self._focus_view = False
-        self._message(f"{e}\n\nVẫn có thể gõ đường dẫn ở ô dưới rồi bấm “{self.ok.text()}”.", err=True)
+        self._message(f"{e}\n\nVẫn có thể gõ đường dẫn ở ô dưới rồi "
+                      + (f"bấm “{self.ok.text()}”." if self.pick else "nhấn Enter để mở."), err=True)
         self.status.setText("")
         self._sync()
 
@@ -779,7 +784,7 @@ class RemoteFolderDialog(QDialog):
             return
         if e["dir"]:
             self._go(e["path"], focus_view=True)
-        elif self.allow_files:
+        elif self.allow_files and self.pick:
             self.result_path = e["path"]
             self.accept()
 
@@ -847,6 +852,9 @@ class RemoteFolderDialog(QDialog):
                 view.setCurrentRow(max(self.sel, 0))
             else:
                 view.setCurrentItem(view.topLevelItem(max(self.sel, 0)))
+
+    def _open_typed(self):
+        self._go(self.name.text(), focus_view=True)
 
     def _accept(self):
         v = self.name.text().strip()

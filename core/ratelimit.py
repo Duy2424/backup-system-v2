@@ -9,6 +9,7 @@ File cau hinh JSON (vd config\\gioi_han_toc_do.json):
     ]
   }
 thu: 2 = Thu Hai ... 8 = Chu Nhat. toc_do: "2MB/s", "512KB/s", so byte/giay, hoac null = khong gioi han.
+Khung qua nua dem duoc ("tu" 22:00, "den" 06:00): thu la ngay BAT DAU khung, phan rang sang thuoc ngay hom sau.
 """
 import json
 import re
@@ -59,8 +60,13 @@ class Schedule:
         """Toc do (byte/giay) tai thoi diem `when`; None = khong gioi han."""
         thu = when.isoweekday() + 1  # Mon=1 -> "Thu 2"; Sun=7 -> 8
         minute = when.hour * 60 + when.minute
+        yesterday = 8 if thu == 2 else thu - 1
         for days, start, end, rate in self.rules:
-            if thu in days and start <= minute < end:
+            if start < end:
+                hit = thu in days and start <= minute < end
+            else:  # qua nua dem
+                hit = (thu in days and minute >= start) or (yesterday in days and minute < end)
+            if hit:
                 return rate
         return self.default
 
@@ -89,7 +95,7 @@ class RateLimiter:
                 self.last = t
             if rate is None:
                 return
-            self.tokens = min(rate, self.tokens + (t - self.last) * rate)
+            self.tokens = min(max(1.0, rate), self.tokens + (t - self.last) * rate)  # du cho mot phan
             self.last = t
             piece = min(n, max(1.0, rate / 4))  # phan nho -> doi muc kip thoi
             if self.tokens >= piece:

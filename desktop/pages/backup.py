@@ -5,14 +5,15 @@ noi luu: kho tap trung (ma hoa + khu trung lap + day cloud) hoac chep nguyen fil
 import json
 from html import escape
 
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
                                QRadioButton, QVBoxLayout, QWidget)
 
 from desktop import fmt, tasks
 from desktop.pages.base import Page
 from desktop.picker import pick_remote
-from desktop.widgets import Card, ask_text, button, job_pill, label, progress, set_busy, toast
+from desktop.widgets import (Card, ask_text, boxed, button, clear_layout, job_pill, label, progress, set_busy,
+                             set_progress, toast)
 from shared.text import natural
 
 NET_SET = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "router", "wifi", "proxy"]
@@ -53,23 +54,23 @@ class BackupPage(Page):
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(8)
         self.checks = {}
-        for col, (gkey, gname) in enumerate(fmt.GROUPS):
-            grid.addWidget(label(gname.upper(), "tileLabel"), 0, col)
-            r = 1
-            for c, (lab, desc, grp) in fmt.COMPONENTS.items():
-                if grp != gkey:
-                    continue
+        col = 0
+        for gkey, gname in fmt.GROUPS:
+            comps = [(c, lab, desc) for c, (lab, desc, grp) in fmt.COMPONENTS.items() if grp == gkey]
+            cols = 2 if len(comps) > 5 else 1  # nhom mang 10 muc: 1 cot cao gan het man hinh, day buoc 3-4 xuong khuat
+            per = -(-len(comps) // cols)
+            grid.addWidget(label(gname.upper(), "tileLabel"), 0, col, 1, cols)
+            for i, (c, lab, desc) in enumerate(comps):
                 cb = QCheckBox(lab)
                 cb.setToolTip(desc)
                 cb.toggled.connect(self._changed)
                 self.checks[c] = cb
-                grid.addWidget(cb, r, col)
-                grid.addWidget(label(desc, "subtle", wrap=True), r + 1, col)
-                r += 2
-            grid.setRowStretch(r, 1)
-        gw = QWidget()
-        gw.setLayout(grid)
-        c2.add(gw)
+                grid.addWidget(cb, 1 + 2 * (i % per), col + i // per)
+                grid.addWidget(label(desc, "subtle", wrap=True), 2 + 2 * (i % per), col + i // per, Qt.AlignTop)
+            col += cols
+        for i in range(col):
+            grid.setColumnStretch(i, 1)
+        c2.add(boxed(grid))
         self.lay.addWidget(c2)
 
         self.c3 = Card("3. Dữ liệu: nguồn và nơi lưu")
@@ -179,7 +180,8 @@ class BackupPage(Page):
         self.agent.blockSignals(True)
         self.agent.clear()
         if len(self.agents) != 1:
-            self.agent.addItem("Máy bất kỳ của tài khoản (máy nào nhận trước)", None)
+            self.agent.addItem("Máy bất kỳ của tài khoản (máy nào nhận trước)" if self.agents else "Chưa có máy trạm nào",
+                               None)
         for a in sorted(self.agents,
                         key=lambda a: (bool(a.get("disabled")), not a.get("online"), natural(a.get("name")))):
             self.agent.addItem(agent_combo_text(a), a["id"])
@@ -206,7 +208,7 @@ class BackupPage(Page):
     def _agent_changed(self, *_):
         a = self._agent()
         if not self.agents:
-            self.agent_note.setText("Chưa có máy trạm nào - vào trang Máy trạm > Thêm máy.")
+            self.agent_note.setText("Vào trang Máy trạm > Thêm máy để cài agent lên máy cần sao lưu.")
         elif a is None:
             self.agent_note.setText("Tác vụ giao cho máy đầu tiên liên lạc với server. Nên chọn cụ thể một máy.")
         else:
@@ -269,7 +271,8 @@ class BackupPage(Page):
         if a:
             parts.insert(0, f"Máy: <b>{escape(a['name'])}</b>")
         self.summary.setText("<br>".join(parts))
-        self.go.setEnabled(ok and not (a and a.get("disabled")))
+        # chua tai xong danh sach may (hoac chua co may nao): khong gui viec cho "may bat ky" ngoai y nguoi dung
+        self.go.setEnabled(ok and bool(self.agents) and not (a and a.get("disabled")))
 
     # --- nguon / dich
     def _add_remote(self):
@@ -323,6 +326,8 @@ class BackupPage(Page):
             toast(f"Đã tạo tác vụ sao lưu #{j['id']} cho {fmt.job_machine(j)}")
             self._show_job(j)
             self._job_timer.start()
+            # the Tien do nam duoi nut vua bam, thuong ngoai man hinh: keo toi de thay viec dang chay
+            QTimer.singleShot(0, lambda: self.area.ensureWidgetVisible(self.progress_card))
 
         def err(e):
             set_busy(self.go, False)
@@ -338,15 +343,9 @@ class BackupPage(Page):
     def _show_job(self, j):
         self.progress_card.show()
         self.p_title.setText(f"#{j['id']} {fmt.job_title(j)} · {fmt.job_machine(j)}")
-        while self.p_pill.count():
-            it = self.p_pill.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
+        clear_layout(self.p_pill)
         self.p_pill.addWidget(job_pill(j["status"]))
-        self.p_bar.setValue(int(j.get("progress") or 0))
-        self.p_bar.setProperty("kind", {"completed": "ok", "failed": "err"}.get(j["status"], ""))
-        from desktop.theme import repolish
-        repolish(self.p_bar)
+        set_progress(self.p_bar, j.get("progress"), {"completed": "ok", "failed": "err"}.get(j["status"]))
         msg = j.get("message") or ("Đang chờ máy trạm nhận việc…" if j["status"] == "pending" else "")
         self.p_msg.setText(msg)
         if j["status"] not in ("pending", "running"):

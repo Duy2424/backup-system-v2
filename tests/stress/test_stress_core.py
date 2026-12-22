@@ -20,6 +20,7 @@ from core.prune import plan_prune, run_prune
 from core.repo_http import HttpRepo
 from core.repo_local import LocalRepo
 from core.repository import Repository, init_repo
+from shared.snapshot import long_path
 from tests.core_helpers import FAST_SCRYPT, PASSWORD, SMALL, file_hashes, new_repo, write
 from tests.stress._util import KhoServer, mutate_tree, random_tree
 
@@ -99,7 +100,7 @@ def test_prune_never_loses_data_while_kho_is_serving(tmp_path, rng):
     src = tmp_path / "Data"
     random_tree(src, rng, files=60, max_size=120_000)
     first = tmp_path / "copy_of_first" / "Data"
-    shutil.copytree(src, first)
+    shutil.copytree(long_path(src), long_path(first))
     t0 = datetime(2026, 1, 1, 8)
     for d in range(8):  # old daily snapshots -> prune forgets most of them
         repo.backup([str(src)], when=t0 + timedelta(days=d), gate=False)

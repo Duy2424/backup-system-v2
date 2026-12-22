@@ -6,7 +6,7 @@ from flask import Blueprint, g, jsonify, request
 
 from shared import config, database
 from server import notify
-from server.routes.common import ApiError, _body, _int, ui_auth
+from server.routes.common import ApiError, _body, _int, read_json, ui_auth
 from server.routes.serializers import event_out
 
 bp = Blueprint("notifications", __name__)
@@ -98,7 +98,7 @@ def api_notify():
     user = database.get_user_by_token(request.headers.get("X-Auth-Token") or request.args.get("token", ""))
     if not user:
         raise ApiError(401, "Token không hợp lệ", "unauthorized")
-    payload = request.get_json(silent=True)
+    payload = read_json()
     if not isinstance(payload, dict):
         raise ApiError(400, "Cần JSON", "bad_json")
     try:

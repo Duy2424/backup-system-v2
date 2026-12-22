@@ -1,4 +1,5 @@
 """Dinh dang + nhan tieng Viet dung chung."""
+import errno
 import math
 from datetime import datetime, timezone
 
@@ -30,7 +31,8 @@ JOB_TYPE = {
     "net_capture": "Chụp profile mạng", "net_apply": "Áp profile mạng", "router_test": "Kiểm tra router",
     "router_backup": "Sao lưu router", "router_restore": "Khôi phục router",
 }
-RPO = {"xanh": ("Đạt mục tiêu", "ok"), "vang": ("Sắp quá hạn", "warn"), "do": ("Quá hạn", "err")}
+# vang = tre muc tieu (chua qua 2 lan) HOAC lan gan nhat loi: ban sao luu 4 gio truoc khong the ghi "Sắp quá hạn"
+RPO = {"xanh": ("Đạt mục tiêu", "ok"), "vang": ("Cần chú ý", "warn"), "do": ("Quá hạn", "err")}
 EVENT_KIND = {
     "backup": "Sao lưu", "restore": "Khôi phục", "anomaly": "Bất thường", "verify": "Khôi phục thử", "rpo": "RPO",
     "kho": "Kho", "test": "Tin thử", "telegram": "Telegram", "prune": "Dọn kho", "verify_sql": "CSDL",
@@ -115,16 +117,17 @@ def fmt_relative(iso, now=None):
     if a < 45:
         return "vừa xong" if not future else "trong giây lát"
     if a < 3600:
-        v = f"{round(a / 60)} phút"
+        v = f"{min(59, round(a / 60))} phút"
     elif a < 86400:
-        v = f"{round(a / 3600)} giờ"
-    elif a < 86400 * 7:
-        days = round(a / 86400)
-        v = f"{days} ngày"
+        v = f"{min(23, round(a / 3600))} giờ"
+    else:
+        # theo NGAY tren lich, khong lam tron 24 gio: 20:00 thu Hai -> 03:30 thu Tu la "sau 2 ngày", khong phai "ngày mai"
+        days = abs((d.astimezone().date() - now.astimezone().date()).days)
+        if days >= 7:
+            return fmt_date(iso)
         if days == 1:
             return ("hôm qua, " if not future else "ngày mai, ") + d.astimezone().strftime("%H:%M")
-    else:
-        return fmt_date(iso)
+        v = f"{days} ngày"
     return f"{v} trước" if not future else f"sau {v}"
 
 
@@ -138,7 +141,18 @@ def fmt_duration(sec):
     if m < 60:
         return f"{m} phút {s} giây" if s else f"{m} phút"
     hh, m = divmod(m, 60)
-    return f"{hh} giờ {m} phút"
+    if hh < 24:
+        return f"{hh} giờ {m} phút" if m else f"{hh} giờ"
+    d, hh = divmod(hh, 24)
+    return f"{d} ngày {hh} giờ" if hh else f"{d} ngày"
+
+
+def file_error(e, path):
+    """Loi doc / ghi file bang tieng Viet - str(OSError) la tieng Anh kem ma loi: "[Errno 13] Permission denied: ..."."""
+    why = {errno.EACCES: "không có quyền, hoặc file đang mở ở chương trình khác", errno.EPERM: "không có quyền",
+           errno.ENOSPC: "ổ đĩa đầy", errno.ENOENT: "không thấy file hoặc thư mục",
+           errno.EINVAL: "tên file không hợp lệ"}.get(getattr(e, "errno", None))
+    return f"{path}: {why or getattr(e, 'strerror', None) or e}"
 
 
 def fmt_hours(h):
@@ -146,9 +160,8 @@ def fmt_hours(h):
         return "–"
     if h < 1:
         return f"{round(h * 60)} phút"
-    if h < 48:
-        return f"{_num(h, 1)} giờ"
-    return f"{_num(h / 24, 1)} ngày"
+    n, unit = (h, "giờ") if h < 48 else (h / 24, "ngày")
+    return f"{_num(n, 1).removesuffix(',0')} {unit}"
 
 
 def fmt_ratio(r):

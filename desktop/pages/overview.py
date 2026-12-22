@@ -5,11 +5,20 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from desktop import fmt, theme
 from desktop.pages.base import Page
-from desktop.widgets import (Banner, Card, EmptyState, Pill, StatTile, Table, agent_pill_cell, button, label, pill_cell,
-                             progress, rpo_pill_cell)
+from desktop.widgets import (Banner, Card, EmptyState, Pill, StatTile, Table, agent_pill_cell, boxed, button,
+                             clear_layout, label, pill_cell, progress, rpo_pill_cell)
+
+ACTIVE_SHOWN = 5  # so tac vu dang chay hien o trang nay; con lai bao so luong
 
 
-def job_card(j, on_cancel=None):
+def job_when(j):
+    """Viec chua co may nhan thi chua "bat dau": noi ro la dang cho tu bao gio."""
+    if j["status"] == "pending":
+        return f"chờ máy nhận việc, giao {fmt.fmt_relative(j.get('created_at'))}"
+    return f"bắt đầu {fmt.fmt_relative(j.get('started_at') or j.get('created_at'))}"
+
+
+def job_card(j):
     w = QWidget()
     v = QVBoxLayout(w)
     v.setContentsMargins(0, 4, 0, 8)
@@ -20,8 +29,7 @@ def job_card(j, on_cancel=None):
     st, kind = fmt.JOB_STATUS.get(j["status"], (j["status"], ""))
     top.addWidget(Pill(f"{st} {j.get('progress') or 0}%" if j["status"] == "running" else st, kind))
     v.addLayout(top)
-    v.addWidget(label(f"{fmt.job_machine(j)}  ·  bắt đầu {fmt.fmt_relative(j.get('started_at') or j.get('created_at'))}",
-                      "subtle"))
+    v.addWidget(label(f"{fmt.job_machine(j)}  ·  {job_when(j)}", "subtle", wrap=True))
     v.addWidget(progress(j.get("progress") or 0))
     if j.get("message"):
         m = label(j["message"], "muted", wrap=True)
@@ -50,7 +58,6 @@ class OverviewPage(Page):
         self.lay.addWidget(self.banner)
 
         tiles = QGridLayout()
-        tiles.setContentsMargins(0, 0, 0, 0)  # thang le voi banner va the Su kien (truoc day lech ~10 px)
         tiles.setSpacing(14)
         self.t_agents = StatTile("Máy trạm", "computer")
         self.t_backups = StatTile("Bản sao lưu", "archive")
@@ -59,16 +66,13 @@ class OverviewPage(Page):
                                 "cloud" if self.api.is_admin else "calendar")
         for i, t in enumerate((self.t_agents, self.t_backups, self.t_kho, self.t_cloud)):
             tiles.addWidget(t, 0, i)
-        tw = QWidget()
-        tw.setLayout(tiles)
-        self.lay.addWidget(tw)
+            tiles.setColumnStretch(i, 1)  # 4 o rong bang nhau, khong theo chu dai ngan
+        self.lay.addWidget(boxed(tiles))
 
         mid = QHBoxLayout()
-        mid.setContentsMargins(0, 0, 0, 0)
         mid.setSpacing(14)
-        self.machines = Table(["Máy", "Trạng thái", "RPO", "Sao lưu thành công gần nhất", "Đang làm"], stretch=3,
+        self.machines = Table(["Máy", "Trạng thái", "RPO", "Sao lưu gần nhất", "Đang làm"], stretch=3,
                               optional=(4,), min_stretch=130)
-        self.machines.setMinimumHeight(220)
         self.machines.activated_id.connect(lambda _id: self.ctx.navigate("agents", select=_id))
         mc = Card("Máy trạm", (button("Quản lý máy", "chev", "ghost", on_click=lambda: self.ctx.navigate("agents")),))
         mc.set_flush().add(self.machines, 1)
@@ -80,30 +84,22 @@ class OverviewPage(Page):
         mid.addWidget(mc, 3)
 
         right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)  # the ben phai thang hang tren voi the May tram
         right.setSpacing(14)
         self.active_card = Card("Đang chạy", (button("Tất cả tác vụ", "chev", "ghost",
                                                      on_click=lambda: self.ctx.navigate("jobs")),))
         self.active_box = QVBoxLayout()
         self.active_box.setSpacing(0)
-        holder = QWidget()
-        holder.setLayout(self.active_box)
-        self.active_card.add(holder)
+        self.active_card.add(boxed(self.active_box))
         right.addWidget(self.active_card)
         self.next_card = Card("Lịch kế tiếp")
         self.next_text = label("–", wrap=True, rich=True)
         self.next_card.add(self.next_text)
         right.addWidget(self.next_card)
         right.addStretch(1)
-        rw = QWidget()
-        rw.setLayout(right)
-        mid.addWidget(rw, 2)
-        mw = QWidget()
-        mw.setLayout(mid)
-        self.lay.addWidget(mw)
+        mid.addWidget(boxed(right), 2)
+        self.lay.addWidget(boxed(mid))
 
         self.events = Table(["Thời gian", "Mức", "Loại", "Nội dung"], stretch=3, optional=(2,), min_stretch=200)
-        self.events.setMinimumHeight(260)
         self.events.activated_id.connect(lambda _id: self.ctx.navigate("events", select=_id))
         ec = Card("Sự kiện gần đây", (button("Xem tất cả", "chev", "ghost", on_click=lambda: self.ctx.navigate("events")),))
         ec.set_flush().add(self.events, 1)
@@ -124,7 +120,7 @@ class OverviewPage(Page):
         st = rpo.get("status")
         kind = {"xanh": "ok", "vang": "warn", "do": "err"}.get(st, "info")
         title = {"xanh": "Hệ thống an toàn - bản sao lưu đạt mục tiêu RPO",
-                 "vang": "Cần chú ý - bản sao lưu sắp quá hạn",
+                 "vang": "Cần chú ý - bản sao lưu trễ hoặc lần gần nhất bị lỗi",
                  "do": "Chưa an toàn - bản sao lưu đã quá hạn"}.get(st, "Chưa có dữ liệu RPO")
         target = rpo.get("target_hours")
         msg = rpo.get("message") or ""
@@ -146,14 +142,17 @@ class OverviewPage(Page):
         s = d.get("stats") or {}
         last = s.get("last_backup")
         self.t_backups.set(fmt.fmt_int(s.get("total_backups")),
-                           f"{fmt.fmt_bytes(s.get('total_size'))} · gần nhất {fmt.fmt_relative(last['created_at']) if last else '–'}")
+                           f"{fmt.fmt_bytes(s.get('total_size'))} · gần nhất {fmt.fmt_relative(last['created_at'])}"
+                           if last else "Chưa có bản hoàn tất nào")
         dd, kho = v2.get("dedup") or {}, v2.get("kho") or {}
         if kho.get("checking"):  # server vua bat / vua doi kho, dang doc o nen: lan hoi sau (4 giay) co ket qua
             self.t_kho.set("–", "Đang kiểm tra kho…")
         elif kho and kho.get("reachable", True):
-            self.t_kho.set(fmt.fmt_ratio(dd.get("ratio")) if dd.get("ratio") else fmt.fmt_int(kho.get("snapshots")),
-                           ("tỉ lệ khử trùng lặp · " if dd.get("ratio") else "snapshot · ") +
-                           f"{fmt.fmt_int(kho.get('snapshots'))} snapshot, {fmt.fmt_bytes(kho.get('bytes_on_disk'))} trên đĩa")
+            n, size = fmt.fmt_int(kho.get("snapshots")), f"{fmt.fmt_bytes(kho.get('bytes_on_disk'))} trên đĩa"
+            if dd.get("ratio"):
+                self.t_kho.set(fmt.fmt_ratio(dd["ratio"]), f"tỉ lệ khử trùng lặp · {n} snapshot, {size}")
+            else:
+                self.t_kho.set(n, f"snapshot · {size}")
         else:
             self.t_kho.set("–", "Server chưa cấu hình kho v2" if not kho else "Không truy cập được kho",
                            *(("Lỗi", "err") if kho else (None, "")))
@@ -183,20 +182,19 @@ class OverviewPage(Page):
                 (fmt.fmt_relative(m.get("last_backup")), (m.get("rpo") or {}).get("message")),
                 f"Tác vụ #{cur}" if cur else "–"]))
         self.machines.fill(rows)
+        self.machines.fit_rows(10)
         self.machines.setVisible(bool(rows))
         self.machines_empty.setVisible(not rows)
 
-        while self.active_box.count():
-            it = self.active_box.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-        active = d.get("active_jobs") or []
-        if active:
-            for j in active[:5]:
-                self.active_box.addWidget(job_card(j))
-        else:
-            e = label("Không có tác vụ nào đang chạy.", "muted")
-            self.active_box.addWidget(e)
+        clear_layout(self.active_box)
+        # dang chay truoc, dang cho sau: viec cho may ngoai tuyen (co khi ca tuan) khong day viec dang chay ra ngoai
+        active = sorted(d.get("active_jobs") or [], key=lambda j: j["status"] != "running")
+        for j in active[:ACTIVE_SHOWN]:
+            self.active_box.addWidget(job_card(j))
+        if len(active) > ACTIVE_SHOWN:
+            self.active_box.addWidget(label(f"… và {len(active) - ACTIVE_SHOWN} tác vụ khác", "muted"))
+        if not active:
+            self.active_box.addWidget(label("Không có tác vụ nào đang chạy.", "muted"))
         ns = d.get("next_schedule")
         self.next_text.setText(
             f"<b>{escape(ns['name'])}</b><br>{escape(fmt.schedule_text(ns))} · "
@@ -211,5 +209,6 @@ class OverviewPage(Page):
                                       fmt.EVENT_KIND.get(e.get("kind"), e.get("kind")),
                                       (e.get("title"), e.get("message"))]))
         self.events.fill(ev_rows)
+        self.events.fit_rows(12)  # server gui 12 su kien moi nhat: hien het, khong cuon rieng
         self.events.setVisible(bool(ev_rows))
         self.events_empty.setVisible(not ev_rows)

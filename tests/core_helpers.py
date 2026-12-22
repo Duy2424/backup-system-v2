@@ -35,11 +35,10 @@ def file_hashes(root):
         for f in files:
             p = os.path.join(dp, f)
             with open(p, "rb") as fh:
-                out[os.path.relpath(p, base).replace("\\", "/")] = hashlib.sha256(fh.read()).hexdigest()
+                out[p[len(base) + 1:].replace("\\", "/")] = hashlib.sha256(fh.read()).hexdigest()
     return out
 
 
 def dirs_of(root):
     base = long_path(str(root))
-    return {os.path.relpath(os.path.join(dp, d), base).replace("\\", "/")
-            for dp, ds, _ in os.walk(base) for d in ds}
+    return {os.path.join(dp, d)[len(base) + 1:].replace("\\", "/") for dp, ds, _ in os.walk(base) for d in ds}

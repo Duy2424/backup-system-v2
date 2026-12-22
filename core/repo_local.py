@@ -154,6 +154,7 @@ class LocalRepo(Backend):
         return idx
 
     def shared_lock(self):
+        self._index = None  # tien trinh khac co the da don kho tu lan truoc: doc lai danh sach mau cho lan chay nay
         return RepoLock(self.root, best_effort=True)
 
     def missing_chunks(self, ids):

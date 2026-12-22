@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QGridLayout, QHBoxLayout, QHe
                                QTreeWidgetItem, QVBoxLayout)
 
 from desktop import fmt, icons, tasks, theme
-from desktop.picker import pick_remote
+from desktop.picker import SearchEdit, pick_remote
 from desktop.widgets import Banner, button, confirm, fit_to_screen, label, plain_tip, set_busy, toast, tool_button
 
 PAGE = 300
@@ -53,7 +53,7 @@ class BrowseDialog(QDialog):
         self.crumbs.setTextFormat(Qt.RichText)
         self.crumbs.linkActivated.connect(self._crumb)
         bar.addWidget(self.crumbs, 1)
-        self.search = QLineEdit()
+        self.search = SearchEdit()  # Esc: xoa tu khoa truoc, lan nua moi dong hop
         self.search.setPlaceholderText("Tìm theo tên trong thư mục này")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(280)
@@ -99,6 +99,7 @@ class BrowseDialog(QDialog):
             self.agent.setCurrentIndex(i)
         self.target = QLineEdit(self.st.value(LAST_TARGET, "") or "")
         self.target.setPlaceholderText("vd D:\\TaiVe")
+        self.target.returnPressed.connect(lambda: self.ok.click())
         dest.addWidget(label("Tải về máy", "muted"), 0, 0)
         dest.addWidget(self.agent, 0, 1, 1, 2)
         dest.addWidget(label("Vào thư mục", "muted"), 1, 0)
@@ -121,6 +122,8 @@ class BrowseDialog(QDialog):
         self._timer.setInterval(350)
         self._timer.timeout.connect(self._search_now)
         self.search.textChanged.connect(lambda _t: self._timer.start())
+        self.search.returnPressed.connect(self._search_now)
+        self.search.down.connect(self._into_list)
         self._sync()
         self._load()
 
@@ -253,7 +256,14 @@ class BrowseDialog(QDialog):
         if e and e.get("type") == "dir":
             self._open(e["path"])
 
+    def _into_list(self):
+        """Mui ten xuong trong o tim: sang danh sach ket qua."""
+        self.tree.setFocus()
+        if self.rows and self.tree.currentItem() is None:
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+
     def _search_now(self):
+        self._timer.stop()
         q = self.search.text().strip()
         if q != self.query:
             self.query = q

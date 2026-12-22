@@ -11,6 +11,8 @@ from urllib.parse import quote
 import requests
 from flask import Blueprint, Response, g, jsonify, request, send_file, stream_with_context
 
+from core.packer import MAX_PACK_SIZE
+from core.repo_local import MAX_SNAPSHOT
 from shared import config, database
 from server import monitor
 from server.routes.common import FILENAME_RE, ApiError, _touch_agent, agent_auth, rt, user_dir
@@ -111,7 +113,7 @@ def api_kho_proxy(sub):
     if request.method in ("PUT", "POST"):
         if n is None:
             raise ApiError(411, "Cần Content-Length", "length_required")
-        if n > 64 * 1024 * 1024 + 1024 * 1024:
+        if n > (MAX_SNAPSHOT if sub.startswith("snapshots") else MAX_PACK_SIZE) + 1024 * 1024:
             raise ApiError(413, "Quá lớn", "too_large")
     body = request.get_data() if request.method in ("PUT", "POST") else None
     headers = {k: request.headers[k] for k in ("Content-Type", "Range") if k in request.headers}

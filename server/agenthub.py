@@ -120,6 +120,7 @@ class AgentHub:
         self._last_poll = {}  # agent_id -> monotonic luc agent bat dau / ket thuc long-poll gan nhat
         self._polling = {}  # agent_id -> so long-poll dang mo (nhan duoc yeu cau dieu khien)
         self._takeover = {}  # agent_id -> dem so lan long-poll nhan viec (rpc=1) bat dau
+        self._newest = {}  # (loai long-poll, agent_id) -> so cua long-poll mo sau cung
         self._ids = itertools.count(1)
         self.connected_ttl = connected_ttl
 
@@ -158,6 +159,19 @@ class AgentHub:
                     self._queues.pop(agent_id, None)
 
     # --- phia agent
+    def open_poll(self, kind, agent_id):
+        """May mo long-poll moi ("job" = nhan viec, "rpc" = dieu khien): long-poll cu cung loai khong duoc nhan gi nua -
+        thuong la ket noi da dut ma server chua biet, viec giao vao do la mat. Long-poll cu van cho het gio chu khong tra
+        ve ngay, de 2 agent chay trung tren 1 may khong day nhau hoi lien tuc."""
+        n = next(self._ids)
+        with self._lock:
+            self._newest[kind, agent_id] = n
+        return n
+
+    def is_newest(self, kind, agent_id, n):
+        with self._lock:
+            return self._newest.get((kind, agent_id)) == n
+
     def try_next(self, agent_id):
         """Lay yeu cau ke tiep cua may (khong cho)."""
         with self._lock:
@@ -193,13 +207,14 @@ class AgentHub:
         yield_to_job_poll: tra ve None som khi may mo long-poll nhan viec co mang yeu cau dieu khien."""
         deadline = time.monotonic() + max(0.0, min(float(wait), 30.0))
         w = self.wake.subscribe(("rpc", agent_id), *((("rpc-yield", agent_id),) if yield_to_job_poll else ()))
+        me = self.open_poll("rpc", agent_id)
         with self._lock:
             gen = self._takeover.get(agent_id, 0)
         try:
             with self.polling(agent_id):
                 while True:
                     w.event.clear()
-                    c = self.try_next(agent_id)
+                    c = self.try_next(agent_id) if self.is_newest("rpc", agent_id, me) else None
                     if c:
                         return c
                     left = deadline - time.monotonic()
@@ -227,6 +242,8 @@ class AgentHub:
         with self._lock:
             self._last_poll.pop(agent_id, None)
             self._takeover.pop(agent_id, None)
+            for kind in ("job", "rpc"):
+                self._newest.pop((kind, agent_id), None)
             calls = self._queues.pop(agent_id, [])
         for c in calls:
             c.error = "Máy đã bị gỡ"

@@ -126,7 +126,7 @@ def run_prune(repo, plan, log=print):
     lock = RepoLock(be.root, exclusive=True).acquire()
     try:
         now = frozenset(s["id"] for s in be.list_snapshots())
-        if plan.snapshots and now != plan.snapshots:
+        if now != plan.snapshots:
             raise RepoError("Kho đã có snapshot mới từ lúc lập kế hoạch dọn - chạy lại lệnh dọn kho")
         be._index = None
         before = sum(be._pack_path(p).stat().st_size for p in be.list_packs())

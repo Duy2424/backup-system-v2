@@ -10,10 +10,10 @@ import time
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton,
-                               QStackedWidget, QStatusBar, QSystemTrayIcon, QVBoxLayout, QWidget)
+                               QSizePolicy, QStackedWidget, QStatusBar, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from desktop import APP_NAME, fmt, icons, tasks, theme
-from desktop.widgets import Banner, Toast, fit_to_screen, label, plain_tip, scroll
+from desktop.widgets import Banner, confirm, fit_to_screen, label, plain_tip, restack_toasts, scroll, toast
 
 log = logging.getLogger("desktop.main")
 
@@ -37,7 +37,7 @@ class NavButton(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setIcon(icons.icon(icon_name, theme.color("side-ink"), 18, active_color="#ffffff"))
         self.setIconSize(QSize(18, 18))
-        self.setMinimumHeight(38)
+        self.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 10, 0)
         lay.addStretch(1)
@@ -45,8 +45,16 @@ class NavButton(QPushButton):
         self.badge.setObjectName("navBadge")
         self.badge.setAlignment(Qt.AlignCenter)
         self.badge.setMinimumWidth(18)
+        self.badge.setFixedHeight(18)  # tron, khong keo het chieu cao nut
         self.badge.hide()
-        lay.addWidget(self.badge)
+        lay.addWidget(self.badge, 0, Qt.AlignVCenter)
+
+    # cao 38 px; cua so thap (laptop zoom 150%) thi co lai toi 31 px de 11 muc van hien du, khong phai cuon menu
+    def sizeHint(self):
+        return QSize(super().sizeHint().width(), 38)
+
+    def minimumSizeHint(self):
+        return QSize(super().minimumSizeHint().width(), 31)
 
     def set_badge(self, n, tip=""):
         self.badge.setText(str(n) if n else "")
@@ -134,8 +142,8 @@ class MainWindow(QMainWindow):
         v.addLayout(brand)
         v.addSpacing(10)
 
-        # menu cuon duoc: man hinh 720 dong (1366x768, laptop zoom 150%) khong du cao cho 11 muc + chan trang -
-        # truoc day nut Dang xuat bi day xuong duoi thanh trang thai, khong bam duoc
+        # menu cuon duoc: man hinh qua thap khong du cho cho 11 muc + chan trang - truoc day nut Dang xuat bi day
+        # xuong duoi thanh trang thai, khong bam duoc
         navw = QWidget()
         navw.setObjectName("sideNav")
         nv = QVBoxLayout(navw)
@@ -166,21 +174,23 @@ class MainWindow(QMainWindow):
 
         foot = QWidget()
         foot.setObjectName("sideFoot")
-        fl = QVBoxLayout(foot)
+        fl = QHBoxLayout(foot)
         fl.setContentsMargins(8, 10, 4, 0)
-        fl.setSpacing(2)
+        who = QVBoxLayout()
+        who.setSpacing(2)
         u = self.api.user
-        fl.addWidget(label(u.get("username", "?"), "sideUser"))
-        fl.addWidget(label("Quản trị viên" if u.get("role") == "admin" else "Người dùng", "sideRole"))
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 8, 0, 0)
+        name = u.get("username", "?")
+        lb = label(name, "sideUser")
+        lb.setText(lb.fontMetrics().elidedText(name, Qt.ElideRight, 88))  # ten dai khong day nut ra ngoai thanh ben
+        lb.setToolTip(plain_tip(name))
+        who.addWidget(lb)
+        who.addWidget(label("Quản trị viên" if u.get("role") == "admin" else "Người dùng", "sideRole"))
+        fl.addLayout(who, 1)
         out = QPushButton("Đăng xuất")
         out.setIcon(icons.icon("logout", theme.color("side-ink"), 16))
         out.setCursor(Qt.PointingHandCursor)
         out.clicked.connect(self.logout)
-        row.addWidget(out)
-        row.addStretch(1)
-        fl.addLayout(row)
+        fl.addWidget(out, 0, Qt.AlignVCenter)
         v.addWidget(foot)
         return side
 
@@ -278,7 +288,9 @@ class MainWindow(QMainWindow):
         self.overview = d
         self._last_ok = time.monotonic()
         active = d.get("active_jobs") or []
-        self.jobs_text.setText(f"·  Đang chạy {len(active)} tác vụ" if active else "·  Không có tác vụ đang chạy")
+        n_wait = sum(j["status"] == "pending" for j in active)
+        counts = [f"{n} tác vụ {what}" for n, what in ((len(active) - n_wait, "đang chạy"), (n_wait, "đang chờ")) if n]
+        self.jobs_text.setText("·  " + (", ".join(counts) or "Không có tác vụ đang chạy"))
         if "jobs" in self.buttons:
             self.buttons["jobs"].set_badge(len(active), "Tác vụ đang chờ / đang chạy")
         if "events" in self.buttons:
@@ -289,7 +301,6 @@ class MainWindow(QMainWindow):
     def _detect_changes(self, d):
         jobs = {j["id"]: j for j in (d.get("jobs") or []) + (d.get("active_jobs") or [])}
         if not self._first_poll:
-            from desktop.widgets import toast
             ended = [j for jid, j in sorted(jobs.items()) if self._job_states.get(jid) in ("pending", "running")
                      and j["status"] in ("completed", "failed", "cancelled")]
             if len(ended) > 3:  # lich chay nhieu may cung luc: 1 thong bao tong, khong 30 cai chong len nhau
@@ -299,17 +310,16 @@ class MainWindow(QMainWindow):
                     [f"{len(ended) - n_ok - n_bad} đã huỷ"] if len(ended) - n_ok - n_bad else [])
                 title = f"{len(ended)} tác vụ vừa kết thúc"
                 text = ", ".join(parts) + (" - xem trang Tác vụ" if n_bad else "")
-                toast(f"{title}\n{text}", "err" if n_bad else "ok", 7000)
+                toast(f"{title}\n{text}", "err" if n_bad else "ok", 7000, host=self)
                 self.notify_tray(title, text, "err" if n_bad else "info")
                 ended = []
             for j in ended:
-                ok = j["status"] == "completed"
                 title = f"{fmt.job_title(j)} - {fmt.JOB_STATUS.get(j['status'], (j['status'],))[0]}"
                 text = f"{fmt.job_machine(j)}: {j.get('message') or ''}"[:240]
-                kind = "ok" if ok else ("err" if j["status"] == "failed" else "info")
-                toast(f"{title}\n{text}", kind, 7000)
-                self.notify_tray(title, text, "info" if ok else "err")
-        self._job_states.update({jid: j["status"] for jid, j in jobs.items()})
+                toast(f"{title}\n{text}", {"completed": "ok", "failed": "err"}.get(j["status"], "info"), 7000,
+                      host=self)
+                self.notify_tray(title, text, "err" if j["status"] == "failed" else "info")
+        self._job_states = {jid: j["status"] for jid, j in jobs.items()}
         evs = d.get("events") or []
         top = max((e["id"] for e in evs), default=None)
         if not self._first_poll and top and self._last_event_id and top > self._last_event_id:
@@ -326,10 +336,13 @@ class MainWindow(QMainWindow):
         self._online = ok
         col = theme.color("ok" if ok else "err")
         self.conn_icon.setPixmap(icons.pixmap("ok" if ok else "err", col, 14))
-        self.conn_text.setText(f"Đã kết nối {self.api.host}" if ok else f"Mất kết nối: {why}")
+        self.conn_text.setText(f"{'Đã' if ok else 'Mất'} kết nối {self.api.host}")  # ly do: o dai bao phia tren
         self.conn_text.setToolTip(plain_tip(why))
         if ok:
             self.offline.hide()
+            page = self.stack.currentWidget()
+            if page is not None:
+                page.back_online()
         else:
             self.age_text.setText("")
             seen = (f"lần cập nhật cuối {time.strftime('%H:%M:%S', time.localtime(time.time() - (time.monotonic() - self._last_ok)))}"
@@ -343,22 +356,9 @@ class MainWindow(QMainWindow):
             s = int(time.monotonic() - self._last_ok)
             self.age_text.setText("Cập nhật vừa xong" if s < 3 else f"Cập nhật {s} giây trước")
 
-    # --- thong bao noi
-    def _restack_toasts(self):
-        ts = [c for c in self.children() if isinstance(c, Toast) and c.isVisible()]
-        y = self.height() - self.statusBar().height() - 16
-        for t in reversed(ts):
-            t.adjustSize()
-            w = min(460, max(300, t.sizeHint().width()))
-            t.resize(w, t.sizeHint().height())
-            y -= t.height()
-            t.move(self.width() - w - 20, y)
-            t.raise_()
-            y -= 10
-
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._restack_toasts()
+        restack_toasts(self)
 
     # --- phien
     def _on_auth_lost(self):
@@ -385,7 +385,6 @@ class MainWindow(QMainWindow):
             self.close()
 
     def logout(self):
-        from desktop.widgets import confirm
         if not confirm(self, "Đăng xuất", f"Đăng xuất khỏi {self.api.host}?", confirm_label="Đăng xuất"):
             return
         self._poll_timer.stop()

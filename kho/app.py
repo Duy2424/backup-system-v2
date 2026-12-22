@@ -268,7 +268,9 @@ def create_app(root, repo=None, hold_lock=True):
             disk = {"total": du.total, "free": du.free}
         except OSError:
             disk = None
-        v = {"packs": len(repo.list_packs()), "snapshots": len(repo.list_snapshots()), "keys": len(repo.list_keys()),
+        snaps = repo.list_snapshots()
+        v = {"packs": len(repo.list_packs()), "snapshots": len(snaps), "keys": len(repo.list_keys()),
+             "last_snapshot": snaps[-1]["mtime"] if snaps else None,
              "bytes_packs": total["packs"], "bytes_snapshots": total["snapshots"],
              "bytes_on_disk": total["packs"] + total["snapshots"], "disk": disk, "has_config": repo.exists()}
         cache["at"], cache["value"] = time.monotonic(), v
@@ -282,6 +284,9 @@ def create_app(root, repo=None, hold_lock=True):
 
     @app.get("/stats")
     def stats():
-        return jsonify({**_usage(), "version": VERSION, "kho": root, **state, "time": _now()})
+        u = _usage()
+        # dich vu vua khoi dong lai: lay gio snapshot moi nhat tren dia (truoc day trang Kho hien "Ghi gần nhất: –")
+        return jsonify({**u, "version": VERSION, "kho": root, **state,
+                        "last_write": state["last_write"] or u["last_snapshot"], "time": _now()})
 
     return app

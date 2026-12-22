@@ -3,14 +3,15 @@ May tram: danh sach + chi tiet tung may (RPO rieng, quyen admin, engine), them m
 cau hinh dan vao agent), thong tin he thong va duyet thu muc qua kenh dieu khien, doi ten / khoa / go may.
 """
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox,
-                               QSplitter, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout,
+                               QWidget)
 
 from desktop import fmt, tasks, theme
 from desktop.pages.base import Page
-from desktop.widgets import (Card, EmptyState, Table, agent_pill, agent_pill_cell, ask_text, button, clear_layout,
-                             confirm, copy_text, fit_to_screen, hline, kv_grid, label, pill_cell, progress, rpo_pill,
-                             rpo_pill_cell, scroll, set_busy, toast)
+from desktop.picker import RemoteFolderDialog
+from desktop.widgets import (Card, EmptyState, ListDetail, Table, agent_pill, agent_pill_cell, ask_text, boxed,
+                             button, clear_layout, confirm, copy_text, disk_kind, fit_to_screen, hline, kv_grid,
+                             label, pill_cell, progress, rpo_pill, rpo_pill_cell, scroll, set_busy, toast)
 
 
 EXPIRY_CHOICES = (("1 giờ", 1), ("24 giờ", 24), ("3 ngày", 72), ("7 ngày", 168))
@@ -101,15 +102,17 @@ class AddMachineDialog(QDialog):
         self.code.setReadOnly(True)
         self.code.setPlaceholderText("Chưa tạo mã")
         cr.addWidget(self.code, 1)
-        cr.addWidget(button("Chép mã", "copy", on_click=lambda: self._copy(self.code.text(), "Đã chép mã đăng ký")))
+        copy_code = button("Chép mã", "copy", on_click=lambda: copy_text(self.code.text(), "Đã chép mã đăng ký"))
+        cr.addWidget(copy_code)
         v.addLayout(cr)
         self.code_note = label("Mã chỉ hiện MỘT lần ngay sau khi tạo - server chỉ lưu mã đã băm.", "subtle", wrap=True)
         v.addWidget(self.code_note)
 
         hdr = QHBoxLayout()
         hdr.addWidget(label("Cấu hình agent_config.txt", "h3"), 1)
-        hdr.addWidget(button("Chép cấu hình", "copy",
-                             on_click=lambda: self._copy(self.cfg.toPlainText(), "Đã chép cấu hình agent")))
+        copy_cfg = button("Chép cấu hình", "copy",
+                          on_click=lambda: copy_text(self.cfg.toPlainText(), "Đã chép cấu hình agent"))
+        hdr.addWidget(copy_cfg)
         v.addLayout(hdr)
         self.cfg = QPlainTextEdit()
         self.cfg.setObjectName("mono")
@@ -119,12 +122,17 @@ class AddMachineDialog(QDialog):
         v.addWidget(self.cfg, 1)
         ch = QHBoxLayout()
         ch.addWidget(label("Hoặc lệnh cài đặt (PowerShell Administrator, trong thư mục chương trình)", "h3"), 1)
-        ch.addWidget(button("Chép lệnh", "copy", on_click=lambda: self._copy(self.cmd.text(), "Đã chép lệnh cài đặt")))
+        copy_cmd = button("Chép lệnh", "copy", on_click=lambda: copy_text(self.cmd.text(), "Đã chép lệnh cài đặt"))
+        ch.addWidget(copy_cmd)
         v.addLayout(ch)
         self.cmd = QLineEdit()
         self.cmd.setObjectName("mono")
         self.cmd.setReadOnly(True)
+        self.cmd.setPlaceholderText("Bấm Tạo mã đăng ký để có lệnh cài đặt")
         v.addWidget(self.cmd)
+        self.copy_btns = (copy_code, copy_cfg, copy_cmd)
+        for b in self.copy_btns:
+            b.setEnabled(False)  # chua co ma thi chua co gi de chep
 
         v.addWidget(label("Mã đã tạo", "h3"))
         self.codes = Table(["Mã", "Đã dùng", "Hết hạn", "Trạng thái", "Tạo bởi", ""], stretch=4)
@@ -171,6 +179,8 @@ class AddMachineDialog(QDialog):
             note = getattr(self, "_notes", {}).get(url, "")
             warn = " - KHÔNG dùng được từ máy khác!" if url.split("//", 1)[-1].startswith(("127.", "localhost")) else ""
             self.addr_note.setText((note or "") + warn)
+        for b in self.copy_btns:
+            b.setEnabled(bool(self.created))
         if not self.created:
             self.cfg.setPlainText("")
             self.cmd.setText("")
@@ -179,12 +189,7 @@ class AddMachineDialog(QDialog):
         self.cfg.setPlainText("\n".join(f"SERVER_URL={url}" if ln.startswith("SERVER_URL=") else ln
                                         for ln in lines) + "\n")
         self.cmd.setText(install_cmd(url, self.created.get("code") or ""))
-
-    def _copy(self, text, msg):
-        if not text.strip():
-            toast("Chưa có mã đăng ký - bấm Tạo mã đăng ký trước", "err")
-            return
-        copy_text(text, msg)
+        self.cmd.setCursorPosition(0)  # lenh dai hon o: hien phan dau, khong phai phan duoi
 
     def _create(self):
         body = {"hours": self.expiry.currentData(), "uses": self.uses.value(), "server_url": self._url() or None}
@@ -196,7 +201,7 @@ class AddMachineDialog(QDialog):
             t = d.get("token") or {}
             self.code.setText(d.get("code") or "")
             self.code_note.setText(f"Mã #{t.get('id')} · dùng cho {t.get('max_uses')} máy · hết hạn "
-                                   f"{fmt.fmt_time(t.get('expires_at'))}. Mã chỉ hiện MỘT lần: đóng cửa sổ này là "
+                                   f"{fmt.fmt_date(t.get('expires_at'))}. Mã chỉ hiện MỘT lần: đóng cửa sổ này là "
                                    f"không xem lại được (cần thì tạo mã mới).")
             self._render()
             self._load_codes()
@@ -216,8 +221,9 @@ class AddMachineDialog(QDialog):
             act = ""
             if t.get("status") == "active":
                 act = button("Thu hồi", "x", "danger", on_click=lambda _c=False, t=t: self._revoke(t))
+                act.setProperty("compact", True)  # vua dong 38 px cua bang (nut thuong bi cat mat vien duoi)
             rows.append((t["id"], [(f"#{t['id']}", t.get("note")), f"{t.get('uses')}/{t.get('max_uses')}",
-                                   fmt.fmt_time(t.get("expires_at")), pill_cell(text, kind),
+                                   fmt.fmt_date(t.get("expires_at")), pill_cell(text, kind),
                                    t.get("created_by") or "–", act]))
         self.codes.fill(rows)
 
@@ -276,7 +282,9 @@ class SysinfoDialog(QDialog):
         self.v.addLayout(self.body, 1)
         foot = QHBoxLayout()
         foot.addStretch(1)
-        foot.addWidget(button("Đóng", on_click=self.accept))
+        close = button("Đóng", on_click=self.accept)
+        close.setDefault(True)
+        foot.addWidget(close)
         self.v.addLayout(foot)
         tasks.run(lambda: api.get(f"/api/ui/agents/{agent['id']}/sysinfo", timeout=30), self._ok,
                   lambda e: self.state.setText(f"✗ {e}"), owner=self)
@@ -305,12 +313,9 @@ class SysinfoDialog(QDialog):
             used = 100 * (total - free) / total if total else 0
             row = QHBoxLayout()
             row.addWidget(label(disk.get("drive"), "h3"))
-            pb = progress(used, "err" if used > 90 else None)
-            row.addWidget(pb, 1)
+            row.addWidget(progress(used, disk_kind(used)), 1)
             row.addWidget(label(f"còn {fmt.fmt_bytes(free)} / {fmt.fmt_bytes(total)}", "muted"))
-            w = QWidget()
-            w.setLayout(row)
-            self.body.addWidget(w)
+            self.body.addWidget(boxed(row))
         self.body.addStretch(1)
 
 
@@ -327,10 +332,7 @@ class AgentsPage(Page):
 
     def build(self):
         self.agents = []
-        self.split = QSplitter()
-        self.split.setChildrenCollapsible(False)
-        left = Card(None)
-        left.set_flush()
+        left = Card(None).set_flush()
         self.table = Table(["Máy", "Trạng thái", "Điều khiển", "Địa chỉ IP", "RPO", "Sao lưu gần nhất",
                             "Phiên bản", "Engine"], stretch=0, optional=(7, 6, 3, 2), min_stretch=170)
         self.table.itemSelectionChanged.connect(self._show_detail)
@@ -341,18 +343,9 @@ class AgentsPage(Page):
                                 button("Thêm máy", "plus", "primary", on_click=self.add_machine))
         left.add(self.empty)
         self.empty.hide()
-        self.split.addWidget(left)
-
-        self.detail = QFrame()
-        self.detail.setObjectName("card")
-        self.detail.setMinimumWidth(340)
-        self.detail.setMaximumWidth(440)
-        self.dl = QVBoxLayout(self.detail)
-        self.dl.setContentsMargins(18, 16, 18, 16)
-        self.split.addWidget(scroll(self.detail))
-        self.split.setStretchFactor(0, 1)
-        self.split.setSizes([900, 380])
-        self.lay.addWidget(self.split, 1)
+        split = ListDetail(left)
+        self.detail, self.dl = split.card, split.body
+        self.lay.addWidget(split, 1)
         self._render_detail(None)
 
     def open_with(self, select=None, add=False, **_):
@@ -468,8 +461,7 @@ class AgentsPage(Page):
             SysinfoDialog(self, self.api, a).exec()
 
     def browse(self, a):
-        from desktop.picker import RemoteFolderDialog
-        RemoteFolderDialog(self, self.api, a["id"], a["name"], "Duyệt thư mục", allow_files=True).exec()
+        RemoteFolderDialog(self, self.api, a["id"], a["name"], "Duyệt thư mục", allow_files=True, pick=False).exec()
 
     def rename(self, a):
         name = ask_text(self, "Đổi tên máy", f"Tên hiển thị cho máy {a['hostname']} (để trống = dùng tên máy):",

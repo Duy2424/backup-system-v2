@@ -1,5 +1,4 @@
 """Dang JSON tra ve cho app / web: job, ban sao luu, lich, may tram, nguoi dung, ma dang ky, su kien."""
-import json
 from datetime import datetime, timezone
 
 from shared import config, database
@@ -20,16 +19,9 @@ def ts(v):
         return s
 
 
-def _loads(v, default=None):
-    try:
-        return json.loads(v) if v else default
-    except (TypeError, ValueError):
-        return default
-
-
 def job_out(j, names=None):
     """names: {agent_id: ten hien thi} de app biet job chay / da chay tren may nao."""
-    p = _loads(j.get("params"), {}) or {}
+    p = database.load_json(j.get("params")) or {}
     names = names or {}
     params = {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
                                 "target_dir", "restore_system", "schedule_id", "dest", "copy_mode",
@@ -52,13 +44,13 @@ def backup_kind(filename):
 
 
 def backup_out(b):
-    ss = _loads(b.get("snapshot_summary"), {}) or {}
+    ss = database.load_json(b.get("snapshot_summary")) or {}
     ss = ss if isinstance(ss, dict) else {}  # ban ghi cu / hong: khong de 1 ban lam loi ca danh sach
     return {"id": b["id"], "filename": b["filename"], "size": b.get("size") or 0, "status": b["status"],
             "created_at": ts(b.get("created_at")), "backup_type": b.get("backup_type"),
             "components": ss.get("components") or [], "files": ss.get("total_files"),
-            "source_bytes": ss.get("total_size"), "paths": _loads(b.get("paths"), []) or [],
-            "stats": st if isinstance(st := _loads(b.get("stats"), {}) or {}, dict) else {},
+            "source_bytes": ss.get("total_size"), "paths": database.load_json(b.get("paths")) or [],
+            "stats": st if isinstance(st := database.load_json(b.get("stats")) or {}, dict) else {},
             "kind": backup_kind(b["filename"]),
             "copy": ss.get("copy"), "host": b.get("host"), "agent_id": b.get("agent_id")}
 
@@ -82,7 +74,7 @@ def agent_out(a, hub=None):
     except (TypeError, ValueError, KeyError):
         pass
     connected = bool(hub and hub.is_connected(a["id"]))
-    info = _loads(a.get("info"), {}) or {}
+    info = database.load_json(a.get("info")) or {}
     return {"id": a["id"], "hostname": a["hostname"], "name": database.agent_label(a),
             "display_name": a.get("display_name"), "ip": a.get("ip"), "version": a.get("version"),
             "platform": a.get("platform"), "last_seen": ts(a.get("last_seen")), "online": online or connected,
@@ -121,4 +113,5 @@ def agent_config_text(server_url, code, token=None):
 def event_out(e):
     return {"id": e["id"], "level": e["level"], "kind": e["kind"], "title": e["title"], "message": e.get("message") or "",
             "created_at": ts(e.get("created_at")), "ack": e.get("ack"), "ack_by": e.get("ack_by"),
-            "ack_at": ts(e.get("ack_at")), "telegram": bool(e.get("telegram_msg_id")), "data": _loads(e.get("data"), None)}
+            "ack_at": ts(e.get("ack_at")), "telegram": bool(e.get("telegram_msg_id")),
+            "data": database.load_json(e.get("data"))}

@@ -3,6 +3,7 @@ Khoi phuc ban .bkup: tai stream -> giai ma -> giai nen ra thu muc tam, kiem tra 
 
 Chi ghi file thieu/khac. Xoa file thua, khoi phuc ra thu muc khac, ap lai cau hinh he thong la tuy chon.
 """
+import errno
 import json
 import logging
 import os
@@ -15,8 +16,10 @@ import zstandard
 
 from shared import config
 from shared.encryption_utils import open_decrypt_stream
+from shared.fileops import copy_file, make_writable, retry_locked, set_attrs, under_any
+from shared.snapshot import (ExcludeMatcher, compare_snapshots, create_snapshot, long_path, path_key, real_name,
+                             strip_long)
 from shared.text import vn_int, vn_mb, vn_num
-from shared.snapshot import ExcludeMatcher, compare_snapshots, create_snapshot, long_path
 from agent import sql_registry, system_state
 from agent.remote_storage import RemoteStorageClient
 
@@ -24,6 +27,7 @@ log = logging.getLogger("agent.restore")
 
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 COPY_BUF = 1024 * 1024
+HIDDEN_ATTRS = 0x1 | 0x2 | 0x4  # READONLY HIDDEN SYSTEM
 
 
 class _CountingReader:
@@ -44,32 +48,37 @@ def _open_tar_stream(plain):
 
 
 def _safe_dest(root, name):
-    """Duong dan dich an toan (chan ../, duong dan tuyet doi, o dia)."""
+    """Duong dan dich an toan (chan ../, duong dan tuyet doi, o dia), dang \\\\?\\ de ten nhu "bao cao." giu nguyen."""
     parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
     if not parts or any(p == ".." or ":" in p for p in parts):
         return None
-    dest = os.path.normpath(os.path.join(root, *parts))
-    if os.path.commonpath([os.path.abspath(root), os.path.abspath(dest)]) != os.path.abspath(root):
-        return None
-    return dest
+    return os.path.join(long_path(root), *parts)
 
 
-def extract_stream(tar, dest_root, dest_for=None):
+def extract_stream(tar, dest_root, dest_for=None, errors=None):
     """Giai nen tuan tu (che do stream). Chi file thuong + thu muc. Tra ve (ok, bo_qua).
-    dest_for(name) -> duong dan dich (None = bo qua); mac dinh giai nen vao dest_root."""
+    dest_for(name) -> duong dan dich (None = bo qua); mac dinh giai nen vao dest_root.
+    errors (danh sach): file khong ghi duoc (dang mo, het quyen) thi ghi vao day va lam tiep; khong co thi nem loi."""
     ok = skipped = 0
     for m in tar:
-        dest = dest_for(m.name) if dest_for else _safe_dest(dest_root, m.name)
+        name = real_name(m.name)
+        dest = dest_for(name) if dest_for else _safe_dest(dest_root, name)
         if dest is None or not (m.isfile() or m.isdir()):
             skipped += 1
             continue
-        if m.isdir():
-            os.makedirs(long_path(dest), exist_ok=True)
+        try:
+            if m.isdir():
+                os.makedirs(long_path(dest), exist_ok=True)
+                continue
+            os.makedirs(long_path(os.path.dirname(dest)), exist_ok=True)
+            make_writable(dest)
+            with open(long_path(dest), "wb") as out:
+                shutil.copyfileobj(tar.extractfile(m), out, COPY_BUF)
+        except OSError as e:
+            if errors is None or e.errno == errno.ENOSPC:
+                raise
+            errors.append({"path": strip_long(dest), "error": str(e)})
             continue
-        os.makedirs(long_path(os.path.dirname(dest)), exist_ok=True)
-        src = tar.extractfile(m)
-        with open(long_path(dest), "wb") as out:
-            shutil.copyfileobj(src, out, COPY_BUF)
         try:
             os.utime(long_path(dest), (m.mtime, m.mtime))
         except OSError:
@@ -78,20 +87,39 @@ def extract_stream(tar, dest_root, dest_for=None):
     return ok, skipped
 
 
-def _place(src, dst, mtime=None):
+def _place(src, dst, info):
+    """Dua file da giai nen vao cho. Loi giua chung (dia day, dang mo) thi file dich con nguyen."""
     os.makedirs(long_path(os.path.dirname(dst)), exist_ok=True)
+    make_writable(dst)
     try:
-        os.replace(long_path(src), long_path(dst))  # cung o dia: doi ten, khong chep
-    except OSError:
-        shutil.copyfile(long_path(src), long_path(dst))
-    if mtime:
-        os.utime(long_path(dst), (mtime, mtime))
+        retry_locked(os.replace, long_path(src), long_path(dst))  # cung o dia: doi ten, khong chep
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        copy_file(src, dst, atomic=True)
+    if info.get("mtime"):
+        os.utime(long_path(dst), (info["mtime"], info["mtime"]))
+    set_attrs(dst, info.get("attrs"))
+
+
+def _extra_files(backup_snap, extra, current):
+    """Chon trong `extra` (rel co tren may, khong co trong ban sao luu) nhung file duoc xoa. Tra ve (rel duoc xoa, so
+    file giu lai, ly do khong xoa gi | None). File / thu muc luc sao luu khong doc duoc thi giu: .bkup khong co ban nao
+    cua chung. Ten chi khac chu hoa / thuong la cung mot file."""
+    skipped = backup_snap.get("skipped") or []
+    if backup_snap.get("skipped_total", 0) > len(skipped) or ("skipped_total" not in backup_snap and len(skipped) >= 500):
+        return [], len(extra), "không xoá file thừa vì lúc sao lưu có quá nhiều file không đọc được"
+    kept = {path_key(x["path"]) for x in skipped if x.get("path")}
+    known = {os.path.normcase(rel) for rel in backup_snap["files"]}
+    gone = [rel for rel in extra if os.path.normcase(rel) not in known and not under_any(current[rel]["abs_path"], kept)]
+    return gone, len(extra) - len(gone), None
 
 
 def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, delete_extra=False,
                     target_dir=None, restore_system=True):
     """
-    Tra ve {success, dry_run, compare_result, system_diffs, components, backup_date}.
+    Tra ve {success, dry_run, compare_result, system_diffs, components, backup_date}, kem errors + errors_count (file
+    khong ghi duoc), delete_errors, kept_unreadable, delete_skipped (xem _extra_files) neu co.
     progress_cb(percent, message) co the nem JobCancelled.
     """
     def progress(p, m):
@@ -103,6 +131,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
     work_dir = os.path.join(config.RESTORE_TEMP_DIR, f"restore_{datetime.now():%Y%m%d_%H%M%S_%f}")
     extract_dir = os.path.join(work_dir, "x")
     os.makedirs(extract_dir, exist_ok=True)
+    errors, notes = [], {}
     try:
         # ===== 1. Tai + giai ma + giai nen (stream) =====
         progress(2, f"Đang tải {backup_filename} ...")
@@ -130,27 +159,24 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
         try:
             plain = open_decrypt_stream(_CountingReader(resp.raw, on_bytes), user["encryption_key"])
             with _open_tar_stream(plain) as tar:
-                n_ok, n_skip = extract_stream(tar, extract_dir, dest_for)
+                n_ok, n_skip = extract_stream(tar, extract_dir, dest_for, errors if target_dir else None)
         finally:
             resp.close()
         progress(60, f"Giải nén và xác thực xong: {vn_int(n_ok)} mục" + (f", bỏ qua {n_skip}" if n_skip else ""))
 
         # ===== 2. Metadata =====
-        meta_dir = os.path.join(extract_dir, "_meta")
-        with open(os.path.join(meta_dir, "metadata.json"), encoding="utf-8") as f:
-            metadata = json.load(f)
+        def load_meta(name, required=False):
+            # doc dang byte: ten file trong danh muc co the chua nua ky tu UTF-16
+            p = os.path.join(extract_dir, "_meta", name)
+            if not required and not os.path.exists(p):
+                return None
+            with open(p, "rb") as f:
+                return json.load(f)
+
+        metadata = load_meta("metadata.json", required=True)
         components = metadata.get("components")
-        do_files = components is None or "files" in components
-        backup_state = {}
-        sys_path = os.path.join(meta_dir, "system_state.json")
-        if os.path.exists(sys_path):
-            with open(sys_path, encoding="utf-8") as f:
-                backup_state = json.load(f)
-        backup_snap = None
-        snap_path = os.path.join(meta_dir, "snapshot.json")
-        if do_files and os.path.exists(snap_path):
-            with open(snap_path, encoding="utf-8") as f:
-                backup_snap = json.load(f)
+        backup_state = load_meta("system_state.json") or {}
+        backup_snap = load_meta("snapshot.json") if components is None or "files" in components else None
 
         compare_result = {"missing": [], "extra": [], "modified": [], "same": [],
                           "summary": {"total_backup": 0, "total_current": 0, "to_add": 0,
@@ -159,9 +185,16 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
 
         # ===== 3a. Khoi phuc ra thu muc khac: du lieu da duoc ghi thang vao dich luc giai nen =====
         if target_dir and backup_snap is not None:
-            progress(65, f"Đã khôi phục {vn_int(len(backup_snap['files']))} file vào {target_dir}")
-            compare_result["summary"].update(total_backup=len(backup_snap["files"]),
-                                             to_add=len(backup_snap["files"]))
+            if not dry_run:
+                for rel in backup_snap.get("partial") or []:  # moi doc duoc mot phan luc sao luu: khong giao file hong
+                    dest = _safe_dest(target_dir, rel)
+                    if dest and os.path.isfile(long_path(dest)):
+                        os.remove(long_path(dest))
+                for rel, info in backup_snap["files"].items():
+                    set_attrs(_safe_dest(target_dir, rel) or target_dir, info.get("attrs", 0) & HIDDEN_ATTRS)
+            n_done = len(backup_snap["files"]) - len(errors)
+            progress(65, f"Đã khôi phục {vn_int(n_done)} file vào {target_dir}")
+            compare_result["summary"].update(total_backup=len(backup_snap["files"]), to_add=n_done)
             sys_diffs = []
         else:
             # ===== 3b. So sanh voi hien tai =====
@@ -173,6 +206,10 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                                                reference=backup_snap)
                 compare_result = compare_snapshots(backup_snap, current_snap)
                 s = compare_result["summary"]
+                if delete_extra:
+                    gone, n_kept, why = _extra_files(backup_snap, compare_result["extra"], current_snap["files"])
+                    compare_result["extra"], s["to_delete"] = gone, len(gone)
+                    notes = {"delete_skipped": why} if why else {"kept_unreadable": n_kept}
                 progress(72, f"So sánh: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
                              f"thừa {s['to_delete']}, giữ nguyên {s['unchanged']}")
             sys_diffs = []
@@ -198,34 +235,41 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                         for rel in compare_result["extra"]:
                             p = current_snap["files"][rel]["abs_path"]
                             try:
+                                make_writable(p)
                                 os.remove(long_path(p))
                             except OSError as e:
                                 log.warning("Không xoá được %s: %s", p, e)
+                                notes.setdefault("delete_errors", []).append({"path": p, "error": str(e)})
                     todo = compare_result["modified"] + compare_result["missing"]
                     progress(85, f"Ghi {vn_int(len(todo))} file")
                     for rel in todo:
                         info = backup_snap["files"][rel]
-                        src = os.path.join(data_dir, rel)
-                        if not os.path.exists(long_path(src)) or not info.get("abs_path"):
-                            log.warning("Thiếu dữ liệu cho %s trong bản sao lưu", rel)
-                            continue
+                        src = _safe_dest(data_dir, rel)
                         try:
-                            _place(src, info["abs_path"], info.get("mtime"))
+                            if not info.get("abs_path") or not src or not os.path.exists(src):
+                                raise OSError("bản sao lưu không có dữ liệu của file này")
+                            _place(src, info["abs_path"], info)
                         except OSError as e:
-                            log.warning("Không ghi được %s: %s", info["abs_path"], e)
+                            if e.errno == errno.ENOSPC:
+                                raise
+                            log.warning("Không ghi được %s: %s", info.get("abs_path") or rel, e)
+                            errors.append({"path": info.get("abs_path") or rel, "error": str(e)})
 
         secs = time.perf_counter() - t0
         if dry_run:
             progress(100, "Chạy thử xong (không thay đổi gì)")
         else:
-            # Bao 100% truoc khi doi mang: doi IP/firewall co the cat ket noi toi server.
-            progress(100, f"Khôi phục xong trong {vn_num(secs)} giây" +
+            # Bao 100% truoc khi doi mang: doi IP/firewall co the cat ket noi toi server. Co file loi thi chua bao xong:
+            # agent se bao that bai kem ten file.
+            progress(99 if errors else 100, f"Khôi phục xong trong {vn_num(secs)} giây" +
                      (", đang áp dụng cấu hình hệ thống..." if backup_state and restore_system and not target_dir else ""))
             if backup_state and restore_system and not target_dir:
                 system_state.restore_system_state(backup_state)
 
-        return {"success": True, "dry_run": dry_run, "compare_result": compare_result,
+        if errors:
+            notes.update(errors=errors[:200], errors_count=len(errors))
+        return {"success": not errors, "dry_run": dry_run, "compare_result": compare_result,
                 "system_diffs": sys_diffs, "components": components,
-                "backup_date": metadata.get("created_at")}
+                "backup_date": metadata.get("created_at"), **notes}
     finally:
         shutil.rmtree(long_path(work_dir), ignore_errors=True)

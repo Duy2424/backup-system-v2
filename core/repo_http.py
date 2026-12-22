@@ -54,7 +54,6 @@ class HttpRepo(Backend):
         elif verify is not None:
             self.s.verify = verify
         self.bytes_sent = 0
-        self.bytes_received = 0
 
     def describe(self):
         return self.base
@@ -84,11 +83,11 @@ class HttpRepo(Backend):
                 r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
             except requests.exceptions.SSLError as e:
                 raise RepoError(f"Lỗi TLS/mTLS với {self.base}: {e}") from None
-            except (requests.ConnectionError, requests.Timeout) as e:
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError,
+                    requests.exceptions.ContentDecodingError) as e:  # ca khi dut luc dang nhan do
                 last = f"mất kết nối: {e.__class__.__name__}"
             else:
                 if r.status_code in ok:
-                    self.bytes_received += len(r.content)
                     return r
                 if r.status_code not in RETRY_STATUS:
                     raise self._error(r)

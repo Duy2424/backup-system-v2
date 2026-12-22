@@ -15,6 +15,14 @@ SCHEMA_VERSION = 8
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
+def load_json(v):
+    """Doc 1 cot / cai dat JSON: trong hoac hong (ban ghi cu) -> None."""
+    try:
+        return json.loads(v) if v else None
+    except (TypeError, ValueError):
+        return None
+
+
 def now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -601,6 +609,8 @@ def backup_stats(user_id):
 _JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "started_at", "cancel_requested", "result",
              "agent_id", "claimed_by"}
 ACTIVE = ("pending", "running")
+FINISHED = ("completed", "failed", "cancelled")
+LOST_CONTACT = "Mất liên lạc với máy đang chạy tác vụ"  # server tu danh dau (fail_stale_jobs), khong phai may bao
 # Ham goi lai khi co job moi (server dung de danh thuc agent dang cho long-poll -> nhan viec ngay)
 job_listeners = []
 
@@ -666,6 +676,47 @@ def claim_next_job(user_id, agent_id=None):
         return job
 
 
+def requeue_lost_jobs(user_id, agent_id):
+    """May dang hoi viec tiep = dang ranh. Job da giao cho no ma no chua tung goi server ve job do (message con NULL, xem
+    agent_api._agent_job) thi cau tra loi da mat tren duong -> cho giao lai (job da bi yeu cau huy: huy luon).
+    Tra ve id cac job do."""
+    lost = "user_id=? AND status='running' AND claimed_by=? AND message IS NULL"
+    with get_db() as conn:
+        ids = [r["id"] for r in conn.execute(f"SELECT id FROM jobs WHERE {lost}", (user_id, agent_id))]
+        if ids:
+            t = now_iso()
+            conn.execute(f"UPDATE jobs SET status='cancelled', message='Đã huỷ', completed_at=?, updated_at=? "
+                         f"WHERE {lost} AND cancel_requested=1", (t, t, user_id, agent_id))
+            conn.execute(f"UPDATE jobs SET status='pending', started_at=NULL, claimed_by=NULL, updated_at=? WHERE {lost}",
+                         (t, user_id, agent_id))
+        return ids
+
+
+def report_job(job_id, status=None, completed=False, **fields):
+    """May dang chay job bao tien do / ket qua. Doc va ghi trong CUNG 1 giao dich: bao tien do toi cham (server ban)
+    khong ghi de len ket qua cuoi. Job da ket thuc chi con doi duoc trang thai khi:
+      - "xong" -> "that bai": bao xong som roi moi loi (doi IP / ap profile mang co the cat ket noi nen bao xong truoc)
+      - server tuong mat lien lac (LOST_CONTACT) nhung may van chay: tin may.
+    Tra ve (job sau khi ghi, True neu job vua ket thuc o lan bao nay)."""
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        j = _one(conn, "SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not j:
+            return None, False
+        final, lost = status in FINISHED, j["status"] == "failed" and j["message"] == LOST_CONTACT
+        if j["status"] in FINISHED and not (final or lost):
+            return j, False
+        upd = dict(fields, updated_at=now_iso())
+        live = lost or j["status"] in ACTIVE
+        if live:
+            upd["status"] = status or "running"
+            upd["completed_at"] = now_iso() if completed else None
+        elif (j["status"], status) == ("completed", "failed"):
+            upd["status"] = status
+        conn.execute(f"UPDATE jobs SET {', '.join(f'{k}=?' for k in upd)} WHERE id=?", (*upd.values(), job_id))
+        return dict(j, **upd), final and "status" in upd
+
+
 def update_job(job_id, **kwargs):
     bad = set(kwargs) - _JOB_COLS
     if bad:
@@ -721,18 +772,19 @@ def list_active_jobs(user_id):
             "SELECT * FROM jobs WHERE user_id=? AND status IN ('pending','running') ORDER BY id", (user_id,))]
 
 
-def fail_running_jobs(user_id, message, agent_id=None):
-    """Agent khoi dong lai -> cac job 'running' cu CUA CHINH MAY DO khong con ai xu ly.
-    Khong dung toi job dang chay tren may khac cung tai khoan."""
+def fail_running_jobs(agent_id, message):
+    """Agent khoi dong lai -> cac job 'running' cu CUA CHINH MAY DO khong con ai xu ly: that bai (nguoi dung da bam huy:
+    coi nhu huy xong). Khong dung toi job dang chay tren may khac cung tai khoan. Tra ve cac job vua dong."""
+    out, t = [], now_iso()
     with get_db() as conn:
-        if agent_id is None:
-            conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? "
-                         "WHERE user_id=? AND status='running' AND claimed_by IS NULL",
-                         (message, now_iso(), now_iso(), user_id))
-        else:
-            conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? "
-                         "WHERE user_id=? AND status='running' AND claimed_by=?",
-                         (message, now_iso(), now_iso(), user_id, agent_id))
+        for r in conn.execute("SELECT id, cancel_requested FROM jobs WHERE status='running' AND claimed_by=?",
+                              (agent_id,)).fetchall():
+            status, msg = ("cancelled", "Đã huỷ") if r["cancel_requested"] else ("failed", message)
+            cur = conn.execute("UPDATE jobs SET status=?, message=?, completed_at=?, updated_at=? "
+                               "WHERE id=? AND status='running'", (status, msg, t, t, r["id"]))
+            if cur.rowcount:
+                out.append(_one(conn, "SELECT * FROM jobs WHERE id=?", (r["id"],)))
+    return out
 
 
 def fail_stale_jobs(job_idle_seconds=900, agent_gone_seconds=120):
@@ -751,9 +803,10 @@ def fail_stale_jobs(job_idle_seconds=900, agent_gone_seconds=120):
                 except (TypeError, ValueError):
                     return float("inf")
             if age(r["updated_at"]) > job_idle_seconds and age(r["agent_seen"]) > agent_gone_seconds:
-                conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? WHERE id=?",
-                             ("Mất liên lạc với máy đang chạy tác vụ", now_iso(), now_iso(), r["id"]))
-                out.append(r["id"])
+                cur = conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? "
+                                   "WHERE id=? AND status='running'", (LOST_CONTACT, now_iso(), now_iso(), r["id"]))
+                if cur.rowcount:  # may vua kip bao xong giua lan doc tren va lenh nay thi thoi
+                    out.append(r["id"])
     return out
 
 

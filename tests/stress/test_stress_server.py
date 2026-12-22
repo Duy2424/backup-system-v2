@@ -17,7 +17,8 @@ from tests.agent_helpers import enroll, make_code
 
 FUZZ_VALUES = [None, True, False, 0, -1, 1, 2 ** 31, 2 ** 63, 1e308, float("nan"), "", " ", "x" * 5000, "../../etc",
                "C:\\Windows\\System32", "<script>alert(1)</script>", "' OR 1=1 --", "\x00", "😀", [], [1, "a", None],
-               {}, {"a": {"b": [None]}}, "2026-13-45T99:99:99", "-1", "0", "1", "latest", "v2-" + "0" * 64]
+               {}, {"a": {"b": [None]}}, "2026-13-45T99:99:99", "-1", "0", "1", "latest", "v2-" + "0" * 64,
+               "\ud800x", "²", 10 ** 30]
 
 
 def _fuzz_value(rng, depth=0):
@@ -88,13 +89,13 @@ def test_fuzz_every_route_never_500(offline, rng):
             continue
         for method in methods:
             for _ in range(25):
-                path = re.sub(r"<(?:int:)?(\w+)>", lambda m: str(rng.choice([1, 2, 0, 999999, aid])), rule)
+                path = re.sub(r"<(?:int:)?(\w+)>", lambda m: str(rng.choice([1, 2, 0, 999999, 2 ** 63, 10 ** 30, aid])), rule)
                 path = re.sub(r"<path:\w+>", lambda m: rng.choice(["health", "packs/zz", "../../x", "keys"]), path)
                 path = re.sub(r"<[^>]+>", lambda m: rng.choice(["x", "a" * 300, "..", "%2e%2e"]), path)
                 who = rng.choice(["ui", "agent", "anon"])
                 sess = ui if who == "ui" else raw
                 headers = agent_h if who == "agent" else {}
-                kw = {"params": {k: str(_fuzz_value(rng))[:200] for k in rng.sample(
+                kw = {"params": {k: str(_fuzz_value(rng))[:200].encode("utf-8", "replace") for k in rng.sample(
                     ["limit", "path", "q", "offset", "agent_id", "wait", "refresh", "startup", "rpc"], rng.randrange(4))}}
                 if method in ("POST", "PUT", "DELETE"):
                     body = _fuzz_value(rng)
@@ -128,14 +129,15 @@ _ADAPTER = {"name": "Ethernet0", "ip": "192.168.1.10", "mask": "255.255.255.0", 
             "dns": ["8.8.8.8"], "dhcp": False}
 VALID = {
     "components": ["files"], "paths": ["C:\\Data"], "name": "pc-01", "status": "running", "message": "x",
-    "job_type": "backup", "engine": "v2", "adapters": [_ADAPTER], "version": "7.1", "stats": {"files": 1},
+    "job_type": "backup", "engine": "v2", "adapters": [_ADAPTER], "version": "7.1", "stats": {"files": 1, "seconds": 0.5},
     "state": {"components": ["ipv4"], "adapters": [{"name": "Ethernet0", "ipv4": {"ip": "10.0.0.2"}}]},
     "role": "user", "mode": "manual", "include": ["Data/a.txt"], "host": "192.168.88.1", "description": "x",
     "workers": 2, "snapshot_summary": {"total_files": 1}, "size": 10, "prefix": "kho", "password": "Passw0rd-long",
     "routes": [{"destination": "10.0.0.0", "mask": "255.0.0.0", "gateway": "192.168.1.1", "metric": 5}],
     "items": [], "ip": "10.0.0.2", "identity": "R1", "gateway": "10.0.0.1", "dry_run": True, "dest": "E:\\Backup",
-    "copy": {"items": [{"source": "C:\\a", "files": 1}], "files": 1, "bytes": 2, "dest": "E:\\B", "mode": "replace",
-             "skipped": []},
+    "copy": {"items": [{"source": "C:\\a", "target": "E:\\B\\a", "kind": "folder", "replaced": True, "files": 1, "bytes": 2,
+                        "skipped": ["x.txt"], "skipped_more": False}],
+             "files": 1, "bytes": 2, "dest": "E:\\B", "mode": "replace", "skipped": []},
     "username": "user_fuzz", "target_dir": "C:\\Restore", "secret_key": "s", "router": {}, "progress": 50,
     "info": {"identity": "R1"}, "mask": "255.255.255.0", "interval_hours": 24, "enabled": True, "dns": ["8.8.8.8"],
     "dhcp": False, "day_of_week": 1, "copy_mode": "replace", "chat_id": "123456", "uses": 2, "hours": 24,
@@ -148,8 +150,17 @@ VALID = {
     "filename": "v2-" + "0" * 64, "note": "x", "public_url": "http://127.0.0.1:5000", "level": "warn",
     "title": "x", "kind": "backup", "verdict": "su_co", "agent_uid": "fuzz-uid", "hostname": "pc-01",
 }
-WRONG = [None, 0, -1, 1.5, True, "", "x", [], [1], [None], [[]], [{}], {}, {"a": 1}, {"a": [1]}, 2 ** 63, "nan",
+WRONG = [None, 0, -1, 1.5, True, "", "x", [], [1], [None], [[]], [{}], {}, {"a": 1}, {"a": [1]}, 2 ** 63, "nan", "\ud800x",
          ["x" * 5000], {"name": {}}, [{"name": 1, "ip": [], "dns": 5}]]
+
+
+def _spoil(rng, v):
+    """A copy of `v` where some fields, at any depth, have the wrong type."""
+    if rng.random() < 0.15:
+        return rng.choice(WRONG)
+    if isinstance(v, dict):
+        return {k: _spoil(rng, x) for k, x in v.items()}
+    return [_spoil(rng, x) for x in v] if isinstance(v, list) else v
 
 
 def _fixtures(env, aid, victim_aid):
@@ -159,12 +170,6 @@ def _fixtures(env, aid, victim_aid):
     database.update_backup(bk, status="completed", agent_id=aid)
     rid = netstore.create_router(uid, {"name": "R1", "host": "192.168.88.1", "port": 22, "username": "admin",
                                        "password": "x"}, env.app.config["SECRET_KEY"])
-    jobs = {}
-    for jt, params in (("backup", {"components": ["files"]}), ("net_capture", {"name": "P-cap"}),
-                       ("router_backup", {"router_id": rid}), ("router_test", {"router_id": rid})):
-        jid = database.create_job(uid, jt, params, agent_id=aid)
-        database.update_job(jid, status="running", claimed_by=aid)
-        jobs[jt] = jid
     failed = database.create_job(uid, "backup", {"components": ["files"], "paths": ["C:\\x"]}, agent_id=aid)
     database.update_job(failed, status="failed", message="CỔNG CHẶN BẤT THƯỜNG")
     pid = netstore.save_profile(uid, "P1", VALID["state"], "manual")
@@ -173,18 +178,22 @@ def _fixtures(env, aid, victim_aid):
         "eid": database.add_event("backup", "x", "", "info", uid)["id"],
         "sid": scheduler.create_schedule(uid, "S1", "daily", 24, "02:00", 0, ["C:\\x"], ["files"]),
         "pid": pid, "rid": rid, "bid": netstore.save_router_backup(uid, rid, {"rsc": "/x", "info": {}}),
-        "uid": database.create_user("victim_fuzz", "victim-pass-123", "user"), "jobs": jobs, "failed_job": failed,
+        "uid": database.create_user("victim_fuzz", "victim-pass-123", "user"), "failed_job": failed, "agent": aid,
+        "owner": uid,
     }
 
 
 def _job_for(rule, fx):
+    """A job this route accepts. A fresh one for every agent report: a second report of the same job stops at the
+    "already recorded" check and never reaches the validators."""
     if rule.startswith("/api/ui/jobs/"):
         return fx["failed_job"]
-    for suffix, jt in (("/backup_done", "backup"), ("/net_profile", "net_capture"), ("/router_done", "router_backup"),
-                       ("/router_info", "router_test")):
-        if rule.endswith(suffix):
-            return fx["jobs"][jt]
-    return fx["jobs"]["backup"]
+    jt = next((jt for suffix, jt in (("/net_profile", "net_capture"), ("/router_done", "router_backup"),
+                                     ("/router_info", "router_test")) if rule.endswith(suffix)), "backup")
+    params = {"backup": {"components": ["files"]}, "net_capture": {"name": "P-cap"}}.get(jt, {"router_id": fx["rid"]})
+    jid = database.create_job(fx["owner"], jt, params, agent_id=fx["agent"])
+    database.update_job(jid, status="running", claimed_by=fx["agent"])
+    return jid
 
 
 def test_fuzz_structured_bodies_reach_deep_validators(offline, rng):
@@ -202,10 +211,14 @@ def test_fuzz_structured_bodies_reach_deep_validators(offline, rng):
     errors, count = [], 0
     for rule, method in rules:
         for _ in range(60):
-            path = rule.replace("<int:job_id>", str(_job_for(rule, fx)))
+            path = rule.replace("<int:job_id>", str(_job_for(rule, fx))) if "<int:job_id>" in rule else rule
             path = re.sub(r"<int:(\w+)>", lambda m: str(fx.get(m.group(1), 1)), path)
             path = re.sub(r"<(?:path:)?\w+>", lambda m: rng.choice(["x", uuid.uuid4().hex, "v2-" + "0" * 64]), path)
-            body = {k: (v if rng.random() < 0.8 else rng.choice(WRONG)) for k, v in VALID.items()}
+            body = {k: _spoil(rng, v) for k, v in VALID.items()}
+            if body["engine"] == "v2":
+                body.update(engine=rng.choice(["v2", "copy"]))
+            if body["filename"] == VALID["filename"]:
+                body.update(filename="v2-" + uuid.uuid4().hex * 2)
             for k in rng.sample(sorted(body), rng.randrange(3)):
                 del body[k]  # missing fields too
             agent_side = rule.startswith(("/api/jobs/", "/api/agent/", "/api/storage/", "/api/kho"))

@@ -90,6 +90,7 @@ def test_removed_machine_does_not_leave_its_job_running(env):
     got = set()
     for _ in range(2):
         got.add(s.get(f"{env.url}/api/jobs/poll", params={"wait": 0}, timeout=10).json()["job"]["id"])
+        s.post(f"{env.url}/api/jobs/{max(got)}/update", json={"message": "đang chạy"}, timeout=10)
     assert got == {jid, any_jid}
     ui = _login(env.url)
     assert ui.delete(f"{env.url}/api/ui/agents/{aid}", timeout=10).ok
@@ -536,7 +537,7 @@ def test_app_left_running_does_not_pile_up_widgets(env, qt):
     for i in range(4):
         enroll(env.url, env.admin, f"SOAK-{i}")
     for i in range(40):
-        bid = database.create_backup_record(uid, f"v2-{i:064x}", ["D:\Data"], "selected")
+        bid = database.create_backup_record(uid, f"v2-{i:064x}", ["D:\\Data"], "selected")
         database.update_backup(bid, status="completed" if i % 3 else "failed", host="SOAK-0")
         jid = database.create_job(uid, "backup", {"components": ["files"], "n": i})
         database.update_job(jid, status="completed" if i % 4 else "failed", backup_id=bid, message=f"#{i}")

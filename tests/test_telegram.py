@@ -158,6 +158,7 @@ def test_rpo_monitor_alerts_on_color_change(fake_tg, env):
     mon.tick()  # chua co ban nao -> do
     evs = database.list_events(uid, 5)
     assert len(evs) == 1 and evs[0]["kind"] == "rpo" and evs[0]["level"] == "err" and "RPO ĐỎ" in evs[0]["title"]
+    assert "chưa có bản sao lưu nào" in evs[0]["title"]  # tai khoan moi: khong phai "quá hạn"
     mon.tick()  # khong doi -> khong bao lai
     assert len(database.list_events(uid, 5)) == 1
     v2_backup(uid, "PC", hours_ago=1)

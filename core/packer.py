@@ -49,7 +49,6 @@ class PackWriter:
         self._parts = [HEADER]
         self._entries = []
         self._offset = len(HEADER)
-        self.raw_bytes = 0
 
     def __len__(self):
         return len(self._entries)
@@ -67,7 +66,6 @@ class PackWriter:
         self._entries.append(IndexEntry(cid, self._offset, len(blob), raw_length))
         self._parts.append(blob)
         self._offset += len(blob)
-        self.raw_bytes += raw_length
 
     def finish(self):
         """Tra ve (pack_id_hex, bytes, entries)."""

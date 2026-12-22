@@ -256,14 +256,16 @@ def test_agent_browse_caches_listing_and_uses_own_repo(tmp_path, monkeypatch):
     class Cfg:
         V2_PASSWORD_FILE, V2_REPO, V2_LIMIT_SCHEDULE = str(tmp_path / "pw.txt"), str(tmp_path / "kho"), ""
     eng = V2Engine(Cfg)
-    loads = []
+    loads, opens = [], []
+    real_open = eng._open
+    monkeypatch.setattr(eng, "_open", lambda: (opens.append(1), real_open())[1])
     real = type(repo).index
     monkeypatch.setattr(type(repo), "index", lambda self, s: (loads.append(s), real(self, s))[1])
     r1 = eng.browse({"filename": "v2-" + sid, "path": "DuLieu"})
     r2 = eng.browse({"filename": "v2-" + sid, "path": "DuLieu/KeToan", "limit": 99999})
     assert loads == [sid] and r2["limit"] == 2000  # lan 2 khong giai ma lai snapshot
     assert [e["name"] for e in r1["entries"]] == ["KeToan", "NhanSu", "Trong"]
-    assert eng._browse_repo is not None and eng._repo is None  # job chua mo kho: duyet khong dung chung
+    assert len(opens) == 1 and eng.repo() is not eng._browse_repo  # job mo kho rieng: duyet khong dung chung
     assert eng.browse({"filename": "v2-" + sid, "path": "x"})["error"] == "not_found"
     with pytest.raises(ValueError):
         eng.browse({"filename": "backup_cu.bkup"})

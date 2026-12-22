@@ -179,6 +179,32 @@ def test_rebuild_repo_from_cloud_checks_sha256(s3):
         cloud.start_restore(SECRET, str(s3.kho / "con"))
 
 
+def test_damaged_local_pack_is_not_pushed(s3):
+    """Pack hong tren dia ma day len cloud co khoa thi ban hong nam do toi het han giu, khong sua duoc: phai chan va noi
+    ro file nao; snapshot (danh muc) cung khong duoc len khi con thieu pack."""
+    cloud.create_bucket(SECRET)
+    pack = next(p for p in (s3.kho / "packs").rglob("*") if p.is_file())
+    pack.chmod(0o600)
+    data = bytearray(pack.read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    pack.write_bytes(data)
+    r = cloud.sync(SECRET)
+    assert r["status"] == "error" and any(pack.name in e and "hỏng" in e for e in r["errors"]), r
+    assert not any(pack.name in k or "/snapshots/" in k for k in _keys(s3.cli))
+
+
+def test_rebuild_refuses_a_folder_that_holds_another_repo(s3):
+    """Chon nham thu muc dang chua kho khac: khong duoc tron pack cua 2 kho (khac khoa, khong doc duoc nua)."""
+    cloud.create_bucket(SECRET)
+    assert cloud.sync(SECRET)["status"] == "ok"
+    other = s3.tmp / "kho-khac"
+    new_repo(other)
+    before = file_hashes(other)
+    r = cloud.restore(SECRET, str(other))
+    assert r["status"] == "error" and "kho KHÁC" in r["message"], r
+    assert file_hashes(other) == before
+
+
 def test_daily_schedule_runs_once_per_day(s3, monkeypatch):
     cloud.create_bucket(SECRET)
     started = []
