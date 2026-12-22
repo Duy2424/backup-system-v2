@@ -14,6 +14,8 @@ import requests
 
 from shared import config, database
 from tests.agent_helpers import enroll, make_code
+from tests.core_helpers import new_repo
+from tests.stress._util import KhoServer, spoil
 
 FUZZ_VALUES = [None, True, False, 0, -1, 1, 2 ** 31, 2 ** 63, 1e308, float("nan"), "", " ", "x" * 5000, "../../etc",
                "C:\\Windows\\System32", "<script>alert(1)</script>", "' OR 1=1 --", "\x00", "😀", [], [1, "a", None],
@@ -32,14 +34,17 @@ def _fuzz_value(rng, depth=0):
 
 
 @pytest.fixture()
-def offline(env, monkeypatch):
-    """No outbound calls while fuzzing: Telegram, S3 and the kho proxy are stubbed / pointed at a dead port."""
+def offline(env, tmp_path, monkeypatch):
+    """No outbound calls while fuzzing: Telegram and S3 are stubbed, the kho is a real one in the temp folder."""
     from server import cloud, notify
     monkeypatch.setattr(notify, "telegram", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test")))
     monkeypatch.setattr(cloud, "_client", lambda *a, **k: (_ for _ in ()).throw(cloud.CloudError("offline test")))
-    monkeypatch.setattr(config, "KHO_URL", "http://127.0.0.1:9")
+    new_repo(tmp_path / "fuzz-kho")
+    kho = KhoServer(tmp_path / "fuzz-kho")
+    monkeypatch.setattr(config, "KHO_URL", kho.url)
     monkeypatch.setattr(config, "KHO_DIR", "")
-    return env
+    yield env
+    kho.close()
 
 
 class ServerExceptions:
@@ -90,7 +95,7 @@ def test_fuzz_every_route_never_500(offline, rng):
         for method in methods:
             for _ in range(25):
                 path = re.sub(r"<(?:int:)?(\w+)>", lambda m: str(rng.choice([1, 2, 0, 999999, 2 ** 63, 10 ** 30, aid])), rule)
-                path = re.sub(r"<path:\w+>", lambda m: rng.choice(["health", "packs/zz", "../../x", "keys"]), path)
+                path = re.sub(r"<path:\w+>", lambda m: _kho_path(rng), path)
                 path = re.sub(r"<[^>]+>", lambda m: rng.choice(["x", "a" * 300, "..", "%2e%2e"]), path)
                 who = rng.choice(["ui", "agent", "anon"])
                 sess = ui if who == "ui" else raw
@@ -105,7 +110,7 @@ def test_fuzz_every_route_never_500(offline, rng):
                     else:
                         kw["data"] = json.dumps(body, allow_nan=True)
                         headers = {**headers, "Content-Type": "application/json"}
-                if "wait" in kw["params"]:
+                if "wait" in kw["params"] or rule == "/api/agent/rpc":  # this one waits 20 s by default
                     kw["params"]["wait"] = "0"
                 try:
                     r = sess.request(method, env.url + path, headers=headers, timeout=30, **kw)
@@ -117,6 +122,8 @@ def test_fuzz_every_route_never_500(offline, rng):
                     errors.append(f"{method} {path} ({who}) -> {r.status_code}: {r.text[:200]}")
             if ui.get(f"{env.url}/api/ui/session", timeout=10).status_code == 401:
                 ui = _login(env.url)  # a fuzzed call deleted / changed the session: keep going
+            if raw.get(f"{env.url}/api/storage/backups", headers=agent_h, timeout=10).status_code != 200:
+                agent_h, aid = enroll(env.url, env.admin, "fuzz-pc")  # ... or removed / locked the machine
     exc.close()
     assert requests.get(f"{env.url}/api/ping", timeout=10).ok
     assert not errors and not exc.items, (f"{len(errors)}/{count} requests failed:\n" + exc.report() + "\n"
@@ -147,20 +154,15 @@ VALID = {
     "map": {"Ethernet0": "Ethernet1"}, "lock_mode": "NONE", "full": False, "force": False, "delete_extra": False,
     "endpoint": "http://127.0.0.1:9", "destination": "10.0.0.0", "completed": False, "bucket": "kho-fuzz",
     "access_key": "AKIA", "restore_system": False, "binary_b64": "AAAA", "result": {"ok": True}, "error": None,
-    "filename": "v2-" + "0" * 64, "note": "x", "public_url": "http://127.0.0.1:5000", "level": "warn",
+    "filename": "v2-" + "0" * 64, "ids": ["0" * 64], "note": "x", "public_url": "http://127.0.0.1:5000", "level": "warn",
     "title": "x", "kind": "backup", "verdict": "su_co", "agent_uid": "fuzz-uid", "hostname": "pc-01",
 }
-WRONG = [None, 0, -1, 1.5, True, "", "x", [], [1], [None], [[]], [{}], {}, {"a": 1}, {"a": [1]}, 2 ** 63, "nan", "\ud800x",
-         ["x" * 5000], {"name": {}}, [{"name": 1, "ip": [], "dns": 5}]]
 
 
-def _spoil(rng, v):
-    """A copy of `v` where some fields, at any depth, have the wrong type."""
-    if rng.random() < 0.15:
-        return rng.choice(WRONG)
-    if isinstance(v, dict):
-        return {k: _spoil(rng, x) for k, x in v.items()}
-    return [_spoil(rng, x) for x in v] if isinstance(v, list) else v
+def _kho_path(rng):
+    h = f"{rng.getrandbits(256):064x}"
+    return rng.choice(["health", "stats", "config", "keys", "packs", "snapshots", "chunks/missing", "chunks/locate",
+                       f"packs/{h}", f"snapshots/{h}", f"keys/{h}", "packs/zz", "../../x"])
 
 
 def _fixtures(env, aid, victim_aid):
@@ -213,8 +215,9 @@ def test_fuzz_structured_bodies_reach_deep_validators(offline, rng):
         for _ in range(60):
             path = rule.replace("<int:job_id>", str(_job_for(rule, fx))) if "<int:job_id>" in rule else rule
             path = re.sub(r"<int:(\w+)>", lambda m: str(fx.get(m.group(1), 1)), path)
-            path = re.sub(r"<(?:path:)?\w+>", lambda m: rng.choice(["x", uuid.uuid4().hex, "v2-" + "0" * 64]), path)
-            body = {k: _spoil(rng, v) for k, v in VALID.items()}
+            path = re.sub(r"<path:\w+>", lambda m: _kho_path(rng), path)
+            path = re.sub(r"<\w+>", lambda m: rng.choice(["x", "x.bkup", "x.bkup%0A", uuid.uuid4().hex, "v2-" + "0" * 64]), path)
+            body = {k: spoil(rng, v) for k, v in VALID.items()}
             if body["engine"] == "v2":
                 body.update(engine=rng.choice(["v2", "copy"]))
             if body["filename"] == VALID["filename"]:

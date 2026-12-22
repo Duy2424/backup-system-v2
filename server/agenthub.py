@@ -17,7 +17,19 @@ import threading
 import time
 from contextlib import contextmanager
 
-RPC_METHODS = ("fs.quick", "fs.list", "sysinfo", "ping", "v2.ls")
+_NUM = (int, float)
+_FILE = {"name*": str, "path*": str, "size": int, "mtime": str}
+# yeu cau -> khung cua cau tra loi: cac truong app dung toi (xem _fits)
+RPC_METHODS = {
+    "ping": {},
+    "fs.quick": {"quick_picks": [{"name": str, "path": str, "icon": str}]},
+    "fs.list": {"error": str, "current": str, "parent": str, "folders": [_FILE], "files": [_FILE], "more_files": int},
+    "v2.ls": {"error": str, "message": str, "total": int,
+              "entries": [{**_FILE, "type": str, "files": int, "source": str}]},
+    "sysinfo": {**dict.fromkeys(("hostname", "os", "machine", "agent_version", "python", "engine", "server_url", "v2_repo",
+                                 "time"), str), "cpu_count": int, "uptime_seconds": _NUM, "ips": [str],
+                "memory": {"total": int, "free": int, "load": int}, "disks": [{"drive*": str, "total": int, "free": int}]},
+}
 
 
 class AgentUnavailable(RuntimeError):
@@ -26,6 +38,17 @@ class AgentUnavailable(RuntimeError):
 
 class RpcTimeout(RuntimeError):
     pass
+
+
+def _fits(v, spec):
+    """`v` dung khung `spec`: kieu | [khung cua moi phan tu] | {truong: khung}. Truong vang hoac null thi bo qua, tru
+    truong co dau * o cuoi. Agent loi / khac phien ban / bi chiem gui gi cung duoc, con app tin cac truong nay."""
+    if isinstance(spec, dict):
+        return isinstance(v, dict) and all(_fits(v.get(k.rstrip("*")), s) for k, s in spec.items()
+                                           if k[-1] == "*" or v.get(k) is not None)
+    if isinstance(spec, list):
+        return isinstance(v, list) and all(_fits(x, spec[0]) for x in v)
+    return isinstance(v, spec) and (not isinstance(v, int) or abs(v) < 2 ** 63)
 
 
 # --- danh thuc co dia chi
@@ -148,6 +171,8 @@ class AgentHub:
                 raise RpcTimeout(f"Máy không trả lời sau {timeout:.0f} giây")
             if c.error:
                 raise RuntimeError(c.error)
+            if not _fits(c.result, RPC_METHODS[method]):
+                raise RuntimeError("Máy trả lời không đúng định dạng - cập nhật agent lên cùng phiên bản với server")
             return c.result
         finally:
             with self._lock:

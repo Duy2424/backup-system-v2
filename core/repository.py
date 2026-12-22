@@ -28,8 +28,9 @@ from core.crypto import Keys, key_id, make_key_file, open_key_file, sha256_hex
 from core.errors import Cancelled, IntegrityError, NotFound, RepoError, WrongPassword
 from core.repoconfig import CONFIG_FORMAT, parse_config
 from core.scanner import FileCache, make_matcher, scan
-from shared.fileops import make_writable, retry_locked, set_attrs, temp_name, under_any
+from shared.fileops import epoch, iso_time, make_writable, retry_locked, set_attrs, temp_name, under_any
 from shared.snapshot import long_path, path_key, root_names, strip_long
+from shared.text import fold, natural
 
 log = logging.getLogger("core")
 _WINDOWS = os.name == "nt"
@@ -58,19 +59,37 @@ def _norm_paths(include):
     return tuple(dict.fromkeys(out))
 
 
-def _snapshot_shape_ok(snap):
-    """Khung toi thieu ma liet ke / khoi phuc / don kho can (snapshot da qua xac thuc AES-GCM; day la phong ho
-    snapshot do ban loi ghi ra - mot snapshot hong khong duoc lam hong ca danh sach)."""
-    if not isinstance(snap, dict) or not isinstance(snap.get("version", 0), int):
-        return False
-    if not isinstance(snap.get("time"), str) or not isinstance(snap.get("host"), str):
-        return False
-    roots, tree = snap.get("roots"), snap.get("tree")
-    if not isinstance(roots, list) or not isinstance(tree, list):
-        return False
-    return (all(isinstance(r, dict) and isinstance(r.get("name"), str) and isinstance(r.get("source"), str)
-                for r in roots)
-            and all(isinstance(e, dict) for e in tree))
+def _list_of(v, ok):
+    return isinstance(v, list) and all(map(ok, v))
+
+
+def _entry_ok(e):
+    """Mot muc trong cay, dung dang Entry.to_tree ghi ra."""
+    return (isinstance(e["path"], str) and type(e["mtime_ns"]) is int and type(e["attrs"]) is int
+            and (e["type"] == "dir" and "chunks" not in e
+                 or e["type"] == "file" and type(e["size"]) is int and e["size"] >= 0
+                 and isinstance(e.get("sha256", ""), str) and packer.all_hex_ids(e["chunks"])))
+
+
+def _snapshot_ok(snap):
+    """Moi truong ma liet ke / sao luu lan sau / khoi phuc / don kho dung toi deu dung kieu (thieu, sai kieu -> False hoac
+    KeyError / TypeError / ValueError). Snapshot da qua xac thuc AES-GCM; day la phong ho ban loi hoac may bi chiem ghi
+    ra: kho chi cho THEM nen snapshot hong nam lai mai, khong duoc lam ket ca kho."""
+    datetime.fromisoformat(snap["time"])
+    return (isinstance(snap["host"], str) and isinstance(snap.get("stats", {}), dict)
+            and _list_of(snap["roots"], lambda r: isinstance(r["name"], str) and isinstance(r["source"], str))
+            and _list_of(snap["tree"], _entry_ok)
+            # khoi phuc tai cho + xoa file thua dua vao ba truong nay de khong xoa file chua duoc sao luu
+            and _list_of(snap.get("errors", []), lambda x: isinstance(x["path"], str))
+            and type(snap.get("errors_total", 0)) is int
+            and _list_of(snap.get("excludes", []), lambda p: isinstance(p, str)))
+
+
+def made_at(s):
+    """Khoa sap xep cua mot muc list_snapshots(): luc sao luu theo dong ho may tram. Muon hon luc kho nhan qua 1 ngay =
+    dong ho may sai: lay luc kho nhan, neu khong ban ghi "nam 2099" se la "moi nhat" mai mai."""
+    t, got = epoch(s["time"]), epoch(s.get("received"))
+    return got if got and t > got + 86400 else t
 
 
 def _within(path, top):
@@ -103,13 +122,6 @@ def common_parent(paths):
             break
         out.append(seg[0])
     return "/".join(out)
-
-
-def _iso_ns(ns):
-    try:
-        return datetime.fromtimestamp(ns / 1e9).astimezone().isoformat(timespec="seconds") if ns else None
-    except (OverflowError, OSError, ValueError):
-        return None
 
 
 def now_iso():
@@ -214,11 +226,15 @@ class Repository:
         if not data.startswith(SNAP_HEADER):
             raise IntegrityError(f"snapshot {sid[:12]}: sai header")
         z = self.keys.open(data[len(SNAP_HEADER):], SNAP_HEADER, f"snapshot {sid[:12]}")
-        snap = json.loads(self._zd.decompress(z, max_output_size=512 * 1024 * 1024))
-        if not _snapshot_shape_ok(snap):
+        try:
+            snap = json.loads(self._zd.decompress(z, max_output_size=512 * 1024 * 1024))
+            if snap.get("version", 0) > FORMAT_VERSION:  # xet truoc: ban moi hon co the ghi khac, khong phai hong
+                raise RepoError("Snapshot phiên bản mới hơn phần mềm này")
+            ok = _snapshot_ok(snap)
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError, zstandard.ZstdError):
+            ok = False
+        if not ok:
             raise IntegrityError(f"snapshot {sid[:12]}: cấu trúc không hợp lệ")
-        if snap.get("version", 0) > FORMAT_VERSION:
-            raise RepoError("Snapshot phiên bản mới hơn phần mềm này")
         return snap
 
     def list_snapshots(self):
@@ -228,10 +244,11 @@ class Repository:
                 snap = self.load_snapshot(s["id"])
                 out.append({"id": s["id"], "time": snap["time"], "host": snap["host"], "user": snap.get("user"),
                             "sources": [r["source"] for r in snap["roots"]], "tags": snap.get("tags", []),
-                            "parent": snap.get("parent"), "stats": snap.get("stats", {}), "size": s["size"]})
+                            "parent": snap.get("parent"), "stats": snap.get("stats", {}), "size": s["size"],
+                            "received": s.get("mtime", "")})
             except (IntegrityError, RepoError, ValueError) as e:
                 out.append({"id": s["id"], "error": str(e), "time": s.get("mtime", "")})
-        return sorted(out, key=lambda x: x["time"])
+        return sorted(out, key=made_at)
 
     def resolve(self, ref):
         snaps = [s for s in self.list_snapshots() if "error" not in s]
@@ -511,13 +528,8 @@ class Repository:
                 raise IntegrityError(f"Đường dẫn trong snapshot ra ngoài thư mục đích: {path!r}")
             return dest
 
-        try:  # kiem tra MOI muc truoc khi ghi bat ky gi: snapshot bi sua (agent bi chiem) khong ghi duoc nua chung
-            dests = {e["path"]: dest_of(e["path"]) for e in tree}
-            for e in tree:
-                if e["type"] == "file" and (int(e["size"]) < 0 or not isinstance(e["chunks"], list)):
-                    raise ValueError(e["path"])
-        except (KeyError, TypeError, ValueError) as ex:
-            raise IntegrityError(f"Snapshot có mục không hợp lệ: {ex}") from None
+        # kiem tra MOI duong dan truoc khi ghi bat ky gi: snapshot bi sua (agent bi chiem) khong ghi duoc nua chung
+        dests = {e["path"]: dest_of(e["path"]) for e in tree}
 
         def unchanged(dest, e):
             try:
@@ -580,7 +592,7 @@ class Repository:
                 if e["type"] == "dir":
                     try:
                         os.utime(long_path(dests[e["path"]]), ns=(e["mtime_ns"], e["mtime_ns"]))
-                    except OSError:
+                    except (OSError, OverflowError):
                         pass
         if errors:
             st["errors"], st["errors_count"] = errors[:200], len(errors)
@@ -608,11 +620,11 @@ class Repository:
                                     f"(snapshot chỉ ghi {len(errs)}) - không phân biệt được file nào chưa được sao lưu")
             return
         # Windows: "BaoCao.docx" va "baocao.docx" la mot file (nguoi dung chi doi hoa / thuong sau khi sao luu)
-        fold = str.lower if _WINDOWS else str
+        norm = str.lower if _WINDOWS else str
         protected = {path_key(x["path"]) for x in errs if x.get("path")}
         matcher = make_matcher(snap.get("excludes") or ())
-        wanted = {fold(e["path"]) for e in files}
-        inc_set = {fold(p) for p in inc_set}
+        wanted = {norm(e["path"]) for e in files}
+        inc_set = {norm(p) for p in inc_set}
         tops = {p.split("/")[0] for p in incs}
         failed = []
         for name, source in roots.items():
@@ -621,7 +633,7 @@ class Repository:
             # quet tung goc rieng: scan dat ten goc theo ten thu muc, con snapshot co the la "Data~2" (trung ten)
             for cur in scan([source], matcher):
                 rel = name + cur.path[len(cur.path.split("/")[0]):]
-                key = fold(rel)
+                key = norm(rel)
                 if cur.type != "file" or key in wanted or (incs and not _under_any(key, inc_set)):
                     continue
                 if protected and under_any(cur.abs, protected):
@@ -774,13 +786,12 @@ class SnapshotIndex:
                     if not d:
                         break
                     d = d.rpartition("/")[0]
-        ent = self.entries
-        for kids in self._kids.values():  # thu muc truoc, roi ten A-Z (khong phan biet hoa thuong)
-            kids.sort(key=lambda i: (ent[i][2] != "dir", ent[i][1].casefold(), ent[i][1]))
+        self._sorted = set()  # thu muc da sap xep (sap khi mo toi: ban sao luu trieu file khong phai sap ca cay)
+        self._folded = None  # ten khong dau cua tung muc, lap o lan tim dau tien (app hoi lai sau moi lan go)
 
     def _item(self, i):
         path, name, typ, size, mtime_ns = self.entries[i]
-        d = {"name": name, "path": path, "type": typ, "size": size, "mtime": _iso_ns(mtime_ns)}
+        d = {"name": name, "path": path, "type": typ, "size": size, "mtime": iso_time(mtime_ns)}
         if typ == "dir":
             d["files"], d["size"] = self._dirs.get(path, (0, 0))
         return d
@@ -796,17 +807,23 @@ class SnapshotIndex:
         return {"files": files, "size": size}
 
     def children(self, path="", offset=0, limit=500):
-        """Cac muc ngay trong thu muc `path` ("" = goc)."""
-        path = self._dir(path)
-        kids = self._kids.get(path, [])
+        """Cac muc ngay trong thu muc `path` ("" = goc): thu muc truoc, roi theo ten nhu hop chon thu muc."""
+        path, ent = self._dir(path), self.entries
+        if path not in self._sorted:
+            self._kids[path] = sorted(self._kids.get(path, []),
+                                      key=lambda i: (ent[i][2] != "dir", natural(ent[i][1]), ent[i][1]))
+            self._sorted.add(path)
+        kids = self._kids[path]
         return {"path": path, "entries": [self._item(i) for i in kids[offset:offset + limit]], "total": len(kids),
                 "offset": offset, "limit": limit, **self.stats(path)}
 
     def search(self, text, path="", offset=0, limit=500):
-        """Tim theo ten (khong phan biet hoa thuong) trong ca cay con cua `path`."""
+        """Tim theo ten (khong phan biet hoa thuong, co dau hay khong) trong ca cay con cua `path`."""
         path = self._dir(path)
-        needle, pre = text.casefold(), (path + "/" if path else "")
-        hits = [i for i, e in enumerate(self.entries) if needle in e[1].casefold() and e[0].startswith(pre)]
+        if self._folded is None:
+            self._folded = [fold(e[1]) for e in self.entries]
+        needle, pre = fold(text), (path + "/" if path else "")
+        hits = [i for i, name in enumerate(self._folded) if needle in name and self.entries[i][0].startswith(pre)]
         return {"path": path, "query": text, "entries": [self._item(i) for i in hits[offset:offset + limit]],
                 "total": len(hits), "offset": offset, "limit": limit, **self.stats(path)}
 
@@ -840,7 +857,7 @@ def _write_file(dest, e, cache, loc, prog):
         raise
     try:
         os.utime(long_path(dest), ns=(e["mtime_ns"], e["mtime_ns"]))
-    except OSError as ex:  # noi dung da dung, chi thieu ngay sua (o mang khong cho dat)
+    except (OSError, OverflowError) as ex:  # noi dung da dung, chi thieu ngay sua (o mang khong cho dat, ngay vo ly)
         log.debug("Không đặt được ngày sửa của %s: %s", dest, ex)
     set_attrs(dest, e.get("attrs", 0))
     return size

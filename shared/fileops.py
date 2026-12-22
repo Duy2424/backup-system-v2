@@ -7,6 +7,7 @@ import shutil
 import stat
 import time
 import zlib
+from datetime import datetime
 
 from shared.snapshot import long_path, path_key
 
@@ -100,6 +101,23 @@ def under_any(path, tops):
             return False
         p = parent
     return True
+
+
+def iso_time(ns):
+    """Ngay sua (st_mtime_ns) -> ISO gio dia phuong. None neu khong co hoac khong doi duoc: Windows bao loi voi ngay truoc
+    02/01/1970 (kho chep bang cong cu lam mat ngay gio) va sau nam 3000."""
+    try:
+        return datetime.fromtimestamp(ns / 1e9).astimezone().isoformat(timespec="seconds") if ns else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def epoch(iso):
+    """Nguoc cua iso_time: chuoi ISO -> giay, so sanh dung ca khi khac mui gio. 0 neu khong co hoac khong doc duoc."""
+    try:
+        return datetime.fromisoformat(iso).timestamp()
+    except (TypeError, ValueError, OSError, OverflowError):
+        return 0.0
 
 
 def read_json(path):

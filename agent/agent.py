@@ -18,7 +18,7 @@ import requests  # noqa: E402
 
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
-from shared.text import vn_bytes, vn_int, vn_num  # noqa: E402
+from shared.text import os_name, vn_bytes, vn_int, vn_num  # noqa: E402
 from agent import backup_logic, copy_guard, file_copy, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
@@ -53,7 +53,6 @@ class ServerApi:
 
     def __init__(self, url, identity=None):
         """identity: agent.identity.Identity - moi yeu cau xac thuc bang khoa rieng cua may (chua dang ky: khong co)."""
-        from agent.identity import os_name
         from shared.fsacl import is_elevated
         self.url = url.rstrip("/")
         self.identity = identity

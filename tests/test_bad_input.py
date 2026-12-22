@@ -155,6 +155,34 @@ def test_copy_report_with_one_field_of_the_wrong_type(env, crashes, part):
                     field, bad, saved)
 
 
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), 10 ** 400, "x", [], {}])
+def test_number_fields_refuse_what_is_not_a_number(env, crashes, bad):
+    """JSON cua Python nhan ca Infinity va NaN: o nhap so phai bao 400 hoac dung gia tri mac dinh, khong 500."""
+    s = login(env)
+    router = {"name": "R1", "host": "192.168.88.1", "port": 22, "username": "admin", "password": "x"}
+    rid = netstore.create_router(env.admin["id"], router, env.app.secret_key)
+    card = {"name": "Ethernet0", "ip": "192.168.1.10", "mask": 24, "gateway": "192.168.1.1", "dns": ["8.8.8.8"]}
+    route = {"destination": "10.0.0.0", "mask": 8, "gateway": "192.168.1.1", "metric": 5}
+    for method, path, body in (
+            ("POST", "cloud", {"retention_days": bad}), ("POST", "cloud", {"workers": bad}),
+            ("POST", "net/routers", dict(router, port=bad)), ("PATCH", f"net/routers/{rid}", dict(router, port=bad)),
+            ("POST", "net/profiles", {"mode": "manual", "name": "p", "adapters": [dict(card, mask=bad)]}),
+            ("POST", "net/profiles", {"mode": "manual", "name": "p", "adapters": [card], "routes": [dict(route, metric=bad)]}),
+            ("POST", "net/profiles", {"mode": "manual", "name": "p", "adapters": [card], "routes": [dict(route, mask=bad)]}),
+            ("POST", "schedules", {"name": "L", "schedule_type": "hourly", "interval_hours": bad, "components": ["ipv4"]}),
+            ("POST", "enroll-tokens", {"uses": bad, "hours": bad})):
+        r = s.request(method, f"{env.url}/api/ui/{path}", data=json.dumps(body), timeout=20,
+                      headers={"Content-Type": "application/json"})
+        assert r.status_code < 500 and not crashes, (method, path, body, r.status_code, crashes)
+
+
+def test_file_name_ending_in_a_newline_is_refused(env, crashes):
+    h, _aid = enroll(env.url, env.admin, "pc")
+    for method in ("PUT", "GET"):
+        r = requests.request(method, f"{env.url}/api/storage/backups/x.bkup%0A", data=b"abc", headers=h, timeout=20)
+        assert r.status_code == 400 and not crashes, (method, r.status_code, crashes)
+
+
 def test_deeply_nested_json_is_refused(env, crashes):
     """20.000 ngoac long nhau: Python het ngan xep khi doc JSON. Phai la 400, khong phai 500."""
     deep = b"[" * 20_000 + b"]" * 20_000

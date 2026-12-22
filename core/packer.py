@@ -26,11 +26,22 @@ MIN_BLOB = 12 + 2 + 16  # nonce + (type + >=1 byte) + tag
 MAX_PACK_SIZE = 64 * 1024 * 1024
 MAX_CHUNKS = 1 << 20
 DEFAULT_TARGET = 16 * 1024 * 1024
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
+HEX64 = re.compile(r"[0-9a-f]{64}\Z")  # \Z chu khong $: $ khop ca khi cuoi chuoi co ky tu xuong dong
 
 
 def is_hex_id(s):
     return isinstance(s, str) and bool(HEX64.match(s))
+
+
+def all_hex_ids(ids):
+    """`ids` la list chi gom ID hop le. Xet ca danh sach mot luot: nhanh gap 6 lan xet tung ID (snapshot lon co hang
+    trieu ID)."""
+    try:
+        s = "".join(ids)
+        return (isinstance(ids, list) and set(map(len, ids)) <= {64} and s == s.lower()
+                and 2 * len(bytes.fromhex(s)) == len(s))  # fromhex bo qua khoang trang: so lai do dai
+    except (TypeError, ValueError):
+        return False
 
 
 @dataclass(frozen=True)

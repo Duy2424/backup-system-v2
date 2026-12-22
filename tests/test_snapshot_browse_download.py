@@ -57,6 +57,21 @@ def test_snapshot_listing_per_folder_and_name_search(tmp_path):
         idx.search("x", "DuLieu/KeToan/bao_cao.xlsx")  # file khong phai thu muc
 
 
+def test_snapshot_listing_orders_and_finds_vietnamese_names_like_the_folder_picker(tmp_path):
+    """Hop duyet ban sao luu tung xep "Ảnh", "Đối chiếu" xuong sau "Zalo" va go khong dau thi khong tim thay gi, trong
+    khi hop chon thu muc lam dung ca hai."""
+    src = tmp_path / "DuLieu"
+    for name in ("Zalo.txt", "Ảnh.txt", "Đối chiếu.txt", "Tầng 10.txt", "Tầng 2.txt", "Thư mục/x.txt"):
+        write(src / name, b"1")
+    repo = new_repo(tmp_path / "kho")
+    idx = repo.index(repo.backup([str(src)])["snapshot_id"])
+    want = ["Thư mục", "Ảnh.txt", "Đối chiếu.txt", "Tầng 2.txt", "Tầng 10.txt", "Zalo.txt"]
+    assert [e["name"] for e in idx.children("DuLieu")["entries"]] == want
+    assert [e["name"] for e in idx.children("DuLieu", offset=2, limit=2)["entries"]] == want[2:4]
+    for text in ("doi chieu", "ĐỐI", "đối chiếu"):
+        assert [e["name"] for e in idx.search(text)["entries"]] == ["Đối chiếu.txt"], text
+
+
 def test_download_many_items_keeps_structure_from_common_folder(tmp_path):
     src = _data(tmp_path / "DuLieu")
     repo = new_repo(tmp_path / "kho")

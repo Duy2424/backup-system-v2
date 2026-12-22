@@ -21,6 +21,7 @@ import time
 import requests
 
 from shared import config
+from shared.text import os_name
 
 log = logging.getLogger("agent.control")
 PRESSURE_POLL = 5.0  # giay: hoi yeu cau dieu khien khi server dong may va may dang chay viec (+ ngau nhien 0-1 s)
@@ -69,7 +70,6 @@ def _ips():
 
 def sysinfo():
     from agent import folder_browser
-    from agent.identity import os_name
     from shared.fsacl import is_elevated
     disks = []
     for d in folder_browser.get_drives():

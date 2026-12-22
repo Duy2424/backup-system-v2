@@ -10,7 +10,7 @@ from shared import config
 from agent.winexec import IS_WINDOWS, run_cmd, run_ps, safe_arg
 
 log = logging.getLogger("agent.sql")
-_DB_NAME = re.compile(r"^[\w\- ]{1,128}$")
+_DB_NAME = re.compile(r"[\w\- ]{1,128}\Z")
 
 
 def _db_ok(name):

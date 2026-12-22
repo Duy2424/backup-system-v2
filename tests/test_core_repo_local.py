@@ -1,5 +1,6 @@
 """2e repo_local: kho thu muc - chi cho them, ghi nguyen tu, index dung lai duoc."""
 import hashlib
+import os
 
 import pytest
 
@@ -73,6 +74,19 @@ def test_config_and_keys_are_write_once(tmp_path):
                  kf.replace(b'"n": 4096', b'"n": 1073741824')):  # scrypt n = 2^30: bat moi may mo kho can ~1 TB RAM
         with pytest.raises(IntegrityError):
             repo.put_key(hashlib.sha256(junk).hexdigest(), junk)
+
+
+def test_snapshot_files_that_lost_their_date_are_still_listed(tmp_path):
+    """Kho chep bang cong cu lam mat ngay gio: file mang ngay 01/01/1970, Windows khong doi duoc sang gio dia phuong. Truoc
+    day ca kho khong liet ke duoc nua, tuc la khong khoi phuc duoc gi."""
+    from tests.core_helpers import new_repo, write
+    write(tmp_path / "src" / "a.txt", b"mot")
+    repo = new_repo(tmp_path / "kho")
+    old, new = (repo.backup([str(tmp_path / "src")], gate=False)["snapshot_id"] for _ in range(2))
+    os.utime(tmp_path / "kho" / "snapshots" / old, (0, 0))
+    assert [s["id"] for s in repo.backend.list_snapshots()] == [old, new]  # khong ro ngay: coi la cu nhat
+    assert repo.backup([str(tmp_path / "src")], gate=False)["parent"] == new
+    assert repo.check()["errors"] == []
 
 
 def test_has_no_delete_operation():

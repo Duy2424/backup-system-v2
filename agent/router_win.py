@@ -18,7 +18,7 @@ from agent.winexec import IS_WINDOWS, run_cmd, run_ps, safe_arg
 log = logging.getLogger("agent.router")
 
 COMPONENTS = ("router", "wifi", "proxy")
-_MAC = re.compile(r"^[0-9A-Fa-f]{2}([-:][0-9A-Fa-f]{2}){5}$")
+_MAC = re.compile(r"[0-9A-Fa-f]{2}([-:][0-9A-Fa-f]{2}){5}\Z")
 _PREFIX = re.compile(r"^[0-9A-Fa-f:.]+/\d{1,3}$")
 
 _PS = r"""

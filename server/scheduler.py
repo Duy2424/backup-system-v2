@@ -142,9 +142,13 @@ def _turn_off(s, reason):
 
 
 def _is_due(s, now):
+    """Toi gio chua. Moc da luu xa hon moc ke tiep tinh tu bay gio (qua 1 gio) = dong ho server tung chay truoc roi duoc
+    chinh lai: chay luon, neu khong lich im lang toi tan ngay do."""
     try:
-        return now >= datetime.fromisoformat(s["next_run"]).replace(tzinfo=None) if s.get("next_run") else True
-    except ValueError:
+        due = datetime.fromisoformat(s["next_run"]).replace(tzinfo=None)
+        return now >= due or due - timedelta(hours=1) > compute_next_run(s["schedule_type"], s["interval_hours"],
+                                                                         s["time_of_day"], s["day_of_week"], frm=now)
+    except (TypeError, ValueError, OverflowError):  # chua co moc, hoac du lieu sai: de _run_due xet
         return True
 
 

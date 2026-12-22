@@ -11,10 +11,10 @@ import shutil
 import pytest
 
 from core.chunker import ChunkerParams
-from core.crypto import Keys, make_key_file
+from core.crypto import Keys, make_key_file, sha256_hex
 from core.errors import IntegrityError, RepoError, WrongPassword
 from core.repo_local import MAX_KEYS, LocalRepo
-from core.repository import Repository, init_repo
+from core.repository import SNAP_HEADER, Repository, init_repo
 from tests.core_helpers import FAST_SCRYPT, PASSWORD, dirs_of, file_hashes, new_repo, reopen, write
 from tests.dataset import generate
 
@@ -147,23 +147,51 @@ def test_empty_files_vietnamese_names_long_paths(tmp_path):
     shutil.rmtree("\\\\?\\" + str(out) if os.name == "nt" else out)
 
 
-def test_malformed_snapshot_does_not_break_listing(tmp_path):
-    """Snapshot da xac thuc nhung khung JSON sai (ban loi ghi ra): liet ke danh dau loi tung cai, van chon duoc ban tot."""
-    src = tmp_path / "src"
+def test_malformed_snapshot_does_not_block_the_repository(tmp_path):
+    """Snapshot da xac thuc nhung ben trong sai (ban loi ghi ra). Kho chi cho them nen no nam lai mai: liet ke danh dau loi
+    tung cai; may do van sao luu tiep (lay ban tot lam ban truoc), kiem tra va khoi phuc ban tot van chay."""
+    src, kho = tmp_path / "src", tmp_path / "kho"
     write(src / "a.txt", b"noi dung")
-    repo = new_repo(tmp_path / "kho")
+    repo = new_repo(kho)
     good = repo.backup([str(src)], gate=False)["snapshot_id"]
-    bad = [[1, 2], {"time": "2099-01-01T00:00:00+07:00"},
-           {"time": "2099-01-01T00:00:00+07:00", "host": "x", "roots": [{"name": "a"}], "tree": []},
-           {"time": "2099-01-01T00:00:00+07:00", "host": "x", "roots": [], "tree": ["a"]},
-           {"time": "2099-01-01T00:00:00+07:00", "host": "x", "roots": [], "tree": [], "version": "2"}]
+    valid = dict(repo.load_snapshot(good), time="2099-01-01T00:00:00+07:00")  # cung may, cung nguon, moi hon ban tot
+
+    def entry(**kw):
+        return dict(valid, tree=[dict(e, **kw) if e["type"] == "file" else e for e in valid["tree"]])
+    bad = [[1, 2], {"time": valid["time"]}, dict(valid, roots=[{"name": "a"}]), dict(valid, tree=["a"]),
+           dict(valid, version="2"), dict(valid, time="hom qua"), dict(valid, stats=[]), dict(valid, errors=[5]),
+           dict(valid, excludes=[None]), entry(path=5), entry(path=[]), entry(type="la"), entry(mtime_ns="x"),
+           entry(attrs=None), entry(size=-1), entry(size=1.5), entry(sha256=[]), entry(chunks=None), entry(chunks=5),
+           entry(chunks=[None]), entry(chunks=[{}]), entry(chunks=["A" * 64]), entry(chunks=["0" * 64 + "\n"])]
     bad_ids = {repo.save_snapshot(b)[0] for b in bad}
+    for packed in (b"khong phai zstd", repo._zc.compress(b"khong phai JSON"), repo._zc.compress(b"[" * 20_000 + b"]" * 20_000)):
+        data = SNAP_HEADER + repo.keys.seal(packed, SNAP_HEADER)
+        bad_ids.add(sha256_hex(data))
+        repo.backend.put_snapshot(sha256_hex(data), data)
+    assert len(bad_ids) == len(bad) + 3
     listed = {s["id"]: s for s in repo.list_snapshots()}
     assert all("cấu trúc" in listed[i]["error"] for i in bad_ids)
     assert repo.resolve("latest") == good
+    os.utime(kho / "snapshots" / good, (1, 1))  # ban tot la cu nhat trong kho: van phai tim ra no
+    assert repo.backup([str(src)], gate=False)["parent"] == good
+    assert len(repo.check()["errors"]) == len(bad_ids)
+    repo.restore(good, str(tmp_path / "ra"))
+    assert file_hashes(tmp_path / "ra" / "src") == file_hashes(src)
     for i in bad_ids:
-        with pytest.raises(IntegrityError):
-            repo.restore(i, str(tmp_path / "out"))
+        for use in (lambda: repo.restore(i, str(tmp_path / "out")), lambda: repo.index(i)):
+            with pytest.raises(IntegrityError):
+                use()
+
+
+def test_absurd_modified_date_does_not_stop_the_restore(tmp_path):
+    """Ngay sua vo ly (o dia loi ghi ra): noi dung file van phai khoi phuc du."""
+    src = tmp_path / "src"
+    write(src / "con" / "a.txt", b"noi dung")
+    repo = new_repo(tmp_path / "kho")
+    snap = repo.load_snapshot(repo.backup([str(src)], gate=False)["snapshot_id"])
+    sid, _ = repo.save_snapshot(dict(snap, tree=[dict(e, mtime_ns=2 ** 90) for e in snap["tree"]]))
+    assert repo.restore(sid, str(tmp_path / "ra"))["files"] == 1
+    assert file_hashes(tmp_path / "ra" / "src") == file_hashes(src)
 
 
 def test_junk_or_foreign_key_file_does_not_lock_repo(tmp_path, monkeypatch):
@@ -171,7 +199,7 @@ def test_junk_or_foreign_key_file_does_not_lock_repo(tmp_path, monkeypatch):
     repo = new_repo(tmp_path / "kho")
     keys_dir = tmp_path / "kho" / "keys"
     bad = []
-    for data in (b'{"version": 1}', b"\x00" * 50,
+    for data in (b'{"version": 1}', b"\x00" * 50, b"[" * 20_000 + b"]" * 20_000,
                  make_key_file(Keys.generate("0" * 32), PASSWORD, scrypt=FAST_SCRYPT),  # kho khac, cung mat khau
                  json.dumps({"version": 1, "kdf": {"name": "scrypt", "n": 2 ** 30, "r": 8, "p": 1, "salt": "AA=="},
                              "wrap": {"cipher": "AES-256-GCM", "nonce": "AA==", "data": "AA=="}}).encode()):

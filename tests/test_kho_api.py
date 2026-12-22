@@ -3,6 +3,7 @@ API kho that (kho/app.py) - 4 lenh chinh, khong co lenh xoa, ma loi theo hop don
 va dien tap K5 (xoa / ghi de qua API) chay thang vao kho that (khong phai stub).
 """
 import hashlib
+import json
 import os
 import threading
 from datetime import datetime
@@ -137,6 +138,25 @@ def test_error_codes_limits_and_range(kho, data):
         be.get_snapshot("c" * 64)
     with pytest.raises(IntegrityError):
         be.put_pack("d" * 64, b"khong khop")
+
+
+def test_hostile_json_is_a_400_not_a_500(kho):
+    """JSON long nhau qua sau (Python het ngan xep) va so Infinity: moi cho nhan JSON deu phai tu choi gon."""
+    init_repo(http(kho.url), PASSWORD, SMALL, scrypt=FAST_SCRYPT)
+    deep = b"[" * 20_000 + b"]" * 20_000
+    cfg = json.loads(requests.get(f"{kho.url}/config").content)
+    kid = requests.get(f"{kho.url}/keys").json()["keys"][0]
+    key = json.loads(requests.get(f"{kho.url}/keys/{kid}").content)
+    odd = json.dumps(dict(cfg, chunker=dict(cfg["chunker"], algorithm="\ud800x"))).encode()  # nua emoji, thong bao chep lai
+    cfg["chunker"]["min_size"] = key["kdf"]["n"] = float("inf")
+    for path in ("chunks/missing", "chunks/locate"):
+        r = requests.post(f"{kho.url}/{path}", data=deep, headers={"Content-Type": "application/json"})
+        assert r.status_code == 400, (path, r.text[:200])
+    for path, body in (("config", deep), ("config", json.dumps(cfg).encode()), ("config", odd), ("keys", deep),
+                       ("keys", json.dumps(key).encode())):
+        url = f"{kho.url}/{path}" + (f"/{hashlib.sha256(body).hexdigest()}" if path == "keys" else "")
+        r = requests.put(url, data=body)
+        assert r.status_code == 400, (path, body[:20], r.text[:200])
 
 
 def test_k5_delete_and_overwrite_attacks_are_refused(kho, data, tmp_path):

@@ -88,7 +88,7 @@ def _items(value, what):
 def _metric(v, what):
     try:
         return max(1, min(int(v or 1), 9999))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
         raise InputError(f"{what}: metric phải là số") from None
 
 
@@ -288,7 +288,7 @@ def check_router_input(d, need_password=True):
     user = str(d.get("username") or "").strip()
     try:
         port = int(d.get("port") or 22)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         port = 0
     if not name:
         raise InputError("Hãy đặt tên cho thiết bị (vd R1 phòng lab)")

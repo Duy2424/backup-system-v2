@@ -39,7 +39,6 @@ LOCK_MODES = ("COMPLIANCE", "GOVERNANCE", "NONE")
 DEFAULTS = {"endpoint": "", "region": "us-east-1", "bucket": "", "prefix": "kho", "access_key": "",
             "lock_mode": "COMPLIANCE", "retention_days": 30, "enabled": False, "time": "02:30", "verify_tls": True,
             "path_style": True, "workers": 4}
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # file hop le cua kho tren cloud (dung bo cuc _inventory day len). Ten object khac (co '..', dau gach nguoc, thu muc la) khong
 # bao gio duoc ghi xuong dia khi dung lai kho - bucket bi chiem / dung chung khong duoc ghi file ra ngoai thu muc dich
 KHO_REL = re.compile(r"^(?:config|keys/[0-9a-f]{64}|snapshots/[0-9a-f]{64}|packs/([0-9a-f]{2})/\1[0-9a-f]{62})$")
@@ -136,7 +135,7 @@ def _clean(data):
     if "retention_days" in data:
         try:
             d = int(data.get("retention_days"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
             raise CloudError("Số ngày giữ phải là số") from None
         if not 1 <= d <= 3650:
             raise CloudError("Số ngày giữ từ 1 đến 3650")
@@ -149,7 +148,7 @@ def _clean(data):
     if "workers" in data:
         try:
             out["workers"] = max(1, min(int(data.get("workers")), 16))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise CloudError("Số luồng phải là số") from None
     for k in ("enabled", "verify_tls", "path_style"):
         if k in data:

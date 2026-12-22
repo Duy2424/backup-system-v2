@@ -148,11 +148,8 @@ def ui_backup_files(backup_id):
             break
         try:
             res = rt().hub.call(a["id"], "v2.ls", params, timeout=left)
-        except RuntimeError as e:  # may tat giua chung / het gio / kho cua may nay khong co ban nay -> may sau
+        except RuntimeError as e:  # may tat giua chung / het gio / tra loi sai / kho cua may nay khong co ban nay -> may sau
             errors.append(f"{name}: {e}")
-            continue
-        if not isinstance(res, dict):  # agent loi / khac phien ban: thu may sau
-            errors.append(f"{name}: trả lời không hợp lệ")
             continue
         if res.get("error") == "not_found":
             raise ApiError(404, str(res.get("message") or "Bản sao lưu không có thư mục này"), "not_found")

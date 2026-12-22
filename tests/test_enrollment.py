@@ -7,14 +7,18 @@ Ma dang ky may tram (thay token tai khoan tren may tram):
 """
 import hashlib
 import os
+import platform
+import sys
 import threading
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import requests
 
 from shared import config, database
+from shared.text import os_name
 from tests.agent_helpers import make_code
 from tests.test_multi_machine import login
 
@@ -176,3 +180,15 @@ def test_agent_does_not_retry_refused_code_but_retries_network_errors(env, tmp_p
     Path(config.AGENT_CONFIG_FILE).write_text(f"AGENT_TOKEN={code}\n", encoding="utf-8")
     assert A.try_enroll(api, ident, refused) is True and ident.enrolled and api.poll() is None
     assert Path(config.AGENT_CONFIG_FILE).read_text(encoding="utf-8") == "AGENT_TOKEN=\n"
+
+
+@pytest.mark.parametrize("build, kind, name", [
+    (19045, 1, "Windows 10"), (22000, 1, "Windows 11"), (26100, 1, "Windows 11"),
+    (14393, 2, "Windows Server 2016"), (20348, 3, "Windows Server 2022"), (26100, 3, "Windows Server 2025")])
+def test_machines_report_their_real_windows_name(monkeypatch, build, kind, name):
+    """Python 3.11 goi tat ca la "10": may Windows 11 va Windows Server tung hien tren app la Windows 10."""
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "release", lambda: "10")
+    monkeypatch.setattr(platform, "version", lambda: f"10.0.{build}")
+    monkeypatch.setattr(sys, "getwindowsversion", lambda: SimpleNamespace(product_type=kind))
+    assert os_name() == f"{name} (10.0.{build})"

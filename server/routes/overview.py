@@ -10,6 +10,7 @@ from shared import config, database
 from server import cloud, monitor, scheduler
 from server.routes.common import _agent_names, _open_sockets, rt, ui_auth
 from server.routes.serializers import agent_out, backup_out, event_out, job_out, schedule_out
+from shared.text import os_name
 
 bp = Blueprint("overview", __name__)
 
@@ -55,7 +56,7 @@ def ui_system():
         disk = {"total": du.total, "used": du.used, "free": du.free}
     except OSError:
         disk = None
-    return jsonify({"version": config.VERSION, "hostname": platform.node(), "platform": platform.platform(),
+    return jsonify({"version": config.VERSION, "hostname": platform.node(), "platform": os_name(),
                     "storage_dir": config.STORAGE_DIR if g.user["role"] == "admin" else None,
                     "disk": disk, "server_time": database.now_iso(),
                     "capacity": {"threads": config.SERVER_THREADS, "connection_limit": config.CONNECTION_LIMIT,

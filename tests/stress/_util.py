@@ -40,6 +40,19 @@ class KhoServer(WebServer):
         self.app.config["kho_lock"].release()
 
 
+WRONG = [None, 0, -1, 1.5, True, "", "x", [], [1], [None], [[]], [{}], {}, {"a": 1}, {"a": [1]}, 2 ** 63, float("inf"),
+         float("nan"), "nan", "\ud800x", ["x" * 5000], {"name": {}}, [{"name": 1, "ip": [], "dns": 5}]]
+
+
+def spoil(rng, v):
+    """A copy of `v` (JSON value) where some fields, at any depth, have the wrong type."""
+    if rng.random() < 0.15:
+        return rng.choice(WRONG)
+    if isinstance(v, dict):
+        return {k: spoil(rng, x) for k, x in v.items()}
+    return [spoil(rng, x) for x in v] if isinstance(v, list) else v
+
+
 def _odd(name, rng):
     """Now and then a name that Windows rewrites unless opened through \\\\?\\ ("a." -> "a"), or half an emoji."""
     return name + rng.choice([".", " ", "\ud83d"]) if os.name == "nt" and rng.random() < 0.08 else name

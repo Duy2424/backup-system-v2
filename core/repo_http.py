@@ -63,7 +63,7 @@ class HttpRepo(Backend):
         try:
             d = r.json()
             code, msg = d.get("error", ""), d.get("message", r.text[:200])
-        except ValueError:
+        except (ValueError, AttributeError):  # khong phai JSON / JSON khong phai object (proxy tra loi thay)
             code, msg = "", r.text[:200]
         text = f"{r.request.method} {r.url} -> {r.status_code} {code}: {msg}"
         if r.status_code == 404:

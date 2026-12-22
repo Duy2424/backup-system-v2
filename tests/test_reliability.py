@@ -99,6 +99,22 @@ def test_lost_contact_alert_names_the_machine(env):
     assert _last_event(env)["title"] == "Sao lưu THẤT BẠI · PC-KETOAN"
 
 
+@pytest.mark.parametrize("method, answer", [
+    ("fs.quick", None), ("fs.quick", {"quick_picks": [5]}), ("fs.list", {"folders": {}}), ("fs.list", {"error": 5}),
+    ("fs.list", {"folders": [{"name": "a"}]}), ("v2.ls", {"entries": [{"name": "a", "path": 5}]}),
+    ("v2.ls", {"total": 10 ** 400}), ("sysinfo", []), ("sysinfo", {"ips": [None]}), ("sysinfo", {"disks": [{"total": 5}]})])
+def test_malformed_answer_from_a_machine_is_a_clear_error(method, answer):
+    """Agent loi / khac phien ban tra loi sai khung: app phai nhan thong bao loi, khong nhan du lieu lam hong hop thoai."""
+    from server.agenthub import AgentHub
+    hub = AgentHub()
+    t = threading.Thread(target=lambda: hub.deliver(7, hub.next_call(7, wait=5).id, answer))
+    t.start()
+    time.sleep(0.05)
+    with pytest.raises(RuntimeError, match="không đúng định dạng"):
+        hub.call(7, method, timeout=3)
+    t.join(5)
+
+
 def test_abandoned_control_poll_does_not_swallow_the_next_request(env):
     """Kenh dieu khien (duyet thu muc) cung vay: yeu cau phai toi long-poll moi nhat, khong vao ket noi da chet."""
     from server.agenthub import AgentHub
@@ -196,6 +212,22 @@ def test_job_marked_lost_is_corrected_when_the_machine_comes_back(env):
     requests.post(f"{env.url}/api/jobs/{jid}/update", headers=h, timeout=10,
                   json={"status": "completed", "progress": 100, "message": "xong", "completed": True})
     assert database.get_job(jid)["status"] == "completed"
+
+
+@pytest.mark.parametrize("kind, hours", [("daily", None), ("weekly", None), ("hourly", 6)])
+def test_schedule_recovers_after_the_server_clock_was_ahead(env, kind, hours):
+    """Dong ho server tung dat nham nam sau roi chinh lai: moc "lan toi" nam o nam sau, lich im lang ca nam."""
+    from server import scheduler
+    sid, now = scheduler.create_schedule(env.admin["id"], "Hằng đêm", kind, hours, "02:00", 0, ["D:\\Data"]), datetime.now()
+
+    def due(at):
+        return scheduler._is_due(scheduler.get_schedule(sid), at)
+    assert not due(now) and not due(now - timedelta(minutes=10))  # chinh gio vai phut: khong chay thua
+    with database.get_db() as c:
+        c.execute("UPDATE schedules SET next_run=? WHERE id=?", ((now + timedelta(days=365)).isoformat(timespec="seconds"), sid))
+    assert scheduler.check_due(now) == 1
+    nxt = datetime.fromisoformat(scheduler.get_schedule(sid)["next_run"])
+    assert now < nxt <= now + timedelta(days=7) and not due(now + timedelta(seconds=30))
 
 
 def test_one_broken_schedule_does_not_stop_the_others(env):

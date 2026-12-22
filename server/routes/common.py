@@ -14,7 +14,7 @@ from flask import current_app, g, jsonify, request, session
 from shared import config, database
 from server.routes.serializers import job_out
 
-FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.bkup$")
+FILENAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,120}\.bkup\Z")  # \Z: $ de lot ky tu xuong dong o cuoi ten
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 TOUCH_EVERY = 15      # giay: ghi lai last_seen cua may toi da 1 lan / khoang nay neu khong co gi doi (online = 45 giay)
 

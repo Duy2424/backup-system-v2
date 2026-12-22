@@ -17,7 +17,7 @@ def parse_config(data, allow_newer=False):
     """bytes -> dict da kiem tra. allow_newer: chi kiem tra khung (dich vu kho luu ho kho cua ban phan mem moi hon)."""
     try:
         cfg = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as e:
+    except (ValueError, RecursionError) as e:  # RecursionError: JSON long nhau qua sau
         raise RepoError(f"Config của kho hỏng: {e}") from None
     if not isinstance(cfg, dict) or cfg.get("format") != CONFIG_FORMAT:
         raise RepoError("Không phải kho backup-system-v2 (config sai định dạng)")
@@ -44,6 +44,6 @@ def parse_config(data, allow_newer=False):
         level = comp.get("level", 3) if isinstance(comp, dict) else None
         if type(level) is not int or not 0 <= level <= 22:
             raise ValueError("compression.level")
-    except (TypeError, ValueError, KeyError) as e:
+    except (TypeError, ValueError, KeyError, OverflowError) as e:  # OverflowError: so Infinity
         raise RepoError(f"Config của kho hỏng: {e}") from None
     return cfg

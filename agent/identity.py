@@ -21,6 +21,7 @@ import requests
 from shared import config
 from shared.fileops import write_json
 from shared.fsacl import is_elevated, restrict_to_owner
+from shared.text import os_name
 
 log = logging.getLogger("agent.identity")
 ENV_CODE = "BACKUP_AGENT_TOKEN"
@@ -94,13 +95,6 @@ def forget_enroll_code():
 
 def identity_path():
     return config.AGENT_IDENTITY_FILE or os.path.join(config.INSTANCE_DIR, "agent_identity.json")
-
-
-def os_name():
-    try:
-        return f"{platform.system()} {platform.release()} ({platform.version()})"[:120]
-    except Exception:  # noqa: BLE001
-        return platform.platform()[:120]
 
 
 class Identity:

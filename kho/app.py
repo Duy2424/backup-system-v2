@@ -36,7 +36,8 @@ def _now():
 
 
 def _err(status, code, message):
-    return jsonify({"error": code, "message": message}), status
+    # thong bao co the chep lai chu nguoi gui viet: nua emoji khong ghi duoc ra UTF-8 -> loi 500 thay vi 400
+    return jsonify({"error": code, "message": message.encode("utf-8", "replace").decode()}), status
 
 
 def _disk_full(e):
@@ -92,12 +93,15 @@ def create_app(root, repo=None, hold_lock=True):
 
     # --- tien ich
     def _ids():
-        d = request.get_json(silent=True)
+        try:
+            d = request.get_json(silent=True)
+        except RecursionError:  # JSON long nhau qua sau
+            d = None
         if not isinstance(d, dict) or not isinstance(d.get("ids"), list):
             return None, _err(400, "bad_request", 'Cần JSON {"ids": [...]}')
         if len(d["ids"]) > MAX_IDS:
             return None, _err(413, "too_many_ids", f"Tối đa {MAX_IDS} ID mỗi lần")
-        if not all(packer.is_hex_id(i) for i in d["ids"]):
+        if not packer.all_hex_ids(d["ids"]):
             return None, _err(400, "bad_request", "ID phải là 64 ký tự hex thường")
         return d["ids"], None
 

@@ -70,6 +70,12 @@ def test_nothing_removed_when_current_state_unreadable(monkeypatch):
     assert cmds == ["route add 10.50.0.0 mask 255.255.0.0 10.0.0.1 metric 1 -p"]
 
 
+@pytest.mark.parametrize("value", ['a"b', "a&b", "a|b", "a>b", "a%b", "a\nb", "Ethernet0\n", "Ethernet0\r"])
+def test_safe_arg_refuses_characters_that_change_the_command(value):
+    with pytest.raises(ValueError):
+        winexec.safe_arg(value)
+
+
 def test_unsafe_names_skipped_and_star_listen_address():
     with winexec.capture() as cmds:
         na.remove_extra_shares([], [{"name": 'x" & format c:'}, {"name": "Doi Test"}])
