@@ -10,10 +10,11 @@ Moi thanh phan co 2 file, nhan (double-click) la chay ngay:
 CACH TEST 1 THANH PHAN (vd IPv4):
 ------------------------------------------------------------
   1. Nhan  check_3_ipv4.bat   -> xem IP hien tai (vd .2). Day la trang thai goc.
-  2. Len WEB UI bam "BACKUP TOAN BO", doi backup xong.   (backup luu trang thai goc)
+  2. App quan tri: "Sao luu ngay" -> "Toan bo", doi xong.   (ban sao luu giu trang thai goc)
   3. Nhan  doi_3_ipv4.bat     -> IP doi sang 192.168.10.50.
   4. Nhan  check_3_ipv4.bat   -> xac nhan da doi (thay .50).
-  5. Len WEB UI bam "Restore" tu ban backup vua tao, doi xong.
+  5. App quan tri: "Ban sao luu" -> ban vua tao -> "Khoi phuc..." -> tick
+     "Ap lai cau hinh he thong" -> "Khoi phuc", doi xong.
   6. Nhan  check_3_ipv4.bat   -> neu IP ve lai trang thai goc => RESTORE DUNG.
 
 Tom lai: check (xem goc) -> backup -> doi -> restore -> check (xem da ve goc chua).
@@ -66,9 +67,10 @@ MUON DEMO "TOAN BO" 1 LUOT  (NHAN 1 LAN):
   Quy trinh demo nhanh:
     0. Nhan  tao_11_wifi.bat -> tao Wi-Fi test (1 lan, bam Yes neu hoi Admin).
     1. Nhan  check_all.bat   -> xem trang thai GOC.
-    2. WEB UI: bam "BACKUP TOAN BO", doi xong.
+    2. App quan tri: "Sao luu ngay" -> "Toan bo", doi xong.
     3. Nhan  doi_all.bat     -> doi het 11 thanh phan (bam Yes o UAC).
-    4. WEB UI: bam "Restore" tu ban backup vua tao, doi xong.
+    4. App quan tri: "Ban sao luu" -> ban vua tao -> "Khoi phuc..." -> tick
+       "Ap lai cau hinh he thong" -> "Khoi phuc", doi xong.
     5. Nhan  check_all.bat   -> tat ca ve goc => RESTORE DUNG.
 
   (Van con 12 cap doi_*/check_* rieng le neu muon test tung thanh phan.)

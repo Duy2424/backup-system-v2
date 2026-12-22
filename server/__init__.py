@@ -1,1 +1,1 @@
-"""Server: web dieu khien + REST API cho agent + kho file backup."""
+"""Server: REST API cho app quan tri va agent + kho file backup."""

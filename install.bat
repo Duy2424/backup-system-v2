@@ -66,6 +66,6 @@ if /i "%ROLE%"=="server" (
     echo    May quan tri can app desktop: install.bat console
 )
 if /i "%ROLE%"=="console" echo    desktop\start_console.bat  ^(app quan tri Backup Console^)
-if /i "%ROLE%"=="dev" echo    powershell -File tasks.ps1 help   ^(test, do ap luc, dong goi .exe^)
+if /i "%ROLE%"=="dev" echo    powershell -ExecutionPolicy Bypass -File tasks.ps1 help   ^(test, do ap luc, dong goi .exe^)
 if not defined NO_PAUSE pause
 exit /b 0

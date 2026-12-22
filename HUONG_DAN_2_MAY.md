@@ -62,7 +62,7 @@ chuỗi ví dụ dưới đây.
 New-Item -ItemType Directory -Force C:\backup-secrets | Out-Null
 ```
 ```powershell
-Set-Content C:\backup-secrets\kho.txt "anhduy7755" -Encoding UTF8
+Set-Content C:\backup-secrets\kho.txt "mot-mat-khau-kho-dai-va-kho-doan" -Encoding UTF8
 ```
 Khởi tạo kho (chỉ làm 1 lần):
 ```powershell

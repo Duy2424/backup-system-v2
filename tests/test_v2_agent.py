@@ -1,4 +1,4 @@
-"""Agent chay job web bang loi v2: sao luu -> ban ghi v2 tren server -> khoi phuc tai cho."""
+"""Agent chay job tu app bang loi v2: sao luu -> ban ghi v2 tren server -> khoi phuc tai cho."""
 import os
 
 

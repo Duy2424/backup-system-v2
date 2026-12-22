@@ -1,5 +1,5 @@
 """
-Su kien (muc Thong bao tren web) va tin Telegram kem nut Binh thuong / Su co.
+Su kien (trang Canh bao & su kien tren app) va tin Telegram kem nut Binh thuong / Su co.
 
 TelegramPoller nhan nut bam de xac nhan su kien; /start hoac /id tra ve chat id.
 """
@@ -25,7 +25,7 @@ LAST_ERROR = ""  # loi gui gan nhat (hien o nut "Gui tin thu")
 
 
 def settings():
-    """Cau hinh Telegram: web (bang settings) > bien moi truong."""
+    """Cau hinh Telegram: app (bang settings) > bien moi truong."""
     s = database.all_settings("telegram_")
     return {"token": s.get("telegram_token") or config.TELEGRAM_TOKEN or "",
             "chat_id": s.get("telegram_chat_id") or config.TELEGRAM_CHAT_ID or "",
@@ -221,7 +221,7 @@ def sender():
 
 
 def after_web_ack(ev):
-    """Quan tri xac nhan tren web -> sua tin Telegram tuong ung (bo 2 nut, ghi ket qua)."""
+    """Quan tri xac nhan tren app -> sua tin Telegram tuong ung (bo 2 nut, ghi ket qua)."""
     if not ev.get("telegram_msg_id"):
         return
     s = settings()

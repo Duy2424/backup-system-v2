@@ -1,4 +1,4 @@
-"""Dang JSON tra ve cho app / web: job, ban sao luu, lich, may tram, nguoi dung, ma dang ky, su kien."""
+"""Dang JSON tra ve cho app: job, ban sao luu, lich, may tram, nguoi dung, ma dang ky, su kien."""
 from datetime import datetime, timezone
 
 from shared import config, database

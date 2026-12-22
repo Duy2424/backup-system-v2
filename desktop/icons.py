@@ -130,7 +130,7 @@ SHELL = {
     "users": '<circle cx="31" cy="15" r="6.5" fill="#a5a8f3"/><path d="M22 39a13 13 0 0 1 22-9.4V39z" fill="#a5a8f3"/>'
              '<circle cx="18" cy="17" r="7.5" fill="#6b6fe8"/><path d="M3 42a15 15 0 0 1 30 0z" fill="#6b6fe8"/>',
 }
-# mau nhan duoi file (giong icon Office / PDF tren Windows) - cung bang mau voi ban web
+# mau nhan duoi file (giong icon Office / PDF tren Windows)
 _EXT_COLORS = [(re.compile(rf"(?:{rx})"), col) for rx, col in (
     (r"xlsx?|xlsm|xlsb|csv|ods", "#1d6f42"), (r"docx?|rtf|odt", "#2b579a"), (r"pptx?|odp", "#c43e1c"), (r"pdf", "#d93025"),
     (r"zip|rar|7z|tar|gz|bkup|iso", "#a16207"), (r"jpe?g|png|gif|bmp|webp|svg|heic|tiff?", "#7c3aed"),

@@ -1,4 +1,4 @@
-"""Cong chan bat thuong cho sao luu kieu sao chep: nut "Sao luu ngay" tren web cung phai bi chan khi bi ransomware."""
+"""Cong chan bat thuong cho sao luu kieu sao chep: nut "Sao luu ngay" tren app cung phai bi chan khi bi ransomware."""
 import os
 import random
 

@@ -6,7 +6,7 @@ thì mới đẩy cloud được, phải đẩy cloud rồi mới diễn tập m
 
 Cài đặt 2 máy (kho + server) xem [HUONG_DAN_2_MAY.md](HUONG_DAN_2_MAY.md). Dưới đây `IP_KHO` là IP máy kho,
 `C:\backup-secrets\kho.txt` là file mật khẩu kho. Mọi lệnh và script đi kèm nằm trong [LENH_DEMO.md](LENH_DEMO.md)
-và thư mục `demo\`. Dữ liệu demo để ở `D:\DemoData` (ổ C máy này còn ít chỗ).
+và thư mục `demo\`. Dữ liệu demo để ở `D:\DemoData`.
 
 ---
 
@@ -131,7 +131,7 @@ tự động chạy bằng `.\tasks.ps1 test`; GitHub Actions đóng gói hai fi
 
 | Sự cố | Xử lý nhanh |
 |---|---|
-| Mất Internet, không vào được B2 | Bỏ bước 9–10, chạy `.\tasks.ps1 test -K cloud` (S3 giả lập, cần `install.bat dev`) để chứng minh Object Lock và dựng lại từ cloud |
+| Mất Internet, không vào được B2 | Bỏ bước 9–10, chạy `powershell -ExecutionPolicy Bypass -File tasks.ps1 test -K cloud` (S3 giả lập, cần `install.bat dev`) để chứng minh Object Lock và dựng lại từ cloud |
 | Máy kho mất kết nối | Kiểm tra `Invoke-RestMethod http://IP_KHO:8080/health`; xem bảng *Lỗi hay gặp* trong HUONG_DAN_2_MAY.md |
 | Agent không nhận việc | Cửa sổ agent phải là Administrator và còn chạy; app hiện máy *ngoại tuyến* thì Ctrl+C rồi chạy lại agent |
 | Sao lưu ở bước 6 lại thành công | Thư mục có dưới 20 file, hoặc chưa sửa file mồi; kiểm tra lại bước tạo dữ liệu |

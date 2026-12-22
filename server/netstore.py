@@ -93,7 +93,7 @@ def _metric(v, what):
 
 
 def manual_state(data):
-    """Form nhap tay tren web -> state cung dinh dang voi system_state.capture_system_state()."""
+    """Form nhap tay tren app -> state cung dinh dang voi system_state.capture_system_state()."""
     adapters, comps = [], []
     for i, a in enumerate(_items(data.get("adapters"), "Danh sách card mạng"), 1):
         name = str(a.get("name") or "").strip()

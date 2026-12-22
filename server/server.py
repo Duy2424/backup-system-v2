@@ -1,7 +1,7 @@
 """
-Server: web dieu khien, API cho agent, kho file .bkup (chi them).
+Server: API cho app quan tri va agent, kho file .bkup (chi them).
 
-  /api/ui/*                     API cho web (cookie + X-CSRF-Token)
+  /api/ui/*                     API cho app quan tri (cookie + X-CSRF-Token)
   /api/agents/enroll            may tram dang ky bang MA DANG KY (1 lan / N lan, co han) -> nhan khoa rieng cua may
   /api/jobs/*, /api/storage/*,  API cho agent: chi khoa rieng cua may (X-Agent-Id + X-Agent-Key), go may la thu hoi.
   /api/agent/rpc, /api/kho/*    Token tai khoan KHONG dung duoc o day (chi con cho webhook /api/notify).

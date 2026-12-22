@@ -1,7 +1,7 @@
 """
 Cau hinh chung cho server va agent. Uu tien: bien moi truong > agent/agent_config.txt > mac dinh.
 
-  BACKUP_HOST / BACKUP_PORT              dia chi web + API (mac dinh 0.0.0.0:5000)
+  BACKUP_HOST / BACKUP_PORT              dia chi server (mac dinh 0.0.0.0:5000)
   BACKUP_SECRET_KEY                      khoa phien (khong dat thi tu sinh)
   BACKUP_ADMIN_PASSWORD                  mat khau admin luc khoi tao
   BACKUP_WORK_DIR / BACKUP_STORAGE_DIR / BACKUP_DB
@@ -100,7 +100,7 @@ def read_agent_config():
 
 
 # ===== AGENT: dong co v2 (chia mau + khu trung lap + AES-GCM) =====
-# ENGINE=v2 trong agent_config.txt -> job sao luu/khoi phuc tren web chay bang core/ (kho v2).
+# ENGINE=v2 trong agent_config.txt -> job sao luu/khoi phuc tu app chay bang core/ (kho v2).
 # Mat khau kho nam o MAY AGENT (file V2_PASSWORD_FILE), server khong bao gio giu khoa.
 ENGINE = _env("BACKUP_ENGINE", _agent_cfg.get("ENGINE", "v1")).lower()
 V2_REPO = _env("BACKUP_V2_REPO", _agent_cfg.get("V2_REPO", ""))
@@ -123,7 +123,7 @@ KHO_CA = _env("BACKUP_KHO_CA", "")
 # ===== RPO: bao lau chua co ban sao luu thanh cong thi den vang / do (gio) =====
 RPO_HOURS = float(_env("BACKUP_RPO_HOURS", "24"))
 
-# ===== thong bao TELEGRAM - co the nhap trong web (Cai dat), uu tien hon bien moi truong =====
+# ===== thong bao TELEGRAM - co the nhap trong app (Cai dat), uu tien hon bien moi truong =====
 TELEGRAM_TOKEN = _env("BACKUP_TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = _env("BACKUP_TELEGRAM_CHAT_ID", "")
 

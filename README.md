@@ -285,7 +285,8 @@ $PW = "D:\ThuBackup\mat_khau.txt"; $KHO = "D:\ThuBackup\kho"
 .venv\Scripts\python -m core check --repo $KHO --password-file $PW               # giải mã và kiểm từng mẩu
 ```
 
-Chạy đủ bộ (kho API, server, agent, app quản trị) trên cùng máy, mỗi lệnh một cửa sổ:
+Chạy đủ bộ (kho API, server, agent, app quản trị) trên cùng máy, mỗi lệnh một cửa sổ. Windows mặc định chặn file
+`.ps1`, nên ở cửa sổ mới gõ trước `Set-ExecutionPolicy -Scope Process Bypass -Force` (chỉ có tác dụng trong cửa sổ đó):
 
 ```powershell
 .venv\Scripts\python -m kho --kho D:\ThuBackup\kho        # API kho, 127.0.0.1:8080
@@ -300,6 +301,7 @@ hạn tốc độ) được diễn tập tự động trong `tests\test_incident
 ## Kiểm thử
 
 ```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force   # cho chạy file .ps1 trong cửa sổ này
 .\tasks.ps1 test                     # toàn bộ test (app desktop chạy offscreen)
 .\tasks.ps1 test -K "prune or kho"   # chỉ test có tên khớp
 .\tasks.ps1 stress                   # test áp lực cao (tests\stress), seed ngẫu nhiên mỗi lần

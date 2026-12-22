@@ -1,4 +1,4 @@
-"""Tai khoan: phien dang nhap cua web / app quan tri (session, login, logout), tai khoan cua toi (doi mat khau, token
+"""Tai khoan: phien dang nhap cua app quan tri (session, login, logout), tai khoan cua toi (doi mat khau, token
 webhook) va quan tri nguoi dung (chi admin)."""
 import logging
 import platform

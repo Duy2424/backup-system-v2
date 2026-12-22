@@ -108,7 +108,7 @@ def test_restore_from_copy(tmp_path):
     assert (other / "Data" / "a.txt").read_text() == "A"
 
 
-# --- web + agent
+# --- server + agent
 
 def test_web_copy_backup_and_restore(env, tmp_path):
     import agent.agent as A
@@ -250,7 +250,7 @@ def test_mikrotik_router_via_web_and_agent(env, monkeypatch):
             sealed = conn.execute("SELECT password_sealed FROM routers WHERE id=?", (rid,)).fetchone()["password_sealed"]
         assert sealed.startswith("v1:") and "admin123" not in sealed  # mat khau luu dang ma hoa
         listed = str(s.get(f"{env.url}/api/ui/net/routers").json())
-        assert "admin123" not in listed and "v1:" not in listed  # khong bao gio tra mat khau ve web
+        assert "admin123" not in listed and "v1:" not in listed  # khong bao gio tra mat khau ve app
 
         # kiem tra ket noi -> ghi nhan khoa SSH
         r = s.post(f"{env.url}/api/ui/net/routers/{rid}/test")

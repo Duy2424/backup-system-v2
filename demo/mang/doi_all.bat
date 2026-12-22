@@ -114,7 +114,7 @@ echo.
 
 echo ############################################################
 echo #  XONG - da doi 11 thanh phan.
-echo #  -^> Len WEB UI bam "Restore", roi chay check_all.bat
+echo #  -^> Khoi phuc tu app quan tri, roi chay check_all.bat
 echo #     de xac nhan tat ca da ve trang thai goc.
 echo ############################################################
 pause

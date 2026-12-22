@@ -1,5 +1,5 @@
 """
-Chay job web bang kho v2 (bat bang ENGINE=v2 trong agent_config.txt).
+Chay job tu app quan tri bang kho v2 (bat bang ENGINE=v2 trong agent_config.txt).
 
 Cau hinh he thong ghi ra v2_he_thong/system_state.json, nam cung snapshot voi du lieu.
 """

@@ -1,4 +1,4 @@
-"""Phan dung chung cua cac nhom route: loi tra ve cho client, doc / kiem tra du lieu gui len, xac thuc (phien web
+"""Phan dung chung cua cac nhom route: loi tra ve cho client, doc / kiem tra du lieu gui len, xac thuc (phien app
 + CSRF, khoa rieng cua may tram), trang thai rieng cua moi app (Runtime) va cac buoc tao job dung o nhieu trang."""
 import hmac
 import math
@@ -259,7 +259,7 @@ def user_dir(user_id):
     return d
 
 
-# --- xac thuc: phien web (+ CSRF voi yeu cau ghi), khoa rieng cua may tram
+# --- xac thuc: phien app (+ CSRF voi yeu cau ghi), khoa rieng cua may tram
 
 def ui_auth(admin=False):
     def deco(f):
@@ -352,7 +352,7 @@ def _open_sockets():
     return f() if f else 0
 
 
-# --- tao job tu trang web
+# --- tao job tu app quan tri
 
 def _target_agent(data, default=None):
     """May se chay job. Khong chon: dung `default`; tai khoan chi co 1 may thi giao cho may do;

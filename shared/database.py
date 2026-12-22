@@ -1,4 +1,4 @@
-"""SQLite: users, backups, jobs, schedules, agents, events. Bat WAL de web doc trong luc agent ghi; mat khau bam scrypt."""
+"""SQLite: users, backups, jobs, schedules, agents, events. Bat WAL de app doc trong luc agent ghi; mat khau bam scrypt."""
 import base64
 import hashlib
 import hmac
@@ -1083,7 +1083,7 @@ def count_open_alerts(user_id=None):
 
 
 def ack_event(event_id, verdict, by):
-    """Quan tri bam 'Binh thuong' / 'Su co' (tren web hoac nut Telegram)."""
+    """Quan tri bam 'Binh thuong' / 'Su co' (tren app hoac nut Telegram)."""
     if verdict not in ACK_VALUES:
         raise ValueError(f"verdict khong hop le: {verdict}")
     with get_db() as conn:

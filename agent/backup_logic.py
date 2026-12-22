@@ -35,7 +35,7 @@ _QUEUE_DEPTH = 16  # ~16 MiB dem giua nen va upload
 
 
 class JobCancelled(Exception):
-    """Nguoi dung bam Huy tren web."""
+    """Nguoi dung bam Huy tren app quan tri."""
 
 
 class _Aborted(Exception):

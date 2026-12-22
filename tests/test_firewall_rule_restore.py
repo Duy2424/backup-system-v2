@@ -107,12 +107,12 @@ def test_legacy_snapshot_rules_are_skipped_not_widened(no_real_commands):
 
 
 def test_same_name_group_deleted_once_then_all_members_added(no_real_commands):
-    grp = [rule("Tailscale-In", program="", edge="", protocol="Any", localip="100.74.236.73/255.255.255.255"),
-           rule("Tailscale-In", program="", edge="", protocol="Any", localip="fd7a:115c:a1e0::f42d:ec4a/128")]
+    grp = [rule("Tailscale-In", program="", edge="", protocol="Any", localip="100.101.102.103/255.255.255.255"),
+           rule("Tailscale-In", program="", edge="", protocol="Any", localip="fd7a:115c:a1e0::1234:5678/128")]
     cmds, res = preview(na.restore_firewall_rules, grp)
     assert cmds[0] == 'netsh advfirewall firewall delete rule name="Tailscale-In"'
     assert sum("delete rule" in c for c in cmds) == 1 and len(cmds) == 3
-    assert "localip=100.74.236.73/32" in cmds[1] and "localip=fd7a:115c:a1e0::f42d:ec4a/128" in cmds[2]
+    assert "localip=100.101.102.103/32" in cmds[1] and "localip=fd7a:115c:a1e0::1234:5678/128" in cmds[2]
     assert res["added"] == 2
 
 

@@ -17,12 +17,13 @@ Script demo nằm trong `demo\`:
 ## 0. Biến dùng chung (dán vào mỗi cửa sổ PowerShell mới)
 
 ```powershell
-cd "C:\Users\Admin\Desktop\backup-system-v2-main"
+cd "C:\BackupSystem"                     # thư mục chứa mã nguồn, sửa theo máy đang dùng
+Set-ExecutionPolicy -Scope Process Bypass -Force   # cho chạy file .ps1 trong cửa sổ này
 $env:PYTHONIOENCODING = "utf-8"
 $IP_KHO = "192.168.1.x"                  # IP máy kho (ipconfig trên máy kho)
 $IP_SERVER = "192.168.1.y"               # IP máy server (ipconfig trên máy server); thay số thật, đừng để chữ x / y
 $PW     = "C:\backup-secrets\kho.txt"    # file mật khẩu kho, giống nhau ở 2 máy
-$DATA   = "D:\DemoData"                  # thư mục dữ liệu demo (ổ C chỉ còn ~8 GB trống)
+$DATA   = "D:\DemoData"                  # thư mục dữ liệu demo
 ```
 
 ## 1. Cài đặt (cả 2 máy, làm 1 lần)

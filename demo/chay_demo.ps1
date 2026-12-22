@@ -13,9 +13,9 @@
     Moi cua so la PowerShell -NoExit: dong cua so = tat thanh phan do; Ctrl+C de dung.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File demo\chay_demo.ps1 -KhoIp 100.74.236.73
+    powershell -ExecutionPolicy Bypass -File demo\chay_demo.ps1 -KhoIp 100.101.102.103
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File demo\chay_demo.ps1 -KhoIp 100.74.236.73 -KhongAgent
+    powershell -ExecutionPolicy Bypass -File demo\chay_demo.ps1 -KhoIp 100.101.102.103 -KhongAgent
 #>
 [CmdletBinding()]
 param(

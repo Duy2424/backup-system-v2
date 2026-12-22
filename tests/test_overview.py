@@ -1,6 +1,6 @@
 """
 Trang tong quan - RPO xanh/vang/do, ti le khu trung lap, may & snapshot, tinh trang kho;
-job 'verify' (khoi phuc thu) va 'check' (kiem tra kho) tao tu web, agent chay bang loi v2; lich 'verify'.
+job 'verify' (khoi phuc thu) va 'check' (kiem tra kho) tao tu app, agent chay bang loi v2; lich 'verify'.
 """
 import json
 import os
@@ -143,7 +143,7 @@ def test_empty_overview_rpo_is_red(env, monkeypatch):
     assert k["kho"] is None and k["dedup"]["ratio"] is None and k["rpo_hours"] == config.RPO_HOURS
 
 
-# --- job verify / check qua web, agent chay v2
+# --- job verify / check qua app, agent chay v2
 def test_restore_test_and_repo_check_from_web(env, tmp_path, monkeypatch):
     import agent.agent as A
     from server import notify
