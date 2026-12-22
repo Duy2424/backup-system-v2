@@ -262,6 +262,9 @@ def plan_firewall_rules(rules, current=None):
         except ValueError as e:
             skipped.append(f"{name}: rule đang có trên máy sẽ bị xoá mà không tạo lại được ({e})")
             continue
+        if sorted(cmds) == sorted(back):  # chi khac cach ghi, vd %SystemRoot% va C:\Windows
+            unchanged += len(grp)
+            continue
         todo.append((safe_arg(name), cmds, back))
     return todo, skipped, unchanged
 
@@ -424,16 +427,31 @@ def restore_network_advanced(na, current=None):
                 log.error("Khoi phuc %s loi: %s", key, e)
 
 
+def _names(items, limit=3):
+    return ", ".join(items[:limit]) + (f" và {len(items) - limit} mục nữa" if len(items) > limit else "")
+
+
 def compare_network_advanced(b, c):
+    """Khac biet (chuoi) theo tung muc. Chi dem so luong thi khong thay truong hop mat mot route va thua mot route."""
     diffs = []
-    for key, label in (("routing_table", "Persistent route"), ("firewall_rules", "Firewall rule"),
-                       ("port_proxy", "Portproxy")):
-        if key in b and len(b[key]) != len(c.get(key, [])):
-            diffs.append(f"{label}: {len(c.get(key, []))} -> {len(b[key])}")
+    for key, label, text in (
+            ("routing_table", "route", lambda r: f"{r.get('destination')}/{r.get('mask')} qua {r.get('gateway')}"),
+            ("network_shares", "SMB share", lambda s: f"{s.get('name')} ({str(s.get('path') or '').rstrip(chr(92))})"),
+            ("port_proxy", "portproxy", lambda p: f"{p.get('listen_address')}:{p.get('listen_port')} tới "
+                                                  f"{p.get('connect_address')}:{p.get('connect_port')}")):
+        if key not in b:
+            continue
+        # Windows khong phan biet hoa thuong o ten share va duong dan
+        want, have = ({text(x).lower(): text(x) for x in v} for v in (b[key], c.get(key) or []))
+        extra = [v for k, v in have.items() if k not in want and not k.startswith("0.0.0.0/")]  # route mac dinh cua card
+        for word, items in (("Thiếu", [v for k, v in want.items() if k not in have]), ("Thừa", extra)):
+            if items:
+                diffs.append(f"{word} {label}: {_names(items)}")
+    if b.get("firewall_rules"):
+        todo, skipped, _ = plan_firewall_rules(b["firewall_rules"], c.get("firewall_rules") or [])
+        names = [n for n, _, _ in todo] + [s.partition(":")[0] for s in skipped]
+        if names:
+            diffs.append(f"Rule tường lửa khác: {_names(names)}")
     if "hosts_file" in b and b["hosts_file"] != c.get("hosts_file", ""):
         diffs.append("File hosts đã thay đổi")
-    if "network_shares" in b:
-        missing = {s.get("name") for s in b["network_shares"]} - {s.get("name") for s in c.get("network_shares", [])}
-        if missing:
-            diffs.append(f"Thiếu SMB share: {', '.join(sorted(missing))}")
     return diffs
