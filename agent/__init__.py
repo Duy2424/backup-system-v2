@@ -1,1 +1,1 @@
-"""Agent: nhan job tu server, backup/restore du lieu va cau hinh he thong."""
+"""Agent: nhan job tu server, sao luu va khoi phuc du lieu cung cau hinh he thong."""

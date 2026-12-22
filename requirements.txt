@@ -1,14 +1,14 @@
-# Thu vien cho he thong backup (pin dung version)
-# Cai dat: python -m pip install -r requirements.txt
-#   May quan tri (app desktop):      python -m pip install -r requirements-console.txt
-#   May dev (test cloud, dong goi):  python -m pip install -r requirements-dev.txt
+# Thu vien cua he thong sao luu, ghi ro phien ban.
+#   May chu, may tram:          python -m pip install -r requirements.txt
+#   May quan tri (app desktop): python -m pip install -r requirements-console.txt
+#   May dong goi .exe:          python -m pip install -r requirements-dev.txt
 #
-# Flask        - REST API (server)
-# Werkzeug     - WSGI core cua Flask
-# waitress     - WSGI server cho Windows khi chay that (thay server thu nghiem cua Flask)
-# Requests     - agent / app goi REST API len server
-# cryptography - AES-256-GCM (ban moi), AES-CBC (doc ban backup cu), scrypt/HKDF
-# zstandard    - nen zstd da luong (thay gzip)
+# flask         REST API cua server
+# werkzeug      phan WSGI cua Flask
+# waitress      chay server that tren Windows, vi server co san cua Flask chi de thu
+# requests      agent va app goi REST API cua server
+# cryptography  AES-256-GCM, scrypt/HKDF, va AES-CBC de doc ban sao luu cu
+# zstandard     nen zstd da luong
 
 flask==3.0.0
 werkzeug==3.0.1
@@ -16,12 +16,11 @@ waitress==3.0.2
 requests==2.31.0
 cryptography==42.0.5
 zstandard==0.23.0
-# paramiko     - SSH/SFTP toi router MikroTik (sao luu / khoi phuc cau hinh router)
+# SSH/SFTP toi router MikroTik, de sao luu va khoi phuc cau hinh router
 paramiko==3.5.0
-# boto3        - day kho len S3 / MinIO / Backblaze B2 / Wasabi co Object Lock (ban sao bat bien)
+# Day kho len S3, MinIO, Backblaze B2 hay Wasabi co Object Lock, de ban sao khong sua xoa duoc
 boto3==1.35.90
 
-# ----- kho v2 / kiem thu -----
-# fastcdc - cat mau theo noi dung (FastCDC, ban Cython). PIN DUNG: ranh gioi mau phu thuoc cai dat.
+# Cat mau theo noi dung cho kho v2 (FastCDC, ban Cython). Dung doi phien ban: ranh gioi mau phu thuoc cach thu vien
+# nay cai dat thuat toan.
 fastcdc==1.7.0
-pytest==8.3.3

@@ -1,7 +1,7 @@
 """
-Dia chi de may khac (agent, app quan tri) noi toi server - thay cho 127.0.0.1.
+Dia chi de may khac (agent, app quan tri) noi toi server, thay cho 127.0.0.1.
 
-Uu tien: ten MagicDNS cua Tailscale (on dinh, khong doi khi doi IP) > IP Tailscale 100.64.0.0/10 > IP LAN.
+Uu tien ten MagicDNS cua Tailscale vi doi IP no van giu nguyen, roi toi IP Tailscale 100.64.0.0/10, cuoi cung la IP LAN.
 """
 import ipaddress
 import json
@@ -23,7 +23,7 @@ def _local_ipv4():
             ips.add(addr[0])
     except OSError:
         pass
-    try:  # IP cua card di ra Internet (khong gui goi tin nao, chi chon route)
+    try:  # IP cua card di ra Internet; chi chon route, khong gui goi tin nao
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("192.0.2.1", 9))
             ips.add(s.getsockname()[0])
@@ -52,7 +52,7 @@ def _tailscale_status():
 
 
 def server_addresses(port, scheme="http", ttl=60):
-    """-> {"recommended": url, "candidates": [{"url", "kind", "note"}], "tailscale": {...}|None, "hostname"}"""
+    """Tra ve {"recommended": url, "candidates": [{"url", "kind", "note"}], "tailscale": {...}|None, "hostname"}."""
     if _cache["value"] and time.monotonic() - _cache["at"] < ttl and _cache["value"]["port"] == port:
         return _cache["value"]
     host = socket.gethostname()

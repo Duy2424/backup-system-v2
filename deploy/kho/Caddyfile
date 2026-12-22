@@ -1,13 +1,13 @@
-# Caddy dung truoc API kho: ket thuc TLS + bat buoc chung chi client (mTLS).
+# Caddy dung truoc API kho: nhan ket noi TLS va bat may goi phai co chung chi (mTLS).
 #
-#   caddy run --config Caddyfile            (chay tu thu muc deploy\kho - duong dan certs\ la tuong doi)
-#   caddy validate --config Caddyfile       (kiem tra cu phap)
-#   caddy reload --config Caddyfile         (sau khi them/thu hoi may - can bat admin API, xem ghi chu duoi)
+#   caddy run --config Caddyfile            chay trong thu muc deploy\kho, vi duong dan certs\ la tuong doi
+#   caddy validate --config Caddyfile       kiem tra cu phap
+#   caddy reload --config Caddyfile         nap lai sau khi them hay thu hoi may, chi dung duoc khi bo dong `admin off`
 #
-# Chung chi tao bang make_certs.ps1 (-InitCA, -Server, -Client <ten>). Thu hoi mot may: make_certs.ps1 -Revoke <ten>
-# roi khoi dong lai Caddy (hoac `caddy reload` neu bo dong `admin off`).
-# App kho (python -m kho) chi nghe 127.0.0.1:8080; tu ngoai chi vao duoc qua cong 8443 nay, va chi khi
-# co chung chi client nam trong danh sach cho phep (clients.caddy).
+# Chung chi tao bang make_certs.ps1 (-InitCA, -Server, -Client <ten>). Muon thu hoi mot may thi chay
+# make_certs.ps1 -Revoke <ten> roi khoi dong lai Caddy.
+# App kho (python -m kho) chi nghe 127.0.0.1:8080. Tu ngoai chi vao duoc qua cong 8443 o day, va chi khi may co chung
+# chi nam trong danh sach cho phep (clients.caddy).
 
 {
 	auto_https off
@@ -19,8 +19,8 @@
 		client_auth {
 			mode require_and_verify
 			trusted_ca_cert_file certs/ca.crt
-			# Danh sach may duoc phep (allow-list): moi dong "trusted_leaf_cert_file certs/clients/<ten>.crt".
-			# make_certs.ps1 sinh lai file nay; xoa dong = thu hoi.
+			# Danh sach may duoc phep, moi dong la "trusted_leaf_cert_file certs/clients/<ten>.crt".
+			# make_certs.ps1 sinh lai file nay, may nao mat dong la bi thu hoi.
 			import clients.caddy
 		}
 	}
@@ -31,7 +31,7 @@
 	}
 
 	reverse_proxy 127.0.0.1:8080 {
-		# Kho ghi log ai goi (subject chung chi client), xem kho\logs\kho.log
+		# gui kem subject cua chung chi de kho ghi vao logs\kho.log xem may nao goi
 		header_up X-Client-Subject {http.request.tls.client.subject}
 		transport http {
 			response_header_timeout 300s

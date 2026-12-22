@@ -1,7 +1,7 @@
 """
-Sao luu kieu .bkup: doc moi file mot lan -> tar -> zstd -> AES-256-GCM -> gui len server dang stream.
+Sao luu kieu .bkup. Moi file chi doc mot lan, di qua tar, zstd, AES-256-GCM roi gui thang len server.
 
-Trong tar: _meta/ (metadata, cau hinh he thong, snapshot), _sql/, _registry/, _data/.
+Trong tar co _meta/ (metadata, cau hinh he thong, snapshot), _sql/, _registry/ va _data/.
 """
 import hashlib
 import io
@@ -10,6 +10,7 @@ import logging
 import os
 import queue
 import re
+import secrets
 import shutil
 import tarfile
 import threading
@@ -20,7 +21,7 @@ import zstandard
 
 from shared import config
 from shared.encryption_utils import EncryptWriter
-from shared.snapshot import ExcludeMatcher, long_path, scan_files
+from shared.snapshot import ExcludeMatcher, long_path, scan_files, tar_name
 from shared.text import vn_bytes, vn_int, vn_mb, vn_num
 from agent import sql_registry, system_state
 from agent.remote_storage import RemoteStorageClient
@@ -30,11 +31,11 @@ log = logging.getLogger("agent.backup")
 FORMAT_VERSION = "1.5"
 ZSTD_LEVEL = 3
 COPY_BUF = 1024 * 1024
-_QUEUE_DEPTH = 16  # ~16 MiB dem giua nen va upload
+_QUEUE_DEPTH = 16  # khoang 16 MiB dem giua nen va upload
 
 
 class JobCancelled(Exception):
-    """Nguoi dung bam Huy tren web."""
+    """Nguoi dung bam Huy tren app quan tri."""
 
 
 class _Aborted(Exception):
@@ -42,25 +43,29 @@ class _Aborted(Exception):
 
 
 class _QueueSink:
-    """Dau cuoi pipeline: day tung doan da ma hoa vao queue cho thread upload."""
+    """Cuoi pipeline: day tung doan da ma hoa vao queue cho thread upload."""
 
     def __init__(self, q, abort):
         self.q, self.abort = q, abort
 
     def write(self, b):
         data = bytes(b)
+        self.put(data)
+        return len(data)
+
+    def put(self, item):
+        """Cho toi khi hang doi co cho. Thread upload da chet (abort) thi dung, khong cho mai. None la het du lieu."""
         while True:
             if self.abort.is_set():
                 raise _Aborted()
             try:
-                self.q.put(data, timeout=0.5)
-                return len(data)
+                return self.q.put(item, timeout=0.5)
             except queue.Full:
                 continue
 
 
 class _Counter(io.RawIOBase):
-    """Lop mong cho tarfile (can tell()) + dem byte chua nen."""
+    """Lop mong cho tarfile (can tell()), dem luon so byte chua nen."""
 
     def __init__(self, inner):
         super().__init__()
@@ -79,20 +84,25 @@ class _Counter(io.RawIOBase):
 
 
 class _HashingReader:
-    """Doc DUNG `size` byte (tarfile yeu cau), bam SHA-256 tren duong di.
-    File bi rut ngan giua chung -> bu 0 va danh dau; file dai them -> chi lay `size` byte."""
+    """Doc dung `size` byte vi tarfile yeu cau vay, vua doc vua bam SHA-256.
+
+    File bi rut ngan giua chung thi bu 0 va danh dau, dai them thi chi lay `size` byte. Khong doc tiep duoc (vung bi
+    khoa, cung tu hong) thi bu 0 va giu loi o `error`, file nay khong tinh la da sao luu."""
 
     def __init__(self, f, size, on_bytes):
         self.f, self.left, self.on_bytes = f, size, on_bytes
         self.h = hashlib.sha256()
-        self.changed = False
+        self.changed, self.error = False, None
 
     def read(self, n=-1):
         if n is None or n < 0 or n > self.left:
             n = self.left
         parts, got = [], 0
         while got < n:
-            b = self.f.read(n - got)
+            try:
+                b = b"" if self.error else self.f.read(n - got)
+            except OSError as e:
+                self.error, b = e, b""
             if not b:
                 self.changed = True
                 b = b"\x00" * (n - got)
@@ -105,10 +115,10 @@ class _HashingReader:
         return data
 
 
-def _add_bytes(tar, name, data, mtime=None):
+def _add_json(tar, name, value):
+    data = json.dumps(value, ensure_ascii=False, default=str).encode("utf-8", "surrogatepass")
     ti = tarfile.TarInfo(name)
-    ti.size = len(data)
-    ti.mtime = mtime or time.time()
+    ti.size, ti.mtime = len(data), time.time()
     tar.addfile(ti, io.BytesIO(data))
 
 
@@ -118,7 +128,7 @@ def _safe_name(s):
 
 def perform_backup(user, paths=None, backup_type="full", components=None, progress_cb=None, full=None):
     """
-    Backup chon loc theo thanh phan. Tra ve dict:
+    Sao luu cac thanh phan duoc chon. Tra ve dict:
       {success, filename, size, sha256, components, snapshot_summary, stats}
     progress_cb(percent, message) co the nem JobCancelled de dung.
     """
@@ -131,39 +141,45 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
             except JobCancelled:
                 if cancellable:
                     raise
-                # Du lieu da len kho xong: huy luc nay chi de lai file mo coi -> cho hoan tat
+                # Du lieu da len kho xong, huy luc nay chi de lai file mo coi nen cho hoan tat
         log.info("[%3d%%] %s", int(p), m)
 
-    # ----- thanh phan -----
+    # --- thanh phan
     comps = [c for c in (components or config.BACKUP_COMPONENTS) if c in config.BACKUP_COMPONENTS]
     comps = comps or list(config.BACKUP_COMPONENTS)
     do_files = "files" in comps
-    # full: agent bao nguoi dung da chon TOAN BO (phan file da chep rieng ra noi chi dinh) -> van kem SQL + Registry
+    # full: agent bao nguoi dung da chon toan bo. Phan file tuy da chep rieng ra noi khac, ban nay van kem SQL va
+    # Registry.
     is_full = full if full is not None else set(comps) >= set(config.BACKUP_COMPONENTS)
     backup_type = "full" if is_full else "selected"
 
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"backup_{_safe_name(user['username'])}_{stamp}.bkup"
+    # Duoi ngau nhien de hai may cua cung tai khoan sao luu trong cung mot giay khong trung ten
+    filename = f"backup_{_safe_name(user['username'])}_{datetime.now():%Y%m%d_%H%M%S}_{secrets.token_hex(3)}.bkup"
     work_dir = os.path.join(config.BACKUP_TEMP_DIR, filename[:-5])
     os.makedirs(work_dir, exist_ok=True)
     progress(1, f"Bắt đầu sao lưu ({'toàn bộ' if is_full else 'chọn lọc'}): {', '.join(comps)}")
 
     try:
-        # ===== 1. Danh sach file (chi metadata, chua doc noi dung) =====
-        file_list, used_paths, skipped = [], [], []
+        # 1. Danh sach file, chi lay metadata, chua doc noi dung
+        file_list, used_paths, skipped, partial, khos = [], [], [], [], []
         if do_files:
-            used_paths = [p for p in (paths or config.DEFAULT_BACKUP_PATHS) if os.path.exists(p)]
+            want = paths or config.DEFAULT_BACKUP_PATHS
+            used_paths = [p for p in want if os.path.exists(p)]
             if not used_paths:
-                raise ValueError(f"Không có đường dẫn nào tồn tại để sao lưu: {paths or config.DEFAULT_BACKUP_PATHS}")
+                raise ValueError("Không tìm thấy nguồn nào để sao lưu: "
+                                 + (", ".join(map(str, want[:3])) or "chưa chọn thư mục"))
             progress(2, "Đang quét thư mục...")
             matcher = ExcludeMatcher.from_config(config)
             file_list = list(scan_files(used_paths, matcher,
                                         on_error=lambda p, e: skipped.append({"path": p, "error": str(e)})))
+            khos = list(matcher.khos.values())
+            if khos and not file_list:
+                raise ValueError(f"Không có gì để sao lưu ngoài kho v2: {', '.join(khos)}")
         total_bytes = sum(st.st_size for _, _, st in file_list)
         if do_files:
             progress(5, f"Tìm thấy {vn_int(len(file_list))} file, {vn_bytes(total_bytes)}")
 
-        # ===== 2. System state / SQL / Registry =====
+        # 2. Cau hinh he thong, SQL, Registry
         progress(6, "Đang ghi nhận cấu hình hệ thống...")
         sys_state = system_state.capture_system_state(comps)
         bak_files, reg_files = [], []
@@ -174,7 +190,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
             progress(10, "Đang xuất Windows Registry...")
             reg_files = sql_registry.backup_registry(os.path.join(work_dir, "registry"))
 
-        # ===== 3. Pipeline tar -> zstd -> AES-GCM -> upload =====
+        # 3. Pipeline tar, zstd, AES-GCM, upload
         client = RemoteStorageClient(config.SERVER_URL, headers=user.get("_auth_headers"))
         if not client.ping():
             raise ConnectionError(f"Không kết nối được server {config.SERVER_URL}")
@@ -218,9 +234,9 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                 pct = 12 + 85 * done[0] / total_bytes if total_bytes else 50
                 progress(pct, f"Đã xử lý {vn_num(done[0] / 1048576, 0)}/{vn_mb(total_bytes, 0)}")
 
-        enc = zw = None
+        enc, sink = None, _QueueSink(q, abort)
         try:
-            enc = EncryptWriter(_QueueSink(q, abort), user["encryption_key"])
+            enc = EncryptWriter(sink, user["encryption_key"])
             zw = zstandard.ZstdCompressor(level=ZSTD_LEVEL, threads=-1).stream_writer(
                 enc, closefd=False, write_return_read=True)
             counter = _Counter(zw)
@@ -233,9 +249,8 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                     "version": FORMAT_VERSION, "compression": "zstd", "has_files": do_files,
                     "has_sql": bool(bak_files), "has_registry": bool(reg_files),
                 }
-                _add_bytes(tar, "_meta/metadata.json", json.dumps(meta, ensure_ascii=False, indent=1).encode())
-                _add_bytes(tar, "_meta/system_state.json",
-                           json.dumps(sys_state, ensure_ascii=False, default=str).encode())
+                _add_json(tar, "_meta/metadata.json", meta)
+                _add_json(tar, "_meta/system_state.json", sys_state)
                 for b in bak_files:
                     tar.add(b, arcname=f"_sql/{os.path.basename(b)}")
                 for r in reg_files:
@@ -249,10 +264,14 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                         done[0] += st.st_size
                         continue
                     with f:
-                        ti = tarfile.TarInfo(f"_data/{rel}")
+                        ti = tarfile.TarInfo(f"_data/{tar_name(rel)}")
                         ti.size, ti.mtime, ti.mode = st.st_size, st.st_mtime, 0o644
                         hr = _HashingReader(f, st.st_size, on_bytes)
                         tar.addfile(ti, hr)
+                    if hr.error:
+                        skipped.append({"path": abs_path, "error": str(hr.error)})
+                        partial.append(rel)
+                        continue
                     snap_files[rel] = {"abs_path": abs_path, "size": st.st_size, "mtime": st.st_mtime,
                                        "hash": hr.h.hexdigest(),
                                        "attrs": getattr(st, "st_file_attributes", 0)}
@@ -262,11 +281,12 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                 snapshot = {"created_at": meta["created_at"], "paths": used_paths, "files": snap_files,
                             "total_files": len(snap_files),
                             "total_size": sum(v["size"] for v in snap_files.values()),
-                            "skipped": skipped[:500]}
-                _add_bytes(tar, "_meta/snapshot.json", json.dumps(snapshot, ensure_ascii=False).encode())
+                            "skipped": skipped[:500], "skipped_total": len(skipped),
+                            "partial": partial}  # co trong _data/ nhung chi doc duoc mot phan nen khong khoi phuc
+                _add_json(tar, "_meta/snapshot.json", snapshot)
             zw.close()
             enc.close()
-            q.put(None)
+            sink.put(None)
         except BaseException as e:
             abort.set()
             if enc is not None:
@@ -291,6 +311,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
         return {
             "success": True, "filename": filename, "size": upload_result["size"],
             "sha256": upload_result["sha256"], "components": comps,
+            "missing": [p for p in paths if p not in used_paths] if do_files and paths else [], "kho_skipped": khos,
             "snapshot_summary": {"total_files": len(snap_files),
                                  "total_size": snapshot["total_size"] if do_files else 0,
                                  "components": comps, "skipped": len(skipped)},

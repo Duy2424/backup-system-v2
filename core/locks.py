@@ -1,16 +1,15 @@
 """
-Repository locks: any number of shared users OR one exclusive maintenance task (prune), never both.
+Khoa cua kho. Cung luc thi hoac nhieu ben dung chung, hoac mot minh viec bao tri (prune).
 
-Shared users are everything that reads or adds packs: the kho API server (for its whole lifetime), backups, restores,
-restore tests and integrity checks. Prune deletes and repacks packs, so it must not run under any of them.
+Dung chung la moi viec doc hay them pack: dich vu API kho (giu khoa suot luc chay), sao luu, khoi phuc, khoi phuc thu va
+kiem tra toan ven. Prune xoa va gom lai pack nen khong duoc chay khi con ben nao trong so nay.
 
-Files in <repo>/locks/:
-  shared-<random>.lock  one per active user
-  prune.lock            exclusive (name kept from earlier versions)
+File trong <kho>/locks/:
+  shared-<ngau nhien>.lock  moi ben dang dung mot file
+  prune.lock                khoa doc quyen
 
-Both sides announce themselves first and look for the other side second, so two racing processes cannot both
-proceed. Live locks are refreshed every minute; a lock untouched for STALE_SECONDS belongs to a dead process
-and is ignored.
+Ben nao cung tao khoa cua minh truoc roi moi tim khoa cua ben kia, nen hai tien trinh chay dua khong the cung lot qua.
+Khoa dang dung duoc lam moi moi phut. Khoa de yen qua STALE_SECONDS la cua tien trinh da chet, bo qua.
 """
 import json
 import logging
@@ -36,6 +35,8 @@ def _is_stale(path, now=None):
         return (now or time.time()) - path.stat().st_mtime > STALE_SECONDS
     except FileNotFoundError:
         return True
+    except OSError:  # Windows: vua bi xoa nhung noi khac con mo (diet virus, SMB), coi nhu con song
+        return False
 
 
 def _info(kind):
@@ -49,8 +50,9 @@ def live_shared(root):
 
 
 class RepoLock:
-    """Context manager. exclusive=False: shared lock; exclusive=True: maintenance lock.
-    best_effort (shared only): if the lock file cannot be created (read-only share, ACL), carry on without it."""
+    """Context manager. exclusive=False la khoa dung chung, exclusive=True la khoa bao tri.
+
+    best_effort (chi voi khoa dung chung): khong tao duoc file khoa thi van lam tiep, vd thu muc chia se chi cho doc."""
 
     def __init__(self, root, exclusive=False, best_effort=False):
         self.dir = Path(root) / "locks"
@@ -60,7 +62,7 @@ class RepoLock:
         self._stop = threading.Event()
         self._thread = None
 
-    # --- acquire / release
+    # --- lay va nha khoa
     def acquire(self):
         if self.exclusive:
             self._acquire_exclusive()
@@ -71,28 +73,33 @@ class RepoLock:
         return self
 
     def _acquire_exclusive(self):
-        self.dir.mkdir(parents=True, exist_ok=True)
-        path = self.dir / EXCLUSIVE_NAME
-        for attempt in (0, 1):
+        path, tries = self.dir / EXCLUSIVE_NAME, 5
+        while True:
+            tries -= 1
             try:
+                self.dir.mkdir(parents=True, exist_ok=True)
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 break
             except FileExistsError:
-                if attempt == 0 and _is_stale(path):
+                if tries and _is_stale(path):
                     log.warning("Bỏ khoá dọn kho cũ của tiến trình đã dừng: %s", path)
                     self._unlink(path)
                     continue
                 raise RepoError(f"Đang có tiến trình dọn kho khác ({path}). Nếu chắc chắn không có, xoá file này "
                                 f"(hoặc chờ {STALE_SECONDS // 60} phút để khoá tự hết hạn)") from None
+            except OSError as e:  # Windows: khoa cu da xoa nhung noi khac con mo (diet virus, SMB)
+                if not tries:
+                    raise RepoError(f"Không tạo được khoá {path}: {e}") from None
+                time.sleep(0.2)
         with os.fdopen(fd, "wb") as f:
             f.write(_info("prune"))
         self.path = path
-        users = live_shared(self.dir.parent)  # announced first, now look for users
+        users = live_shared(self.dir.parent)  # da dat khoa cua minh, gio moi tim ben dang dung
         if users:
             self.release()
             raise RepoError(f"Kho đang được dùng ({len(users)} tiến trình: dịch vụ API kho, sao lưu, khôi phục hoặc "
                             f"kiểm tra đang chạy). Dừng dịch vụ API kho, chờ các tác vụ xong rồi chạy lại.")
-        for p in self.dir.glob(SHARED_GLOB):  # leftovers of crashed processes
+        for p in self.dir.glob(SHARED_GLOB):  # rac cua tien trinh da chet
             if _is_stale(p):
                 self._unlink(p)
 
@@ -107,7 +114,7 @@ class RepoLock:
                 raise RepoError(f"Không tạo được khoá trong {self.dir}: {e}") from None
             log.warning("Không tạo được khoá trong %s (%s) - tiếp tục không khoá", self.dir, e)
         ex = self.dir / EXCLUSIVE_NAME
-        if ex.exists() and not _is_stale(ex):  # announced first, now look for a running prune
+        if ex.exists() and not _is_stale(ex):  # da dat khoa cua minh, gio moi xem co prune nao dang chay
             self.release()
             raise RepoError("Kho đang được dọn (prune) - thử lại sau khi dọn xong")
 

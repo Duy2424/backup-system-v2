@@ -1,5 +1,5 @@
-"""Trang tong quan (sao luu, may, job dang chay, lich sap toi, canh bao, cloud) va thong tin he thong / suc chua
-cua server (ket noi, long-poll)."""
+"""Trang tong quan (sao luu, may, job dang chay, lich sap toi, canh bao, cloud) va suc chua cua server (ket noi,
+long-poll)."""
 import platform
 import shutil
 import time
@@ -10,6 +10,7 @@ from shared import config, database
 from server import cloud, monitor, scheduler
 from server.routes.common import _agent_names, _open_sockets, rt, ui_auth
 from server.routes.serializers import agent_out, backup_out, event_out, job_out, schedule_out
+from shared.text import os_name
 
 bp = Blueprint("overview", __name__)
 
@@ -21,7 +22,7 @@ def ui_overview():
     hub = rt().hub
     st = database.backup_stats(uid)
     active = database.active_job(uid)
-    agents = database.list_agents(uid)  # doc 1 lan, dung chung cho ca trang tong quan
+    agents = database.list_agents(uid)  # doc mot lan, dung chung cho ca trang
     names = _agent_names(uid, agents)
     scheds = [s for s in scheduler.list_schedules(uid) if s["enabled"] and s.get("next_run")]
     nxt = min(scheds, key=lambda s: s["next_run"]) if scheds else None
@@ -55,7 +56,7 @@ def ui_system():
         disk = {"total": du.total, "used": du.used, "free": du.free}
     except OSError:
         disk = None
-    return jsonify({"version": config.VERSION, "hostname": platform.node(), "platform": platform.platform(),
+    return jsonify({"version": config.VERSION, "hostname": platform.node(), "platform": os_name(),
                     "storage_dir": config.STORAGE_DIR if g.user["role"] == "admin" else None,
                     "disk": disk, "server_time": database.now_iso(),
                     "capacity": {"threads": config.SERVER_THREADS, "connection_limit": config.CONNECTION_LIMIT,
@@ -65,14 +66,14 @@ def ui_system():
 
 
 def _conn_stats():
-    """Chan doan suc chua: ket noi dang co yeu cau / keep-alive dang ranh, va ranh bao lau."""
+    """Xem server con cho khong: bao nhieu ket noi dang co yeu cau, bao nhieu dang ranh (keep-alive) va ranh bao lau."""
     m = current_app.config.get("socket_map")
     if m is None:
         return None
     now, busy, idle, ages = time.time(), 0, 0, []
     for ch in list(m.values()):
         if not hasattr(ch, "requests"):
-            continue  # socket dang nghe / trigger
+            continue  # socket dang nghe hoac trigger
         if ch.requests:
             busy += 1
         else:

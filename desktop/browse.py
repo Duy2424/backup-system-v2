@@ -1,34 +1,36 @@
 """
-Xem file trong mot ban sao luu kho v2 va tai ve tung file / thu muc.
-Server khong giu mat khau kho: mot agent dang truc tuyen mo snapshot va chi giai ma DANH SACH (ten, kich thuoc,
-ngay sua). Noi dung van ma hoa trong kho va cloud; chi giai ma khi tai ve, tren may nhan file.
+Xem file trong mot ban sao luu kho v2 va tai ve tung file, thu muc.
+
+Server khong giu mat khau kho nen nho mot agent dang truc tuyen mo snapshot. Agent chi giai ma danh sach (ten, kich
+thuoc, ngay sua). Noi dung file van ma hoa trong kho va cloud, chi giai ma khi tai ve, tren may nhan file.
 """
 from html import escape
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QComboBox, QDialog, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTreeWidget,
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout)
 
 from desktop import fmt, icons, tasks, theme
-from desktop.picker import pick_remote
-from desktop.widgets import Banner, button, confirm, fit_to_screen, label, plain_tip, set_busy, toast, tool_button
+from desktop.pages.base import FormDialog
+from desktop.picker import SearchEdit, pick_remote
+from desktop.widgets import Banner, button, confirm, fit_to_screen, label, plain_tip, toast, tool_button
 
 PAGE = 300
-BROWSE_TIMEOUT = 130  # server cho agent toi 120 giay (lan dau mo ban lon); cho them chut cho duong mang
+BROWSE_TIMEOUT = 130  # giay; server cho agent toi 120 giay (lan dau mo ban lon), them mot chut cho duong mang
 LAST_TARGET = "browse/last_target"
 
 
-class BrowseDialog(QDialog):
+class BrowseDialog(FormDialog):
     def __init__(self, parent, api, b, agents):
         super().__init__(parent)
         self.api, self.b = api, b
         self.agents = [a for a in agents if not a.get("disabled")]
         self.job = None
-        self.path, self.query = "", ""   # thu muc dang xem ("" = goc) / tu khoa tim theo ten
+        self.path, self.query = "", ""   # thu muc dang xem ("" la goc) va tu khoa tim theo ten
         self.rows, self.total, self.reader = [], 0, ""
-        self.by_path = {}                 # duong dan -> muc cua danh sach dang hien
-        self.picked = {}                  # duong dan -> muc da chon (giu khi chuyen thu muc / tim)
+        self.by_path = {}                 # {duong dan: muc}, cua danh sach dang hien
+        self.picked = {}                  # {duong dan: muc da chon}, giu ca khi chuyen thu muc hay tim
         self._seq = 0                     # chi nhan ket qua cua lan hoi moi nhat
         self.st = QSettings()
 
@@ -53,7 +55,7 @@ class BrowseDialog(QDialog):
         self.crumbs.setTextFormat(Qt.RichText)
         self.crumbs.linkActivated.connect(self._crumb)
         bar.addWidget(self.crumbs, 1)
-        self.search = QLineEdit()
+        self.search = SearchEdit()  # Esc xoa tu khoa truoc, bam lan nua moi dong hop
         self.search.setPlaceholderText("Tìm theo tên trong thư mục này")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(280)
@@ -72,7 +74,7 @@ class BrowseDialog(QDialog):
         hd.setSectionResizeMode(0, QHeaderView.Stretch)
         hd.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         hd.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.tree.itemActivated.connect(self._enter)  # nhan dup / Enter: mo thu muc
+        self.tree.itemActivated.connect(self._enter)  # nhan dup hoac Enter thi mo thu muc
         self.tree.itemChanged.connect(self._checked)
         v.addWidget(self.tree, 1)
 
@@ -85,7 +87,7 @@ class BrowseDialog(QDialog):
         more.addWidget(self.more_btn)
         v.addLayout(more)
 
-        dest = QGridLayout()  # 2 hang: ten may dai khong lan cho o duong dan
+        dest = QGridLayout()  # 2 hang de ten may dai khong lan cho cua o duong dan
         dest.setHorizontalSpacing(10)
         dest.setVerticalSpacing(8)
         dest.setColumnStretch(1, 1)
@@ -99,6 +101,8 @@ class BrowseDialog(QDialog):
             self.agent.setCurrentIndex(i)
         self.target = QLineEdit(self.st.value(LAST_TARGET, "") or "")
         self.target.setPlaceholderText("vd D:\\TaiVe")
+        self.accepted.connect(lambda: self.st.setValue(LAST_TARGET, self.target.text().strip()))
+        self.target.returnPressed.connect(lambda: self.ok.click())
         dest.addWidget(label("Tải về máy", "muted"), 0, 0)
         dest.addWidget(self.agent, 0, 1, 1, 2)
         dest.addWidget(label("Vào thư mục", "muted"), 1, 0)
@@ -121,6 +125,8 @@ class BrowseDialog(QDialog):
         self._timer.setInterval(350)
         self._timer.timeout.connect(self._search_now)
         self.search.textChanged.connect(lambda _t: self._timer.start())
+        self.search.returnPressed.connect(self._search_now)
+        self.search.down.connect(self._into_list)
         self._sync()
         self._load()
 
@@ -141,11 +147,11 @@ class BrowseDialog(QDialog):
                   lambda d: self._loaded(seq, append, d), lambda e: self._failed(seq, append, e), owner=self)
 
     def _loaded(self, seq, append, d):
-        if seq != self._seq:  # nguoi dung da chuyen thu muc / tim tu khac trong luc cho
+        if seq != self._seq:  # trong luc cho, nguoi dung da chuyen thu muc hoac tim tu khac
             return
         new = d.get("entries") or []
         self.rows = self.rows + new if append else list(new)
-        self.total = d.get("total", len(self.rows))
+        self.total = d.get("total") or len(self.rows)
         self.reader = d.get("agent_name") or ""
         self._render(new if append else None)
 
@@ -170,12 +176,13 @@ class BrowseDialog(QDialog):
         self.tree.blockSignals(False)
         self.by_path = {}
         self.status.setText("")
+        self.more_btn.hide()
         self.all_btn.setEnabled(False)
         self._sync()
 
     def _item(self, e):
         is_dir = e.get("type") == "dir"
-        # ket qua tim: hien duong dan tinh tu thu muc dang xem de biet file nam o dau
+        # Ket qua tim thi hien duong dan tinh tu thu muc dang xem, de biet file nam o dau
         name = e["path"][len(self.path) + 1 if self.path else 0:] if self.query else e["name"]
         if e.get("system"):
             name += "  (cấu hình hệ thống)"
@@ -196,7 +203,7 @@ class BrowseDialog(QDialog):
         return it
 
     def _render(self, new=None):
-        self.tree.blockSignals(True)  # setCheckState khi dung danh sach khong phai la nguoi dung bam
+        self.tree.blockSignals(True)  # setCheckState luc dung danh sach khong phai la nguoi dung bam
         if new is None:
             self.tree.clear()
             self.by_path = {}
@@ -253,7 +260,14 @@ class BrowseDialog(QDialog):
         if e and e.get("type") == "dir":
             self._open(e["path"])
 
+    def _into_list(self):
+        """Bam mui ten xuong trong o tim thi sang danh sach ket qua."""
+        self.tree.setFocus()
+        if self.rows and self.tree.currentItem() is None:
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+
     def _search_now(self):
+        self._timer.stop()
         q = self.search.text().strip()
         if q != self.query:
             self.query = q
@@ -271,7 +285,7 @@ class BrowseDialog(QDialog):
         self._sync()
 
     def _check_all(self):
-        on = not all(e["path"] in self.picked for e in self.rows)  # da chon het -> bam lan nua la bo chon
+        on = not all(e["path"] in self.picked for e in self.rows)  # da chon het thi bam lan nua la bo chon
         for e in self.rows:
             if on:
                 self.picked[e["path"]] = e
@@ -313,14 +327,4 @@ class BrowseDialog(QDialog):
                        shown, "Tải về", detail=detail):
             return
         body = {"include": items, "target_dir": target, "agent_id": a["id"]}
-        set_busy(self.ok, True, "Đang gửi…")
-
-        def ok(d):
-            self.st.setValue(LAST_TARGET, target)
-            self.job = d["job"]
-            self.accept()
-
-        def err(e):
-            set_busy(self.ok, False)
-            toast(str(e), "err")
-        tasks.run(lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), ok, err, owner=self)
+        self.submit(self.ok, lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), "job", "Đang gửi…")

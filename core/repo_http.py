@@ -1,7 +1,8 @@
 """
 Client HTTP cua API kho, cung giao dien voi LocalRepo.
 
-Ho tro mTLS, thu lai co backoff khi loi mang hoac 429/5xx (khong thu lai loi TLS), gioi han toc do gui.
+Co mTLS va gioi han toc do gui. Loi mang hoac 429/5xx thi thu lai, lan sau cho lau hon lan truoc. Loi TLS thi khong thu
+lai.
 """
 import logging
 import time
@@ -18,8 +19,8 @@ PIECE = 64 * 1024
 
 
 class _LimitedBody:
-    """Than request stream tung 64 KiB qua bo gioi han toc do. Co __len__ nen requests gui
-    Content-Length that (API kho bat buoc) thay vi Transfer-Encoding: chunked."""
+    """Than request doc tung 64 KiB qua bo gioi han toc do. Co __len__ de requests gui Content-Length that (API kho bat
+    buoc) thay vi Transfer-Encoding: chunked."""
 
     def __init__(self, data, limiter):
         self.data, self.limiter = data, limiter
@@ -38,8 +39,8 @@ class _LimitedBody:
 class HttpRepo(Backend):
     def __init__(self, base_url, cert=None, key=None, ca=None, timeout=(10, 120), retries=6,
                  backoff=1.0, limiter=None, sleep=time.sleep, headers=None, verify=None):
-        """headers: them header xac thuc (vd X-Agent-Id/X-Agent-Key khi di qua proxy kho cua server).
-        verify: False / duong dan CA cho HTTPS tu ky (ca= van dung cho mTLS kieu cu)."""
+        """headers: them header xac thuc, vd X-Agent-Id va X-Agent-Key khi di qua proxy kho cua server.
+        verify: False hoac duong dan file CA cho HTTPS tu ky. ca= van dung cho mTLS."""
         self.base = base_url.rstrip("/")
         self.timeout, self.retries, self.backoff = timeout, retries, backoff
         self.limiter, self.sleep = limiter, sleep
@@ -54,17 +55,16 @@ class HttpRepo(Backend):
         elif verify is not None:
             self.s.verify = verify
         self.bytes_sent = 0
-        self.bytes_received = 0
 
     def describe(self):
         return self.base
 
-    # --- goi + thu lai
+    # --- goi va thu lai
     def _error(self, r):
         try:
             d = r.json()
             code, msg = d.get("error", ""), d.get("message", r.text[:200])
-        except ValueError:
+        except (ValueError, AttributeError):  # khong phai JSON, hoac JSON khong phai object (proxy tra loi thay)
             code, msg = "", r.text[:200]
         text = f"{r.request.method} {r.url} -> {r.status_code} {code}: {msg}"
         if r.status_code == 404:
@@ -84,11 +84,11 @@ class HttpRepo(Backend):
                 r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
             except requests.exceptions.SSLError as e:
                 raise RepoError(f"Lỗi TLS/mTLS với {self.base}: {e}") from None
-            except (requests.ConnectionError, requests.Timeout) as e:
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError,
+                    requests.exceptions.ContentDecodingError) as e:  # ke ca khi dut luc dang nhan do
                 last = f"mất kết nối: {e.__class__.__name__}"
             else:
                 if r.status_code in ok:
-                    self.bytes_received += len(r.content)
                     return r
                 if r.status_code not in RETRY_STATUS:
                     raise self._error(r)
@@ -101,8 +101,8 @@ class HttpRepo(Backend):
             self.sleep(delay)
 
     def _field(self, r, key, kind=list):
-        """Truong `key` trong JSON tra ve. Proxy chen trang HTML / JSON sai khung -> RepoError ro rang, khong
-        ValueError / KeyError lot ra ngoai."""
+        """Lay truong `key` trong JSON tra ve. Proxy chen trang HTML hay JSON sai khung thi nem RepoError cho ro, khong
+        de ValueError / KeyError lot ra ngoai."""
         try:
             value = r.json()[key]
         except (ValueError, KeyError, TypeError):
@@ -122,7 +122,7 @@ class HttpRepo(Backend):
             status = None
         return status if status in ("created", "exists") else ("created" if r.status_code == 201 else "exists")
 
-    # --- 4 lenh chinh
+    # --- bon lenh chinh
     def missing_chunks(self, ids):
         ids = list(ids)
         if not ids:
@@ -139,18 +139,18 @@ class HttpRepo(Backend):
         if start is not None:
             headers = {"Range": f"bytes={start}-" + ("" if end is None else str(end - 1))}
         r = self._req("GET", f"/packs/{pack_id}", ok=(200, 206), headers=headers)
-        if start is not None and r.status_code == 200:  # server / proxy bo qua Range: tra ca file -> tu cat
+        if start is not None and r.status_code == 200:  # server hoac proxy bo qua Range, tra ca file: tu cat lay
             return r.content[start:end]
         return r.content
 
     def get_pack_tail(self, pack_id, n):
         r = self._req("GET", f"/packs/{pack_id}", ok=(200, 206), headers={"Range": f"bytes=-{int(n)}"})
-        return r.content[-n:]  # server khong ho tro Range (200) -> van dung
+        return r.content[-n:]  # server khong ho tro Range (tra 200) van dung
 
     def put_snapshot(self, snapshot_id, data):
         return self._put_bytes(f"/snapshots/{snapshot_id}", data)
 
-    # --- lenh doc bo sung
+    # --- cac lenh doc khac
     def list_snapshots(self):
         return self._field(self._req("GET", "/snapshots"), "snapshots")
 
@@ -179,7 +179,7 @@ class HttpRepo(Backend):
         return self._put_bytes(f"/keys/{key_id}", data)
 
     def list_packs(self):
-        """Kho ban cu chua co GET /packs -> NotImplementedError (check dung cach khac, nhu truoc)."""
+        """Kho ban cu chua co GET /packs thi nem NotImplementedError, check se di cach khac."""
         try:
             return self._field(self._req("GET", "/packs"), "packs")
         except NotFound:

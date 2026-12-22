@@ -18,7 +18,7 @@ import requests  # noqa: E402
 
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
-from shared.text import vn_bytes, vn_int, vn_num  # noqa: E402
+from shared.text import os_name, vn_bytes, vn_int, vn_num  # noqa: E402
 from agent import backup_logic, copy_guard, file_copy, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
@@ -30,18 +30,18 @@ class AgentDisabled(RuntimeError):
 
 
 class AgentUnauthorized(PermissionError):
-    """Server khong nhan khoa cua may (may da bi go / chua dang ky). Agent KHONG tu dang ky lai bang ma cu."""
+    """Server khong nhan khoa cua may: may da bi go hoac chua dang ky. Agent khong tu dang ky lai bang ma cu."""
 
 
-RETRY_WAITS = (2, 4, 8, 15, 30, 30)  # giay cho giua cac lan gui lai ket qua quan trong
-# Server dong may: yeu cau de server DONG ket noi ngay sau khi tra loi. Neu agent tu dong (s.close()) thi server chi
-# biet khi luong I/O cua no rang doc lai socket - do tai 200 may: ~260 ket noi da dong phia agent van chiem cho cua
-# server vai giay, server cham tran 480 ket noi. Ket noi do server dong thi duoc go khoi danh sach ngay.
+RETRY_WAITS = (2, 4, 8, 15, 30, 30)  # giay, nghi giua cac lan gui lai ket qua quan trong
+# Luc server dong may, xin server dong ket noi ngay sau khi tra loi. Neu agent tu dong (s.close()) thi server chi biet
+# khi luong I/O cua no ranh va doc lai socket. Do voi 200 may: khoang 260 ket noi da dong phia agent van chiem cho cua
+# server vai giay, du de cham tran 480 ket noi.
 CLOSE = {"Connection": "close"}
 
 
 class ServerBusy(RuntimeError):
-    """Server dang phuc vu nhieu may (503 busy): quay lai sau `retry_after` giay, khong phai loi ket noi."""
+    """Server dang phuc vu nhieu may (503 busy). Hoi lai sau `retry_after` giay, day khong phai loi ket noi."""
 
     def __init__(self, retry_after):
         super().__init__(f"server bận, thử lại sau {retry_after:g} giây")
@@ -52,8 +52,8 @@ class ServerApi:
     AUTH_HEADERS = ("X-Agent-Id", "X-Agent-Key")
 
     def __init__(self, url, identity=None):
-        """identity: agent.identity.Identity - moi yeu cau xac thuc bang khoa rieng cua may (chua dang ky: khong co)."""
-        from agent.identity import os_name
+        """identity (agent.identity.Identity) de xac thuc moi yeu cau bang khoa rieng cua may. Chua dang ky thi chua co
+        khoa."""
         from shared.fsacl import is_elevated
         self.url = url.rstrip("/")
         self.identity = identity
@@ -67,13 +67,14 @@ class ServerApi:
         })
         if config.SERVER_CA:
             self.s.verify = False if config.SERVER_CA == "0" else config.SERVER_CA
-        self.on_call = None              # agent.control.ControlChannel.dispatch (dat khi kenh dieu khien chay)
-        self.rpc_in_poll = False         # server tra "rpc": true -> luc ranh 1 long-poll mang ca viec + dieu khien
-        self.rpc_known = threading.Event()  # da biet server co ho tro dieu tren chua (sau lan hoi viec dau tien)
-        self.polling_jobs = False        # vong nhan viec dang chay (main_loop) -> kenh dieu khien doi rpc_known
-        self.busy = threading.Event()    # dang chay job: kenh dieu khien tu giu long-poll rieng
+        self.on_call = None              # ControlChannel.dispatch, dat khi kenh dieu khien chay
+        self.rpc_in_poll = False         # server tra "rpc": true thi luc ranh mot long-poll lo ca viec lan dieu khien
+        self.rpc_known = threading.Event()  # da biet server co ho tro dieu tren chua, co sau lan hoi viec dau tien
+        self.polling_jobs = False        # vong nhan viec dang chay (main_loop), kenh dieu khien se doi rpc_known
+        self.busy = threading.Event()    # dang chay job, kenh dieu khien tu giu long-poll rieng
         self.pressure = False            # server dong may: khong giu ket noi ranh, kenh dieu khien hoi ngan
-        self.rejected = False            # lan hoi viec truoc bi tu choi (503): lan sau nhieu kha nang cung vay
+        self.rejected = False            # lan hoi viec truoc bi tu choi (503), lan sau nhieu kha nang cung vay
+        self.unsent = {}                 # {job_id: bao cao cuoi} server chua nhan vi mat mang lau, poll() se gui tiep
         self.apply_auth()
 
     def apply_auth(self):
@@ -86,10 +87,14 @@ class ServerApi:
         return {k: v for k, v in self.s.headers.items() if k in self.AUTH_HEADERS}
 
     def poll(self, startup=False, wait=0.0):
+        for jid, data in list(self.unsent.items()):
+            if self._post(f"{self.url}/api/jobs/{jid}/update", data, 10).status_code < 500:  # 404: job khong con
+                del self.unsent[jid]
         params = {"startup": int(startup), "wait": wait}
         if self.on_call is not None and wait:
             params["rpc"] = 1  # nhan luon yeu cau dieu khien trong long-poll nay
-        # vua bi tu choi (het cho long-poll): server dong ket noi ngay sau khi tra loi, du lan nay co bi tu choi tiep
+        # Lan truoc bi tu choi vi het cho long-poll thi xin server dong ket noi ngay sau khi tra loi, phong khi lan nay
+        # cung vay.
         r = self.s.get(f"{self.url}/api/jobs/poll", params=params, timeout=max(15, wait + 15),
                        headers=CLOSE if self.rejected else None)
         if r.status_code == 401:
@@ -103,13 +108,13 @@ class ServerApi:
         from agent.control import retry_after
         ra = retry_after(r)
         if ra is not None:
-            if "rpc" in params:  # ke ca khi ban: server cho biet long-poll nhan viec co mang yeu cau dieu khien
+            if "rpc" in params:  # cau tra loi 503 cung bao long-poll nhan viec co mang yeu cau dieu khien hay khong
                 try:
                     self.rpc_in_poll = bool(r.json().get("rpc"))
                 except ValueError:
                     pass
                 self.rpc_known.set()
-            self.s.close()  # tra ket noi cho server trong luc cho (server dang het cho)
+            self.s.close()  # server dang het cho nen tra lai ket noi trong luc cho
             self.pressure = self.rejected = True
             raise ServerBusy(ra)
         self.rejected = False
@@ -123,9 +128,10 @@ class ServerApi:
         return d.get("job")
 
     def _post(self, url, payload, timeout, retry=False, close=False):
-        """POST; retry=True: server qua tai / mat ket noi tam thoi -> thu lai (~1,5 phut) thay vi bo ket qua.
-        Chi dung cho yeu cau gui lai vo hai (bao trang thai cuoi, bao sao luu xong - server bo qua lan trung).
-        close=True: server dong ket noi ngay sau khi tra loi (server dang dong may)."""
+        """POST. retry=True thi khi server qua tai hoac mat ket noi tam thoi se thu lai trong khoang 1,5 phut. Chi dung
+        cho yeu cau gui lai vo hai (trang thai cuoi, sao luu xong), server bo qua lan trung.
+
+        close=True: xin server dong ket noi ngay sau khi tra loi, dung luc server dong may."""
         waits = RETRY_WAITS if retry else ()
         for i in range(len(waits) + 1):
             try:
@@ -144,12 +150,17 @@ class ServerApi:
 
     def update(self, job_id, **data):
         final = data.get("status") in ("completed", "failed", "cancelled") or bool(data.get("completed"))
+        if final:
+            data = self.unsent[job_id] = {**self.unsent.get(job_id, {}), **data}
         try:
-            # trang thai cuoi phai toi server (khong thi job treo "dang chay" mai); tien do thi mat 1 lan cung duoc
+            # Trang thai cuoi phai toi duoc server, khong thi job treo "dang chay" mai. Tien do mat mot lan cung khong
+            # sao.
             r = self._post(f"{self.url}/api/jobs/{job_id}/update", data, 10, retry=final, close=self.pressure)
+            if final and r.status_code < 500:
+                del self.unsent[job_id]
             d = r.json() if r.ok else {}
             self.pressure = bool(d.get("close"))
-            if self.pressure:  # server dong may: khong giu ket noi ranh giua 2 lan bao tien do
+            if self.pressure:  # server dong may: khong giu ket noi ranh giua hai lan bao tien do
                 self.s.close()
             return d
         except requests.RequestException as e:
@@ -157,7 +168,7 @@ class ServerApi:
             return {}
 
     def backup_done(self, job_id, payload):
-        self.post(job_id, "backup_done", payload, retry=True)  # server nhan trung -> tra lai ban ghi da tao
+        self.post(job_id, "backup_done", payload, retry=True)  # gui trung thi server tra lai ban ghi da tao
 
     def post(self, job_id, action, payload, timeout=60, retry=False):
         """Gui ket qua cua job len server (net_profile, router_info, router_done...)."""
@@ -172,7 +183,7 @@ class ServerApi:
 
 
 class Reporter:
-    """Gui tien do co gioi han tan suat; nem JobCancelled neu server bao huy."""
+    """Gui tien do nhung khong gui qua day. Nem JobCancelled neu server bao huy."""
 
     def __init__(self, api, job_id, min_interval=1.0):
         self.api, self.job_id, self.min_interval = api, job_id, min_interval
@@ -182,12 +193,12 @@ class Reporter:
         now = time.monotonic()
         gap = now - self.last_t
         due = gap >= self.min_interval
-        jump = pct - self.last_p >= 5 and gap >= self.min_interval / 4  # nhay nhieu %: bao som hon, van co nhip
+        jump = pct - self.last_p >= 5 and gap >= self.min_interval / 4  # nhay nhieu % thi bao som hon, van giu nhip
         if not force and pct < 100 and not (due or jump):
             return
         self.last_t, self.last_p = now, pct
         resp = self.api.update(self.job_id, progress=min(int(pct), 100), message=msg)
-        try:  # server dong may thi gian nhip bao tien do (it may: 1 giay, hang tram may: vai giay)
+        try:  # server dong may thi bao thua hon: it may thi moi giay, tram may thi vai giay
             self.min_interval = max(0.5, min(float(resp.get("every") or self.min_interval), 15.0))
         except (TypeError, ValueError):
             pass
@@ -196,7 +207,7 @@ class Reporter:
 
 
 _v2 = None
-_api = None  # ServerApi dang chay (v2 di qua proxy kho cua server can header xac thuc cua may)
+_api = None  # ServerApi dang chay; v2 di qua proxy kho cua server can header xac thuc cua may
 
 
 def v2_engine():
@@ -213,6 +224,25 @@ def reset_v2():
     _v2 = None
 
 
+def _sources_text(failed):
+    """Doi [{path, error}] cua cac nguon khong sao luu duoc thanh chu de bao cho nguoi dung."""
+    more = f" và {len(failed) - 3} nguồn khác" if len(failed) > 3 else ""
+    return "; ".join(f"{f['path']} ({f['error']})" for f in failed[:3]) + more
+
+
+def _left_out(r):
+    """Nhung gi ban sao luu nay khong co: file khong doc duoc, kho v2, nguon da chon nhung khong con. r la ket qua cua
+    V2Engine.backup hoac perform_backup."""
+    n = r["stats"].get("skipped")
+    text = f", bỏ qua {vn_int(n)} file không đọc được" if n else ""
+    if r["kho_skipped"]:
+        text += f". Không sao lưu kho v2: {', '.join(r['kho_skipped'])}"
+    if r["missing"]:
+        gone = [{"path": p, "error": "không tồn tại"} for p in r["missing"]]
+        text += f". KHÔNG có trong bản này: {_sources_text(gone)}"
+    return text
+
+
 def _legacy_backup(api, job, rep):
     """Job khong co noi luu (lich cu, CLI): file dong goi vao .bkup hoac kho v2."""
     user, params = job["_user"], job.get("params") or {}
@@ -226,7 +256,7 @@ def _legacy_backup(api, job, rep):
         api.backup_done(job["id"], payload)
         s = payload["stats"]
         return (f"Sao lưu v2 xong: {vn_int(s['files'])} file, mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
-                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
+                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây" + _left_out(payload))
     result = backup_logic.perform_backup(user, paths=params.get("paths"),
                                          components=params.get("components"), progress_cb=rep)
     api.backup_done(job["id"], {
@@ -236,51 +266,54 @@ def _legacy_backup(api, job, rep):
     })
     s = result["stats"]
     return (f"Sao lưu xong: {vn_int(s['files'])} file, gửi {vn_bytes(s['bytes_uploaded'])}, "
-            f"{vn_num(s['seconds'])} giây" + (f", bỏ qua {s['skipped']} file" if s["skipped"] else ""))
+            f"{vn_num(s['seconds'])} giây" + _left_out(result))
 
 
 def _scaled(rep, start, end):
-    """Tien do cua 1 phan viec (0-100) -> doan [start, end] cua ca job."""
+    """Doi tien do 0-100 cua mot phan viec sang doan [start, end] cua ca job."""
     return lambda p, m: rep(start + (end - start) * min(max(p, 0), 100) / 100, m)
 
 
 def handle_backup(api, job):
     """
-    Thanh phan "files": agent CHEP nguyen file/thu muc ra noi nguoi dung
-    chon (thay the ban cu hoac luu ban moi). Cac thanh phan cau hinh mang/he thong van vao .bkup (hoac kho v2).
+    Thanh phan "files" duoc chep nguyen ra noi nguoi dung chon, thay ban cu hoac luu thanh ban moi. Cau hinh mang va he
+    thong thi van vao .bkup hoac kho v2.
     """
     user, params = job["_user"], job.get("params") or {}
     rep = Reporter(api, job["id"])
     comps = list(params.get("components") or config.BACKUP_COMPONENTS)
     if "files" in comps and not params.get("dest"):
-        # Job khong co noi luu (lich cu, CLI): file vao .bkup / kho v2
         return _legacy_backup(api, job, rep)
     sys_comps = [c for c in comps if c != "files"]
     full = set(comps) >= set(config.BACKUP_COMPONENTS)
     msgs = []
     if "files" in comps:
-        # Cong chan bat thuong truoc khi chep: file bi ma hoa khong duoc de len ban sao tot
+        # Cong chan bat thuong chay truoc khi chep, khong de file bi ma hoa de len ban sao tot.
         from core.anomaly import AnomalyDetected
+        paths, mode = params.get("paths") or [], params.get("copy_mode") or "replace"
         rep(1, "Kiểm tra dấu hiệu bất thường (file mồi, file bị mã hoá)…")
+        copy_guard.check_targets(file_copy.plan_copy(paths, params["dest"], mode)[0])
         try:
-            _, guard_entries = copy_guard.check(params.get("paths") or [], force=params.get("force") is True)
+            _, guard_entries = copy_guard.check(paths, force=params.get("force") is True)
         except AnomalyDetected as e:
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không chép gì ra nơi lưu: {'; '.join(e.report['reasons'])}") from None
         t0 = time.perf_counter()
-        r = file_copy.copy_to_destination(params.get("paths") or [], params["dest"], params.get("copy_mode") or "replace",
+        r = file_copy.copy_to_destination(paths, params["dest"], mode,
                                           progress_cb=_scaled(rep, 0, 60 if sys_comps else 99))
         secs = time.perf_counter() - t0
         try:
-            copy_guard.save_baseline(params.get("paths") or [], guard_entries)
+            copy_guard.save_baseline(paths, guard_entries)
+            copy_guard.remember_targets(r["items"])
         except OSError as e:
             log.warning("Không lưu được mốc cổng chặn: %s", e)
         api.backup_done(job["id"], {"engine": "copy", "copy": r, "components": ["files"],
                                     "stats": {"seconds": round(secs, 2), "files": r["files"], "bytes_source": r["bytes"],
                                               "skipped": len(r["skipped"])}})
-        replaced = sum(1 for it in r["items"] if it["replaced"])
+        replaced, n_skip = sum(1 for it in r["items"] if it["replaced"]), max(0, len(r["skipped"]) - len(r["failed"]))
         msgs.append(f"Chép {vn_int(r['files'])} file ({vn_bytes(r['bytes'])}) vào {r['dest']}"
                     + (f", thay thế {replaced} bản cũ" if replaced else "")
-                    + (f", bỏ qua {len(r['skipped'])} file không đọc được" if r["skipped"] else ""))
+                    + (f", bỏ qua {vn_int(n_skip)} file không đọc được" if n_skip else "")
+                    + (f". KHÔNG có trong bản sao này: {_sources_text(r['failed'])}" if r["failed"] else ""))
     if not sys_comps:
         return "Sao lưu xong: " + msgs[0]
     rep_sys = _scaled(rep, 60, 100) if "files" in comps else rep
@@ -333,7 +366,7 @@ def handle_restore(api, job):
     def progress(p, m):
         rep(p, m)
         if p >= 100 and not params.get("dry_run"):
-            # Bao xong truoc khi doi IP/firewall (co the cat ket noi toi server)
+            # Bao xong truoc khi doi IP / tuong lua, vi buoc do co the cat ket noi toi server.
             api.update(job["id"], status="completed", progress=100, message=m, completed=True)
 
     res = restore_logic.perform_restore(
@@ -341,17 +374,20 @@ def handle_restore(api, job):
         delete_extra=bool(params.get("delete_extra")), target_dir=params.get("target_dir") or None,
         restore_system=params.get("restore_system", True))
     s = res["compare_result"]["summary"]
+    _raise_file_errors(res, max(0, s["to_add"] + s["to_overwrite"]
+                                - (0 if params.get("target_dir") else res.get("errors_count", 0))))
     head = "Chạy thử" if res["dry_run"] else "Khôi phục xong"
     msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
            f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, "
            f"giữ nguyên {s['unchanged']}")
     if res["system_diffs"]:
         msg += f"; cấu hình hệ thống khác {len(res['system_diffs'])} mục"
-    return msg
+    return msg + _restore_notes(res)
 
 
 def _raise_file_errors(r, done):
-    """Mot vai file khong ghi duoc (dang mo / het quyen): cac file khac da khoi phuc xong, job bao THAT BAI kem ten."""
+    """Vai file khong ghi duoc (dang mo, het quyen): cac file khac da khoi phuc xong, job van bao that bai kem ten
+    file."""
     if r.get("errors_count"):
         sample = "; ".join(f"{e['path']}: {e['error']}" for e in r["errors"][:3])
         raise RuntimeError(f"Đã khôi phục {vn_int(done)} mục nhưng {vn_int(r['errors_count'])} file lỗi - {sample}")
@@ -363,13 +399,15 @@ def _restore_notes(r):
         notes += f"; {vn_int(len(r['delete_errors']))} file thừa không xoá được (đang mở?)"
     if r.get("kept_unreadable"):
         notes += f"; giữ {vn_int(r['kept_unreadable'])} file lúc sao lưu không đọc được"
+    if r.get("kept_own"):
+        notes += f"; để nguyên {vn_int(r['kept_own'])} file của kho v2 và hệ thống sao lưu trên máy"
     if r.get("delete_skipped"):
         notes += f"; {r['delete_skipped']}"
     return notes
 
 
 def _restore_copy(params, rep):
-    """Ban sao luu kieu sao chep: chep nguoc tu noi luu ve vi tri goc (hoac thu muc khac)."""
+    """Ban sao luu kieu chep file: chep nguoc tu noi luu ve vi tri goc hoac thu muc khac."""
     items = params.get("copy_items") or []
     if not items:
         raise ValueError("Bản sao lưu không có danh sách mục đã chép")
@@ -378,7 +416,7 @@ def _restore_copy(params, rep):
                                  progress_cb=rep)
     if len(s["missing"]) == len(items):
         raise FileNotFoundError("Không còn bản sao nào ở nơi lưu: " + ", ".join(s["missing"][:3]))
-    _raise_file_errors(s, s["to_add"] + s["to_overwrite"])
+    _raise_file_errors(s, max(0, s["to_add"] + s["to_overwrite"] - s.get("errors_count", 0)))
     head = "Chạy thử" if params.get("dry_run") else "Khôi phục xong"
     msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
            f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, giữ nguyên {s['unchanged']}")
@@ -387,10 +425,10 @@ def _restore_copy(params, rep):
     return msg + _restore_notes(s)
 
 
-# --- mang: profile + router
+# --- mang: profile va router
 
 def handle_net_capture(api, job):
-    """Chup cau hinh mang hien tai cua may nay thanh 1 profile (luu tren server)."""
+    """Chup cau hinh mang hien tai cua may nay thanh mot profile luu tren server."""
     from agent import system_state
     params = job.get("params") or {}
     rep = Reporter(api, job["id"])
@@ -406,14 +444,14 @@ def handle_net_capture(api, job):
 
 
 def handle_net_apply(api, job):
-    """Ap 1 profile: so voi cau hinh hien tai -> chi chay buoc KHAC BIET. dry_run = chi hien ke hoach."""
+    """Ap mot profile: so voi cau hinh hien tai roi chi chay cac buoc khac biet. dry_run thi chi hien ke hoach."""
     from agent import netplan, system_state
     params = job.get("params") or {}
     rep = Reporter(api, job["id"])
     state = job.get("_profile") or {}
     only = params.get("components") or state.get("components") or None
     rep(10, "Đang đọc cấu hình hiện tại để so sánh…", force=True)
-    current = system_state.capture_system_state(only, firewall_rule_limit=None)  # du rule de khong xoa nham
+    current = system_state.capture_system_state(only, firewall_rule_limit=None)  # lay het rule de khong xoa nham
     steps, warnings = netplan.build_plan(state, current, params.get("map") or {}, only)
     plan_text = netplan.render(steps, warnings)
     name = params.get("profile_name") or "?"
@@ -428,14 +466,14 @@ def handle_net_apply(api, job):
     head = f"Đã áp profile '{name}': {len(steps)} bước" + (f", {len(warnings)} cảnh báo" if warnings else "")
     early = any(st.kind == "adapter" for st in steps)
     if early:
-        # doi IP co the cat ket noi toi server -> bao xong truoc (giong khoi phuc)
+        # Doi IP co the cat ket noi toi server nen bao xong truoc, nhu khi khoi phuc.
         api.update(job["id"], status="completed", progress=100, message=head, completed=True, result=plan_text)
     else:
         rep(50, f"Đang áp {len(steps)} bước…", force=True)
     netplan.apply(steps, log=logs.append)
     errors = [l for l in logs if "LỖI" in l]
     final = plan_text + "\n\n--- Kết quả ---\n" + "\n".join(logs)
-    # job da ket thuc (early) thi phai kem status de server con nhan ket qua; chua ket thuc thi chi gui ket qua
+    # Job da ket thuc (early) thi phai kem status server moi nhan ket qua. Chua ket thuc thi chi gui ket qua.
     api.update(job["id"], **({"status": "completed"} if early else {}), result=final)
     if errors:
         raise RuntimeError(f"{len(errors)} bước lỗi: " + "; ".join(errors[:3]))
@@ -507,7 +545,7 @@ def _need_v2():
 
 
 def handle_verify(api, job):
-    """Khoi phuc thu vai file ngau nhien tu snapshot moi nhat, so SHA-256. Sai -> job that bai."""
+    """Khoi phuc thu vai file ngau nhien tu snapshot moi nhat va so SHA-256. Sai thi job that bai."""
     params = job.get("params") or {}
     rep = Reporter(api, job["id"])
     eng = _need_v2()
@@ -538,28 +576,41 @@ HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle
             "router_test": handle_router_test, "router_backup": handle_router_backup, "router_restore": handle_router_restore}
 
 
+def _error_text(e):
+    """Loi mang cua requests la tieng Anh kem dia chi noi bo ("HTTPConnectionPool(host=...): Max retries exceeded..."),
+    khong dua nguyen van len app."""
+    if isinstance(e, requests.Timeout):
+        return "server không trả lời kịp khi gửi / nhận dữ liệu"
+    if isinstance(e, requests.ConnectionError):
+        return "mất kết nối tới server giữa chừng"
+    return str(e) or type(e).__name__
+
+
 def run_job(api, job):
     jid, jtype = job["id"], job.get("job_type")
     log.info("Nhận job #%s (%s)", jid, jtype)
     if isinstance(job.get("_user"), dict):
-        job["_user"]["_auth_headers"] = api.auth_headers()  # gui/tai file .bkup bang khoa cua may
+        job["_user"]["_auth_headers"] = api.auth_headers()  # gui va tai file .bkup bang khoa cua may
     try:
         handler = HANDLERS.get(jtype)
         if handler is None:
             raise ValueError(f"Loại job không hỗ trợ: {jtype}")
+        # Bao ngay khi nhan viec. Neu hoi viec tiep ma server chua thay lan bao nay, no tuong job mat tren duong va giao
+        # lai.
+        Reporter(api, jid)(0, "Máy đã nhận việc", force=True)
         msg = handler(api, job)
         api.update(jid, status="completed", progress=100, message=msg, completed=True)
         log.info("Job #%s xong: %s", jid, msg)
     except JobCancelled:
         api.update(jid, status="cancelled", message="Đã huỷ theo yêu cầu", completed=True)
         log.info("Job #%s đã huỷ", jid)
-    except Exception as e:  # noqa: BLE001 - moi loi deu bao ve server
+    except Exception as e:  # noqa: BLE001 - loi gi cung bao ve server
         log.error("Job #%s lỗi: %s\n%s", jid, e, traceback.format_exc())
-        api.update(jid, status="failed", message=f"Lỗi: {e}", completed=True)
+        api.update(jid, status="failed", message=f"Lỗi: {_error_text(e)}", completed=True)
 
 
-ENROLL_RECHECK = 60      # giay: chua co ma dang ky dung duoc -> doc lai agent_config.txt moi khoang nay
-ENROLL_WARN_EVERY = 600  # giay: nhac lai loi "can ma dang ky" toi da 1 lan / khoang nay (khong lam day log)
+ENROLL_RECHECK = 60      # giay; chua co ma dang ky dung duoc thi doc lai agent_config.txt theo nhip nay
+ENROLL_WARN_EVERY = 600  # giay; nhac loi "can ma dang ky" toi da mot lan trong khoang nay, khoi day log
 
 
 def _wait(stop, seconds):
@@ -570,10 +621,12 @@ def _wait(stop, seconds):
 
 
 def try_enroll(api, identity, refused):
-    """Dang ky bang ma dang ky hien co (doc lai agent_config.txt moi lan). Khong bao gio dung lai ma da dung de dang ky
-    lan truoc - may bi go tren app thi khong tu quay lai - hay ma server da tu choi (`refused`: dau van tay cac ma do).
-    Dang ky xong: xoa ma khoi agent_config.txt. Tra ve True (da dang ky), False (khong co ma dung duoc / bi tu choi)
-    hoac None (loi tam thoi: mat mang, server ban - nen thu lai)."""
+    """Dang ky bang ma dang co, moi lan deu doc lai agent_config.txt. Dang ky xong thi xoa ma khoi file do.
+
+    Khong dung lai ma da dung lan truoc (may bi go tren app thi khong tu quay lai) hay ma server da tu choi (`refused`
+    giu dau van tay cac ma do).
+    Tra ve True neu da dang ky, False neu khong co ma dung duoc hoac bi tu choi, None neu loi tam thoi (mat mang, server
+    ban) va nen thu lai."""
     from agent.identity import EnrollError, code_fingerprint, current_enroll_code, forget_enroll_code
     code = current_enroll_code()
     fp = code_fingerprint(code) if code else None
@@ -595,9 +648,11 @@ def try_enroll(api, identity, refused):
 
 
 def ensure_enrolled(api, identity, stop=None):
-    """Dang ky may neu chua co khoa. Chua co ma dung duoc -> cho, doc lai agent_config.txt moi phut (quan tri dan ma
-    vao la chay, khong can khoi dong lai agent). Loi mang -> thu lai, tang dan thoi gian cho.
-    Tra ve True khi da dang ky; False neu `stop` duoc dat truoc do."""
+    """Dang ky may neu chua co khoa.
+
+    Chua co ma dung duoc thi cho va doc lai agent_config.txt moi phut, nen quan tri dan ma vao la chay, khong phai khoi
+    dong lai agent. Loi mang thi thu lai, cho lau dan.
+    Tra ve True khi da dang ky, False neu `stop` duoc dat truoc do."""
     if identity.enrolled:
         return True
     refused, backoff, warned = set(), 5, None
@@ -626,7 +681,7 @@ def main_loop():
     except EnrollError as e:
         log.error("%s", e)
         sys.exit(2)
-    scrub_enroll_code(identity)  # token tai khoan ban cu / ma da dung con trong agent_config.txt -> xoa
+    scrub_enroll_code(identity)  # xoa token tai khoan ban cu hoac ma da dung con sot trong agent_config.txt
     api = ServerApi(config.SERVER_URL, identity)
     _api = api
     if config.SERVER_URL.split("//", 1)[-1].startswith(("127.", "localhost")):
@@ -634,7 +689,7 @@ def main_loop():
                  "của server (app quản trị > Máy trạm > Thêm máy).", config.SERVER_URL)
     ensure_enrolled(api, identity)
     wait = max(0.0, config.AGENT_LONG_POLL)
-    api.polling_jobs = wait > 0  # kenh dieu khien doi lan hoi viec dau tien de biet co can long-poll rieng khong
+    api.polling_jobs = wait > 0  # kenh dieu khien doi lan hoi viec dau de biet co can long-poll rieng khong
     ControlChannel(api).start()
     startup, backoff = True, config.AGENT_POLL_INTERVAL
     refused, warned = set(), None
@@ -654,10 +709,10 @@ def main_loop():
                     api.busy.clear()
                 continue
             if wait:
-                continue  # long-poll da cho san, hoi lai ngay
+                continue  # long-poll da cho roi nen hoi lai ngay
         except AgentUnauthorized as e:
-            # khoa bi tu choi: may da bi go khoi he thong. KHONG tu dang ky lai bang ma cu (go may phai co hieu luc);
-            # chi dang ky lai khi quan tri dan MA MOI vao agent_config.txt.
+            # Khoa bi tu choi nghia la may da bi go khoi he thong. Khong tu dang ky lai bang ma cu, neu khong viec go
+            # may khong co tac dung. Chi dang ky lai khi quan tri dan ma moi vao agent_config.txt.
             if try_enroll(api, identity, refused):
                 startup = True
                 continue

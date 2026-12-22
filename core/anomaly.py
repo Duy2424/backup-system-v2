@@ -1,8 +1,9 @@
 """
-Cong chan bat thuong truoc khi sao luu (dau hieu ransomware).
+Cong chan bat thuong truoc khi sao luu, de phat hien ransomware.
 
-Bao dong khi file moi ~bks_canary* bi sua/xoa, hoac khi ti le file doi >= max_change_ratio va trong so do
-ti le file dang ngo (entropy > 7,5 bit/byte, duoi .locked/.encrypted...) >= max_suspicious_ratio.
+Bao dong khi file moi ~bks_canary* bi sua hoac xoa. Cung bao dong khi ti le file doi tu max_change_ratio tro len va
+trong so do ti le file dang ngo (entropy tren 7,5 bit/byte, duoi .locked, .encrypted...) tu max_suspicious_ratio tro
+len.
 """
 import fnmatch
 import math
@@ -11,6 +12,7 @@ from collections import Counter
 
 from core.errors import CoreError
 from shared.snapshot import long_path
+from shared.text import vn_int
 
 CANARY_PATTERNS = ["~bks_canary*"]
 COMPRESSED_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".zip", ".7z", ".rar", ".gz", ".mp4", ".mkv",
@@ -38,7 +40,7 @@ def _is_canary(path, patterns):
 
 
 def assess(entries, parent_snap, cache, thresholds=None, canaries=None):
-    """entries: Entry tu scanner; cache: FileCache cua snapshot cha. Tra ve bao cao (dict)."""
+    """entries la cac Entry tu scanner, cache la FileCache cua snapshot cha. Tra ve bao cao dang dict."""
     t = dict(DEFAULT, **(thresholds or {}))
     pats = list(CANARY_PATTERNS) + list(canaries or [])
     files = [e for e in entries if e.type == "file"]
@@ -76,7 +78,12 @@ def assess(entries, parent_snap, cache, thresholds=None, canaries=None):
     susp_ratio = len(suspicious) / touched if touched else 0.0
     if prev and len(prev) >= t["min_files"] and change_ratio >= t["max_change_ratio"] \
             and susp_ratio >= t["max_suspicious_ratio"]:
-        reasons.append(f"{change_ratio:.0%} file thay đổi và {susp_ratio:.0%} trong số đó có dấu hiệu bị mã hoá")
+        # Noi so file, khong noi phan tram: ma doc doi ten a.docx thanh a.docx.locked thi tinh ca file mat lan file moi,
+        # ra 200%.
+        what = ", ".join(f"{vn_int(len(x))} file {w}" for x, w in (
+            (changed, "bị sửa"), (added, "mới"), (removed, "bị xoá hoặc đổi tên")) if x)
+        reasons.append(f"{what} (bản trước có {vn_int(len(prev))} file), {susp_ratio:.0%} file sửa / mới có dấu hiệu "
+                       "bị mã hoá")
     return {"alarm": bool(reasons), "reasons": reasons, "files": len(files), "changed": len(changed),
             "added": len(added), "removed": len(removed), "change_ratio": round(change_ratio, 4),
             "suspicious": len(suspicious), "suspicious_ratio": round(susp_ratio, 4), "sampled": sampled,

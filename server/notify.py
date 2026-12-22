@@ -1,10 +1,9 @@
 """
-Su kien (muc Thong bao tren web) va tin Telegram kem nut Binh thuong / Su co.
+Su kien (trang Canh bao & su kien tren app) va tin Telegram kem nut Binh thuong / Su co.
 
-TelegramPoller nhan nut bam de xac nhan su kien; /start hoac /id tra ve chat id.
+TelegramPoller nhan nut bam de xac nhan su kien, /start hoac /id thi tra ve chat id.
 """
 import html
-import json
 import logging
 import queue
 import re
@@ -21,12 +20,12 @@ log = logging.getLogger("notify")
 API = "https://api.telegram.org/bot{token}/{method}"
 ICON = {"ok": "✅", "info": "ℹ️", "warn": "⚠️", "err": "❌"}
 ACK_TEXT = {"binh_thuong": "Bình thường", "su_co": "Sự cố"}
-SYNC = False  # test: gui dong bo
-LAST_ERROR = ""  # loi gui gan nhat (hien o nut "Gui tin thu")
+SYNC = False  # True thi gui ngay trong luong goi, khong qua hang doi
+LAST_ERROR = ""  # loi gui gan nhat, hien o nut "Gui tin thu"
 
 
 def settings():
-    """Cau hinh Telegram: web (bang settings) > bien moi truong."""
+    """Cau hinh Telegram. Gia tri nhap trong app (bang settings) duoc uu tien hon bien moi truong."""
     s = database.all_settings("telegram_")
     return {"token": s.get("telegram_token") or config.TELEGRAM_TOKEN or "",
             "chat_id": s.get("telegram_chat_id") or config.TELEGRAM_CHAT_ID or "",
@@ -41,7 +40,7 @@ def telegram(method, token, http_timeout=15, **params):
             d = r.json()
         except ValueError:
             raise RuntimeError(f"Telegram trả về HTTP {r.status_code}") from None
-        if r.status_code == 429 and attempt == 0:  # gui qua nhanh: Telegram bao cho N giay roi gui lai 1 lan
+        if r.status_code == 429 and attempt == 0:  # gui qua nhanh: cho so giay Telegram yeu cau roi gui lai mot lan
             wait = (d.get("parameters") or {}).get("retry_after") or 3
             if wait <= 60:
                 time.sleep(wait)
@@ -59,7 +58,7 @@ def _time(iso):
 
 
 def format_event(ev):
-    """HTML cho Telegram."""
+    """Noi dung tin Telegram, dang HTML."""
     text = f"{ICON.get(ev['level'], '')} <b>{html.escape(ev['title'])}</b>"
     if ev.get("message"):
         text += f"\n{html.escape(ev['message'])}"
@@ -77,7 +76,8 @@ def _buttons(event_id):
 
 
 def send_event(ev, buttons=True, force=False):
-    """Gui mot su kien len Telegram (neu cau hinh). Tra ve message_id hoac None. force: bo qua 'bao khi thanh cong'."""
+    """Gui mot su kien len Telegram neu da cau hinh. Tra ve message_id hoac None. force: gui ca khi dang tat thong bao
+    hay tat tin thanh cong."""
     global LAST_ERROR
     s = settings()
     if not (s["token"] and s["chat_id"]) or (not s["enabled"] and not force):
@@ -105,7 +105,8 @@ IMPORTANT = ("warn", "err")
 
 
 def send_digest(evs, title=None):
-    """Nhieu su kien mot luc -> 1 tin tom tat (khong nut; xac nhan trong app). Tra ve message_id hoac None."""
+    """Nhieu su kien cung luc thi gop thanh mot tin tom tat, khong co nut, xac nhan trong app. Tra ve message_id hoac
+    None."""
     global LAST_ERROR
     s = settings()
     if not (s["token"] and s["chat_id"]) or not s["enabled"]:
@@ -130,14 +131,16 @@ def send_digest(evs, title=None):
 
 
 class Sender(threading.Thread):
-    """Mot luong gui Telegram tuan tu, dung nhip (Telegram: ~1 tin/giay moi chat, ~20 tin/phut moi nhom).
-    Truoc day moi su kien 1 luong -> tram may cung xong viec = tram tin cung luc, Telegram chan (429), canh bao
-    loi bi chim. Gio: it su kien -> gui tung tin co nut; bao su kien -> canh bao / loi van gui rieng (toi da
-    MAX_EACH tin), phan con lai gop thanh 1 tin tom tat."""
-    GAP = 1.1        # giay giua 2 tin
+    """Mot luong duy nhat gui Telegram lan luot, giu dung nhip Telegram cho phep (~1 tin/giay moi chat, ~20 tin/phut moi
+    nhom).
+
+    Tram may cung xong viec ma gui cung luc thi Telegram chan (429), canh bao loi bi chim. Vi vay it su kien thi gui
+    tung tin co nut, nhieu qua thi chi canh bao va loi duoc gui rieng (toi da MAX_EACH tin), phan con lai gop thanh mot
+    tin tom tat."""
+    GAP = 1.1        # giay giua hai tin
     GATHER = 0.5     # giay gom cac su kien den sat nhau
-    BURST = 5        # <= BURST su kien mot dot: gui tung tin
-    MAX_EACH = 10    # bao su kien: toi da chung nay canh bao / loi gui rieng
+    BURST = 5        # mot dot khong qua chung nay su kien thi gui tung tin
+    MAX_EACH = 10    # qua BURST thi chi gui rieng toi da chung nay canh bao / loi
 
     def __init__(self, send=None, digest=None):
         super().__init__(name="telegram-send", daemon=True)
@@ -168,7 +171,7 @@ class Sender(threading.Thread):
                 items.append(self.q.get_nowait())
             except queue.Empty:
                 break
-        db = str(config.DB_PATH)  # su kien cua CSDL khac (chi xay ra khi test doi CSDL) -> bo
+        db = str(config.DB_PATH)  # bo su kien cua CSDL khac
         return db, [(ev, buttons) for ev, buttons, path in items if path == db]
 
     @staticmethod
@@ -176,8 +179,8 @@ class Sender(threading.Thread):
         return db is not None and str(config.DB_PATH) != db
 
     def flush(self, items, db=None):
-        """db: CSDL cua cac su kien. Gui cham (GAP giay / tin) nen xet lai ngay truoc moi lan gui: CSDL da doi (chi
-        xay ra trong test) -> bo phan con lai, khong doc cai dat Telegram tu CSDL khac."""
+        """db la CSDL cua cac su kien. Gui cham (GAP giay moi tin) nen truoc moi lan gui deu xem lai: CSDL da doi thi bo
+        phan con lai, khong doc cai dat Telegram tu CSDL khac."""
         if len(items) <= self.BURST:
             each, rest = items, []
         else:
@@ -222,7 +225,7 @@ def sender():
 
 
 def after_web_ack(ev):
-    """Quan tri xac nhan tren web -> sua tin Telegram tuong ung (bo 2 nut, ghi ket qua)."""
+    """Quan tri xac nhan tren app thi sua tin Telegram tuong ung: bo hai nut, ghi ket qua."""
     if not ev.get("telegram_msg_id"):
         return
     s = settings()
@@ -242,7 +245,7 @@ def after_web_ack(ev):
 
 
 def notify(kind, title, message="", level="info", user_id=None, data=None, buttons=True):
-    """Ghi su kien + gui Telegram (thread nen). Tra ve su kien vua ghi."""
+    """Ghi su kien va gui Telegram o luong nen. Tra ve su kien vua ghi."""
     ev = database.add_event(kind, title, message, level, user_id, data)
     if SYNC:
         send_event(ev, buttons)
@@ -251,19 +254,16 @@ def notify(kind, title, message="", level="info", user_id=None, data=None, butto
     return ev
 
 
-# --- su kien tu job / webhook
+# --- su kien tu job va webhook
 def job_finished(job, host=None, user_id=None):
-    """Job agent vua ket thuc -> su kien. Tra ve su kien (hoac None neu khong dang chu y)."""
+    """Ghi su kien cho job agent vua ket thuc. Tra ve su kien, None neu khong dang chu y."""
     jt, st, msg = job.get("job_type"), job.get("status"), job.get("message") or ""
     where = f" · {host}" if host else ""
     if st == "cancelled":
         return None
     params = job.get("params")
     if isinstance(params, str):
-        try:
-            params = json.loads(params or "{}")
-        except ValueError:
-            params = {}
+        params = database.load_json(params)
     params = params or {}
     if jt == "restore" and params.get("include"):  # tai ve tung file / thu muc chon trong app
         return notify("restore", ("Tải file về xong" if st == "completed" else "Tải file về THẤT BẠI") + where, msg,
@@ -297,7 +297,7 @@ def job_finished(job, host=None, user_id=None):
 
 
 def from_webhook(payload, user_id=None):
-    """JSON tu `python -m core verify/backup --notify-url` hoac verify_sql_restore.ps1 -NotifyUrl."""
+    """Nhan JSON tu `python -m core verify/backup --notify-url` hoac verify_sql_restore.ps1 -NotifyUrl."""
     t = str(payload.get("type") or "")
     host = payload.get("host") or ""
     where = f" · {host}" if host else ""
@@ -327,7 +327,7 @@ def from_webhook(payload, user_id=None):
 
 # --- nhan nut bam tu Telegram
 class TelegramPoller(threading.Thread):
-    """Long-poll getUpdates. Bam nut -> ack su kien + sua tin; /start, /id -> tra loi chat id."""
+    """Long-poll getUpdates. Bam nut thi xac nhan su kien va sua tin, /start va /id thi tra loi chat id."""
 
     def __init__(self, idle=10):
         super().__init__(name="telegram-poller", daemon=True)
@@ -363,7 +363,7 @@ class TelegramPoller(threading.Thread):
             allowed = str(settings().get("chat_id") or "").strip()
             if not allowed or (str(chat.get("id")) != allowed
                                and f"@{chat.get('username') or ''}".lower() != allowed.lower()):
-                # nut bam tu chat khac (bot bi them vao nhom la): khong cho xac nhan su kien
+                # Nut bam tu chat khac (bot bi them vao nhom la) thi khong cho xac nhan su kien
                 telegram("answerCallbackQuery", token, callback_query_id=cq["id"], text="Không có quyền")
                 return
             m = re.fullmatch(r"ack:(\d+):(binh_thuong|su_co)", str(cq.get("data") or ""))

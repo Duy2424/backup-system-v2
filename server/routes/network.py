@@ -1,10 +1,10 @@
-"""Mang: profile cau hinh mang (chup tu may, nhap tay, nhap file; ap len may khac) va router MikroTik (thu ket noi,
-sao luu, xem / so sanh / tai cau hinh, khoi phuc). Agent lam viec, server luu ket qua."""
-import json
+"""Mang: profile cau hinh mang (chup tu may, nhap tay, nhap file, ap len may khac) va router MikroTik (thu ket noi, sao
+luu, xem, so sanh, tai cau hinh, khoi phuc). Agent lam viec, server luu ket qua."""
 import re
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 
+from shared import database
 from server import netstore
 from server.routes.common import ApiError, _body, _json_obj, _new_job, _pick, _target_agent, ui_auth
 
@@ -35,7 +35,7 @@ def _own_router(rid):
 
 
 def _net_job(job_type, params, data=None):
-    """data: than request (co the co agent_id = may chup/ap profile, may di SSH toi router)."""
+    """data la than request, co the co agent_id: may chup / ap profile, hoac may dung de SSH toi router."""
     return _new_job(job_type, params, _target_agent(data if data is not None else _json_obj()))
 
 
@@ -55,7 +55,7 @@ def ui_profile_get(pid):
 @bp.post("/api/ui/net/profiles")
 @ui_auth()
 def ui_profile_create():
-    """mode: capture (agent chup cau hinh hien tai) | manual (form) | import (noi dung JSON)."""
+    """mode: capture (agent chup cau hinh hien tai), manual (form) hoac import (noi dung JSON)."""
     d = _body()
     name = _net_err(netstore.check_name, d.get("name"))
     desc = str(d.get("description") or "").strip()[:300]
@@ -85,7 +85,7 @@ def ui_profile_update(pid):
     name = _net_err(netstore.check_name, d["name"]) if "name" in d else None
     if name and netstore.name_taken(g.user["id"], name, except_id=pid):
         raise ApiError(409, f"Đã có profile tên '{name}'", "exists")
-    if d.get("adapters") is not None or d.get("routes") is not None:  # sua noi dung (kieu nhap tay)
+    if d.get("adapters") is not None or d.get("routes") is not None:  # sua noi dung profile nhap tay
         _net_err(netstore.save_profile, g.user["id"], p["name"], _net_err(netstore.manual_state, d), "manual",
                  profile_id=pid)
     _net_err(netstore.update_profile_meta, pid, name,
@@ -98,7 +98,7 @@ def ui_profile_update(pid):
 def ui_profile_recapture(pid):
     p = _own_profile(pid)
     return _net_job("net_capture", {"name": p["name"], "profile_id": pid,
-                                    "components": json.loads(p.get("components") or "[]") or netstore.PROFILE_COMPONENTS})
+                                    "components": database.load_json(p.get("components")) or netstore.PROFILE_COMPONENTS})
 
 
 @bp.delete("/api/ui/net/profiles/<int:pid>")
@@ -212,9 +212,9 @@ def ui_router_download(bid, kind):
 @ui_auth()
 def ui_router_diff(bid):
     b = _own_router_backup(bid)
-    other = request.args.get("with", "")
-    if other.isdigit():
-        a = _own_router_backup(int(other))
+    other = request.args.get("with")
+    if other:
+        a = _own_router_backup(int(other) if re.fullmatch("[0-9]{1,18}", other) else 0)
     else:
         prev = [x for x in netstore.list_router_backups(b["router_id"], 1000) if x["id"] < b["id"]]
         if not prev:

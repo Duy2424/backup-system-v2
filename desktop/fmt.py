@@ -1,6 +1,7 @@
-"""Dinh dang + nhan tieng Viet dung chung."""
-import math
-from datetime import datetime, timezone
+"""Dinh dang so, ngay gio va cac nhan tieng Viet dung chung."""
+import errno
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 COMPONENTS = {
     "files": ("Thư mục dữ liệu", "File trong các thư mục bạn chọn", "data"),
@@ -30,7 +31,9 @@ JOB_TYPE = {
     "net_capture": "Chụp profile mạng", "net_apply": "Áp profile mạng", "router_test": "Kiểm tra router",
     "router_backup": "Sao lưu router", "router_restore": "Khôi phục router",
 }
-RPO = {"xanh": ("Đạt mục tiêu", "ok"), "vang": ("Sắp quá hạn", "warn"), "do": ("Quá hạn", "err")}
+# Vang la tre muc tieu (chua qua 2 lan) hoac lan gan nhat loi. Lan gan nhat loi thi ban cu co the moi 4 gio truoc, nen
+# khong ghi "Sắp quá hạn" duoc.
+RPO = {"xanh": ("Đạt mục tiêu", "ok"), "vang": ("Cần chú ý", "warn"), "do": ("Quá hạn", "err")}
 EVENT_KIND = {
     "backup": "Sao lưu", "restore": "Khôi phục", "anomaly": "Bất thường", "verify": "Khôi phục thử", "rpo": "RPO",
     "kho": "Kho", "test": "Tin thử", "telegram": "Telegram", "prune": "Dọn kho", "verify_sql": "CSDL",
@@ -62,9 +65,9 @@ def _num(n, digits=0):
 
 
 def _ok(n):
-    """So hien duoc: so huu han, khong phai true/false. Ban ghi cu / agent loi co the gui chuoi, vo cuc - hien "–"
-    thay vi lam hong ca trang."""
-    return isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+    """n co phai so huu han khong (true/false khong tinh). Ban ghi cu hay agent loi co the gui chuoi hoac vo cuc, khi do
+    hien "–" chu khong lam hong ca trang."""
+    return isinstance(n, (int, float)) and not isinstance(n, bool) and -1e300 < n < 1e300  # nan so voi gi cung sai
 
 
 def fmt_int(n):
@@ -85,47 +88,72 @@ def fmt_bytes(n):
 
 
 def parse_iso(iso):
+    """Doi chuoi ISO thanh datetime theo gio dia phuong. None neu khong co, sai dang, hoac Windows khong doi duoc (truoc
+    1970, sau nam 3000)."""
     if not iso:
         return None
     try:
         d = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-    except ValueError:
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone()
+    except (ValueError, OSError, OverflowError):
         return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc).astimezone()
 
 
 def fmt_date(iso):
     d = parse_iso(iso)
-    return d.astimezone().strftime("%d/%m/%Y %H:%M") if d else (iso or "–")
+    return d.strftime("%d/%m/%Y %H:%M") if d else (iso or "–")
 
 
 def fmt_time(iso):
     d = parse_iso(iso)
-    return d.astimezone().strftime("%H:%M:%S") if d else "–"
+    return d.strftime("%H:%M:%S") if d else "–"
+
+
+_skew = timedelta()  # gio server tru gio may nay
+
+
+def sync_clock(http_date, sent):
+    """Nho do lech dong ho voi server: so dau Date cua cau tra loi voi `sent`, la gio may nay luc gui yeu cau.
+
+    Moi moc gio tren man hinh la gio server. Khong bu do lech thi ban sao luu vua xong co the hien "sau 3 phút"."""
+    global _skew
+    try:
+        _skew = parsedate_to_datetime(http_date) - sent + timedelta(seconds=1)  # Date bo phan le cua giay
+    except (TypeError, ValueError):
+        pass
 
 
 def fmt_relative(iso, now=None):
     d = parse_iso(iso)
     if not d:
         return "–"
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc) + _skew
     s = (now - d).total_seconds()
     future = s < 0
     a = abs(s)
     if a < 45:
         return "vừa xong" if not future else "trong giây lát"
     if a < 3600:
-        v = f"{round(a / 60)} phút"
+        v = f"{min(59, round(a / 60))} phút"
     elif a < 86400:
-        v = f"{round(a / 3600)} giờ"
-    elif a < 86400 * 7:
-        days = round(a / 86400)
-        v = f"{days} ngày"
-        if days == 1:
-            return ("hôm qua, " if not future else "ngày mai, ") + d.astimezone().strftime("%H:%M")
+        v = f"{min(23, round(a / 3600))} giờ"
     else:
-        return fmt_date(iso)
+        # Tinh theo ngay tren lich, khong lam tron 24 gio: tu 20:00 thu Hai den 03:30 thu Tu la "sau 2 ngày", khong phai
+        # "ngày mai"
+        days = abs((d.date() - now.astimezone().date()).days)
+        if days >= 7:
+            return fmt_date(iso)
+        if days == 1:
+            return ("hôm qua, " if not future else "ngày mai, ") + d.strftime("%H:%M")
+        v = f"{days} ngày"
     return f"{v} trước" if not future else f"sau {v}"
+
+
+def fmt_next(iso):
+    """Lan chay toi. Da toi gio ma server chua kip giao viec thi ghi "sắp chạy", khong ghi "vừa xong" hay "1 phút
+    trước"."""
+    d = parse_iso(iso)
+    return "sắp chạy" if d and d <= datetime.now(timezone.utc) + _skew else fmt_relative(iso)
 
 
 def fmt_duration(sec):
@@ -138,7 +166,19 @@ def fmt_duration(sec):
     if m < 60:
         return f"{m} phút {s} giây" if s else f"{m} phút"
     hh, m = divmod(m, 60)
-    return f"{hh} giờ {m} phút"
+    if hh < 24:
+        return f"{hh} giờ {m} phút" if m else f"{hh} giờ"
+    d, hh = divmod(hh, 24)
+    return f"{d} ngày {hh} giờ" if hh else f"{d} ngày"
+
+
+def file_error(e, path):
+    """Loi doc / ghi file bang tieng Viet, vi str(OSError) la tieng Anh kem ma loi, vd "[Errno 13] Permission denied:
+    ..."."""
+    why = {errno.EACCES: "không có quyền, hoặc file đang mở ở chương trình khác", errno.EPERM: "không có quyền",
+           errno.ENOSPC: "ổ đĩa đầy", errno.ENOENT: "không thấy file hoặc thư mục",
+           errno.EINVAL: "tên file không hợp lệ"}.get(getattr(e, "errno", None))
+    return f"{path}: {why or getattr(e, 'strerror', None) or e}"
 
 
 def fmt_hours(h):
@@ -146,9 +186,8 @@ def fmt_hours(h):
         return "–"
     if h < 1:
         return f"{round(h * 60)} phút"
-    if h < 48:
-        return f"{_num(h, 1)} giờ"
-    return f"{_num(h / 24, 1)} ngày"
+    n, unit = (h, "giờ") if h < 48 else (h / 24, "ngày")
+    return f"{_num(n, 1).removesuffix(',0')} {unit}"
 
 
 def fmt_ratio(r):
@@ -164,7 +203,7 @@ def seconds_between(a, b=None):
 
 
 def _named(text, name):
-    """'Chup profile “Van phong”' - khong co ten thi bo cap ngoac rong (truoc day hien “”)."""
+    """Vd 'Chup profile “Van phong”'. Khong co ten thi bo luon cap ngoac."""
     return f"{text} “{name}”" if name else text
 
 
@@ -208,7 +247,7 @@ def schedule_text(s):
 
 
 def backup_machine(b, agents):
-    """Ten may cua ban sao luu giong cot "Máy" cua bang: ten hien thi cua may (neu may con), khong thi ten may
-    (hostname) luc sao luu. Truoc day hop thoai Khoi phuc / Xem file ghi hostname - khac ten o bang va panel."""
+    """Ten may cua ban sao luu, giong cot "Máy" cua bang: ten hien thi neu may con, khong thi hostname luc sao luu. Moi
+    noi deu goi ham nay de hop thoai Khoi phuc / Xem file khong ghi khac ten o bang."""
     name = next((a.get("name") for a in agents or () if a.get("id") == b.get("agent_id")), None)
     return name or b.get("host") or "?"

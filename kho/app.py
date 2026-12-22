@@ -1,11 +1,11 @@
 """
-API kho v2 chi cho them: khong xoa, khong ghi de, PUT trung id thi bo qua.
+API kho v2. Khong xoa, khong ghi de, PUT trung id thi bo qua.
 
   POST /chunks/missing, /chunks/locate
-  PUT|GET /packs/<id>            GET ho tro Range;  GET /packs = danh sach
+  PUT|GET /packs/<id>            GET co ho tro Range;  GET /packs la danh sach
   PUT|GET /snapshots/<id>, GET /snapshots
   GET|PUT /config, /keys/<id>, GET /keys, /health, /stats
-Method khac (DELETE, PATCH, MOVE...) tra 405. Khi chay that, Caddy dung truoc lo TLS + mTLS.
+Method khac (DELETE, PATCH, MOVE...) tra 405. Khi chay that, Caddy dung truoc lo TLS va mTLS.
 """
 import errno
 import hashlib
@@ -27,8 +27,8 @@ from core.repo_local import MAX_SNAPSHOT, LocalRepo
 log = logging.getLogger("kho")
 VERSION = "1.0"
 MAX_IDS = 10_000
-MAX_SMALL = 1024 * 1024  # config / key file
-STATS_TTL = 30  # giay: cache dung luong kho (dem file ton IO)
+MAX_SMALL = 1024 * 1024  # config va key file
+STATS_TTL = 30  # giay; dem file ton IO nen nho lai dung luong kho
 
 
 def _now():
@@ -36,7 +36,9 @@ def _now():
 
 
 def _err(status, code, message):
-    return jsonify({"error": code, "message": message}), status
+    # Thong bao co the chep lai chu ben gui viet. Nua emoji khong ghi duoc ra UTF-8, khong thay di thi thanh loi 500
+    # thay vi 400.
+    return jsonify({"error": code, "message": message.encode("utf-8", "replace").decode()}), status
 
 
 def _disk_full(e):
@@ -44,9 +46,10 @@ def _disk_full(e):
 
 
 def create_app(root, repo=None, hold_lock=True):
-    """root: thu muc kho (co the chua ton tai - init se tao). repo: LocalRepo co san (test).
-    hold_lock: giu khoa dung chung cua kho suot doi tien trinh (app.config["kho_lock"]) - prune tu choi chay khi API kho
-    dang phuc vu, va API kho khong khoi dong duoc khi dang don kho (index trong bo nho khong bao gio cu)."""
+    """root la thu muc kho, chua co thi init se tao. repo: truyen san mot LocalRepo neu muon.
+
+    hold_lock: giu khoa dung chung cua kho trong luc chay (app.config["kho_lock"]). Nho vay prune khong chay duoc khi
+    API kho dang phuc vu, va API kho khong khoi dong duoc khi dang don kho, index trong bo nho khong bao gio cu."""
     root = os.path.abspath(root)
     os.makedirs(root, exist_ok=True)
     kho_lock = RepoLock(root).acquire() if hold_lock else None
@@ -92,12 +95,15 @@ def create_app(root, repo=None, hold_lock=True):
 
     # --- tien ich
     def _ids():
-        d = request.get_json(silent=True)
+        try:
+            d = request.get_json(silent=True)
+        except RecursionError:  # JSON long nhau qua sau
+            d = None
         if not isinstance(d, dict) or not isinstance(d.get("ids"), list):
             return None, _err(400, "bad_request", 'Cần JSON {"ids": [...]}')
         if len(d["ids"]) > MAX_IDS:
             return None, _err(413, "too_many_ids", f"Tối đa {MAX_IDS} ID mỗi lần")
-        if not all(packer.is_hex_id(i) for i in d["ids"]):
+        if not packer.all_hex_ids(d["ids"]):
             return None, _err(400, "bad_request", "ID phải là 64 ký tự hex thường")
         return d["ids"], None
 
@@ -115,7 +121,7 @@ def create_app(root, repo=None, hold_lock=True):
         return data, None
 
     def _put(kind, write, data):
-        """Ghi mot lan (pack/snapshot/key/config). Tra ve response theo ket qua."""
+        """Ghi mot lan (pack, snapshot, key, config) roi tra response theo ket qua."""
         try:
             with lock:
                 status = write(data)
@@ -134,7 +140,7 @@ def create_app(root, repo=None, hold_lock=True):
             state["last_write"] = _now()
         return status
 
-    # --- 4 lenh chinh
+    # --- bon lenh chinh
     @app.post("/chunks/missing")
     def missing():
         ids, e = _ids()
@@ -166,7 +172,7 @@ def create_app(root, repo=None, hold_lock=True):
 
     @app.get("/packs")
     def list_packs():
-        """Danh sach pack (chi doc) - dung de day ban sao kho len cloud / kiem tra."""
+        """Danh sach pack, chi doc. Dung khi day ban sao kho len cloud va khi kiem tra."""
         return jsonify({"packs": repo.list_packs()})
 
     @app.get("/packs/<pid>")
@@ -176,7 +182,7 @@ def create_app(root, repo=None, hold_lock=True):
         path = repo._pack_path(pid)
         if not path.is_file():
             return _err(404, "not_found", f"Không có pack {pid[:12]}")
-        # send_file(conditional=True): Range bytes=a-b va bytes=-N -> 206; sai -> 416
+        # conditional=True: Range bytes=a-b va bytes=-N tra 206, Range sai tra 416
         return send_file(str(path), mimetype="application/octet-stream", conditional=True, etag=pid, max_age=0)
 
     @app.put("/snapshots/<sid>")
@@ -197,7 +203,7 @@ def create_app(root, repo=None, hold_lock=True):
             return jsonify({"status": r}), 201 if r == "created" else 200
         return r
 
-    # --- lenh doc / ghi mot lan
+    # --- doc va ghi mot lan
     @app.post("/chunks/locate")
     def locate():
         ids, e = _ids()
@@ -268,7 +274,9 @@ def create_app(root, repo=None, hold_lock=True):
             disk = {"total": du.total, "free": du.free}
         except OSError:
             disk = None
-        v = {"packs": len(repo.list_packs()), "snapshots": len(repo.list_snapshots()), "keys": len(repo.list_keys()),
+        snaps = repo.list_snapshots()
+        v = {"packs": len(repo.list_packs()), "snapshots": len(snaps), "keys": len(repo.list_keys()),
+             "last_snapshot": snaps[-1]["mtime"] if snaps else None,
              "bytes_packs": total["packs"], "bytes_snapshots": total["snapshots"],
              "bytes_on_disk": total["packs"] + total["snapshots"], "disk": disk, "has_config": repo.exists()}
         cache["at"], cache["value"] = time.monotonic(), v
@@ -282,6 +290,9 @@ def create_app(root, repo=None, hold_lock=True):
 
     @app.get("/stats")
     def stats():
-        return jsonify({**_usage(), "version": VERSION, "kho": root, **state, "time": _now()})
+        u = _usage()
+        # Dich vu vua khoi dong lai thi last_write con trong, lay gio snapshot moi nhat tren dia.
+        return jsonify({**u, "version": VERSION, "kho": root, **state,
+                        "last_write": state["last_write"] or u["last_snapshot"], "time": _now()})
 
     return app

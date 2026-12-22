@@ -1,5 +1,6 @@
 """
-Giao dien sang / toi cua app: trung tinh nghieng navy + 1 mau nhan navy. Mac dinh nen sang (doc ro tren may chieu).
+Giao dien sang va toi cua app: nen trung tinh hoi nga xanh navy, mot mau nhan navy. Mac dinh nen sang vi de doc tren may
+chieu.
 """
 import os
 import tempfile
@@ -14,7 +15,7 @@ LIGHT = {
     "primary-soft": "#e2eefe", "focus": "#397fdd",
     "ok": "#146d34", "ok-bg": "#dcf7e1", "warn": "#8d5406", "warn-bg": "#fff0cc", "err": "#b02b27",
     "err-bg": "#ffe9e5", "info": "#245496", "info-bg": "#e4f0ff", "idle": "#606469", "idle-bg": "#e9ebef",
-    # thanh ben navy dam (rieng app desktop)
+    # thanh ben navy dam
     "side": "#1a2d4a", "side-2": "#22395c", "side-ink": "#c7d3e4", "side-ink-2": "#8ea2bf", "side-active": "#2e5288", "badge": "#c62f2a",
 }
 DARK = {
@@ -54,9 +55,9 @@ QToolTip {{ background: {ink}; color: {surface}; border: 0; padding: 6px 8px; bo
 #sidebar QLabel {{ color: {side-ink}; }}
 #brandTitle {{ color: #ffffff; font-size: 13pt; font-weight: 600; }}
 #brandSub {{ color: {side-ink-2}; font-size: 9pt; }}
-#navGroup {{ color: {side-ink-2}; font-size: 8.5pt; font-weight: 600; padding: 14px 14px 4px 16px; }}
+#navGroup {{ color: {side-ink-2}; font-size: 8.5pt; font-weight: 600; padding: 10px 14px 4px 16px; }}
 #navButton {{ color: {side-ink}; background: transparent; border: 0; border-radius: 7px; text-align: left;
-              padding: 8px 12px; font-size: 10pt; }}
+              padding: 4px 12px; font-size: 10pt; }}
 #navButton:hover {{ background: {side-2}; color: #ffffff; }}
 #navButton:checked {{ background: {side-active}; color: #ffffff; font-weight: 600; }}
 #navBadge {{ background: {badge}; color: #ffffff; border-radius: 9px; padding: 0 6px; font-size: 8.5pt; font-weight: 700; }}
@@ -95,7 +96,6 @@ QToolTip {{ background: {ink}; color: {surface}; border: 0; padding: 6px 8px; bo
 #banner[kind="err"] #bannerTitle {{ color: {err}; }}
 #banner[kind="info"] #bannerTitle {{ color: {info}; }}
 #bannerTitle {{ font-size: 12pt; font-weight: 600; }}
-#detailPane {{ background: {surface}; border-left: 1px solid {line}; }}
 QFrame#hline {{ background: {line}; max-height: 1px; min-height: 1px; border: 0; }}
 
 /* nhan trang thai */
@@ -104,7 +104,6 @@ QFrame#hline {{ background: {line}; max-height: 1px; min-height: 1px; border: 0;
 #pill[kind="warn"] {{ background: {warn-bg}; color: {warn}; }}
 #pill[kind="err"] {{ background: {err-bg}; color: {err}; }}
 #pill[kind="info"] {{ background: {info-bg}; color: {info}; }}
-#pill[size="lg"] {{ font-size: 11pt; padding: 4px 14px; border-radius: 13px; }}
 
 /* nut */
 QPushButton {{ background: {surface}; color: {ink}; border: 1px solid {line-strong}; border-radius: 6px;
@@ -115,14 +114,16 @@ QPushButton:disabled {{ color: {ink-3}; border-color: {line}; background: {surfa
 QPushButton:focus {{ border-color: {focus}; }}
 QPushButton[kind="primary"] {{ background: {primary}; color: {primary-ink}; border-color: {primary}; font-weight: 600; }}
 QPushButton[kind="primary"]:hover {{ background: {primary-hover}; border-color: {primary-hover}; }}
-QPushButton[kind="primary"]:disabled {{ background: {line-strong}; border-color: {line-strong}; color: {surface}; }}
+QPushButton[kind="primary"]:disabled {{ background: {line-strong}; border-color: {line-strong}; color: {ink-2}; }}
 QPushButton[kind="danger"] {{ color: {err}; }}
 QPushButton[kind="danger"]:hover {{ background: {err-bg}; }}
-QPushButton[kind="danger-solid"] {{ background: {err}; color: #ffffff; border-color: {err}; font-weight: 600; }}
+QPushButton[kind="danger-solid"] {{ background: {badge}; color: #ffffff; border-color: {badge}; font-weight: 600; }}
 QPushButton[kind="ghost"] {{ background: transparent; border-color: transparent; }}
 QPushButton[kind="ghost"]:hover {{ background: {surface-hover}; }}
 QPushButton[kind="link"] {{ background: transparent; border: 0; color: {primary}; padding: 2px 4px; }}
 QPushButton[kind="link"]:hover {{ text-decoration: underline; }}
+QPushButton[kind="danger"]:disabled, QPushButton[kind="ghost"]:disabled, QPushButton[kind="link"]:disabled {{ color: {ink-3}; }}
+QPushButton[compact="true"] {{ padding: 2px 10px; min-height: 18px; }}
 QToolButton {{ border: 0; border-radius: 6px; padding: 4px; background: transparent; }}
 QToolButton:hover {{ background: {surface-hover}; }}
 
@@ -133,7 +134,6 @@ QLineEdit, QComboBox, QSpinBox, QTimeEdit, QDateTimeEdit, QPlainTextEdit, QTextE
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QTimeEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {{
     border-color: {focus}; }}
 QLineEdit:disabled, QComboBox:disabled {{ background: {surface-2}; color: {ink-3}; }}
-QLineEdit[invalid="true"] {{ border-color: {err}; }}
 QComboBox {{ padding-right: 28px; }}
 QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; border: 0; width: 26px; }}
 QComboBox::down-arrow {{ image: url({arrow-down}); width: 12px; height: 12px; }}
@@ -151,19 +151,32 @@ QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image
 QComboBox QAbstractItemView {{ background: {surface}; border: 1px solid {line-strong}; selection-background-color: {primary-soft};
                                selection-color: {ink}; padding: 4px; }}
 QPlainTextEdit#mono, QTextEdit#mono {{ font-family: {mono}; font-size: 9.5pt; }}
+/* o danh dau / nut tron: tu ve vien - kieu Fusion lay mau vien toi hon nen, giao dien toi nhin nhu khong co o nao */
 QCheckBox, QRadioButton {{ spacing: 8px; }}
+QCheckBox::indicator, QRadioButton::indicator, QTreeView::indicator {{ width: 14px; height: 14px; background: {surface};
+    border: 1px solid {ink-3}; border-radius: 3px; }}
+QRadioButton::indicator {{ border-radius: 8px; }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover, QTreeView::indicator:hover {{ border-color: {primary}; }}
+QCheckBox::indicator:focus, QRadioButton::indicator:focus {{ border: 2px solid {focus}; width: 12px; height: 12px; }}
+QCheckBox::indicator:checked, QRadioButton::indicator:checked, QTreeView::indicator:checked {{ background: {primary};
+    border-color: {primary}; image: url({tick}); }}
+QRadioButton::indicator:checked {{ image: url({dot}); }}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ background: {surface-2}; border-color: {line-strong}; }}
+QCheckBox::indicator:checked:disabled, QRadioButton::indicator:checked:disabled {{ background: {line-strong}; }}
+QCheckBox:disabled, QRadioButton:disabled {{ color: {ink-3}; }}
 QGroupBox {{ border: 1px solid {line}; border-radius: 8px; margin-top: 14px; padding: 12px 10px 10px 10px; font-weight: 600; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {ink-2}; }}
 
 /* bang */
 QTableView, QTreeView, QListView {{ background: {surface}; alternate-background-color: {surface-2}; border: 0;
     gridline-color: {line}; selection-background-color: {primary-soft}; selection-color: {ink}; }}
-QTableView::item, QTreeView::item {{ padding: 4px 8px; border: 0; }}
+QTableView::item, QTreeView::item {{ padding: 4px 8px 4px 5px; border: 0; }}
 QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {{ background: {primary-soft}; color: {ink}; }}
 QHeaderView::section {{ background: {surface}; color: {ink-2}; font-weight: 600; font-size: 9pt; border: 0;
     border-bottom: 1px solid {line}; padding: 7px 8px; }}
 QTableCornerButton::section {{ background: {surface}; border: 0; }}
-QListWidget#plainList {{ border: 1px solid {line}; border-radius: 6px; }}
+QListWidget#plainList {{ border: 1px solid {line}; border-radius: 6px; padding: 3px; }}
+QListWidget#plainList::item {{ padding: 3px 4px; }}
 
 /* tab */
 QTabWidget::pane {{ border: 0; }}
@@ -188,6 +201,7 @@ QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
 QScrollBar::handle:horizontal {{ background: {line-strong}; border-radius: 4px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QAbstractScrollArea::corner {{ background: transparent; border: 0; }}
 
 /* thanh trang thai, menu, thong bao noi */
 QStatusBar {{ background: {surface}; border-top: 1px solid {line}; color: {ink-2}; }}
@@ -206,25 +220,30 @@ QMenu::item:selected {{ background: {primary-soft}; color: {ink}; }}
 """
 
 
-def _arrows(c):
-    """Mui ten cho o chon / o so: QSS chi nhan anh tu file -> ghi SVG nho vao thu muc tam (theo mau giao dien)."""
+def _images(c):
+    """Mui ten cua o chon / o so, dau tick, cham tron. QSS chi nhan anh tu file nen ghi cac SVG nho theo mau giao dien
+    vao thu muc tam."""
     d = os.path.join(tempfile.gettempdir(), "backup-console-ui")
     os.makedirs(d, exist_ok=True)
+    line = '<polyline points="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>'
     out = {}
-    for name, pts in (("up", "3,10 8,5 13,10"), ("down", "3,6 8,11 13,6")):
-        for suffix, col in (("", c["ink-2"]), ("-off", c["line-strong"])):
-            p = os.path.join(d, f"{name}-{col.lstrip('#')}.svg")
-            if not os.path.exists(p):
-                with open(p, "w", encoding="ascii") as f:
-                    f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
-                            f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="1.8" '
-                            f'stroke-linecap="round" stroke-linejoin="round"/></svg>')
-            out[f"arrow-{name}{suffix}"] = p.replace("\\", "/")
+    for key, name, col, shape in (
+            ("arrow-up", "up", c["ink-2"], line.format("3,10 8,5 13,10", c["ink-2"], 1.8)),
+            ("arrow-up-off", "up", c["line-strong"], line.format("3,10 8,5 13,10", c["line-strong"], 1.8)),
+            ("arrow-down", "down", c["ink-2"], line.format("3,6 8,11 13,6", c["ink-2"], 1.8)),
+            ("arrow-down-off", "down", c["line-strong"], line.format("3,6 8,11 13,6", c["line-strong"], 1.8)),
+            ("tick", "tick", c["primary-ink"], line.format("3.5,8.5 6.5,11.5 12.5,4.5", c["primary-ink"], 2.2)),
+            ("dot", "dot", c["primary-ink"], f'<circle cx="8" cy="8" r="3.4" fill="{c["primary-ink"]}"/>')):
+        p = os.path.join(d, f"{name}-{col.lstrip('#')}.svg")
+        if not os.path.exists(p):
+            with open(p, "w", encoding="ascii") as f:
+                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">{shape}</svg>')
+        out[key] = p.replace("\\", "/")
     return out
 
 
 def stylesheet(c):
-    return QSS.format(mono=MONO, **c, **_arrows(c))
+    return QSS.format(mono=MONO, **c, **_images(c))
 
 
 def _palette(c):
@@ -256,7 +275,7 @@ def apply(app: QApplication, name="light"):
 
 
 def repolish(w):
-    """Doi thuoc tinh dong (kind, invalid...) thi phai ve lai de QSS ap dung."""
+    """Doi thuoc tinh dong (kind...) xong phai ve lai thi QSS moi ap dung."""
     st = w.style()
     st.unpolish(w)
     st.polish(w)

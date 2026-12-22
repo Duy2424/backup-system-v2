@@ -1,16 +1,16 @@
-"""Tac vu: moi viec giao cho may tram - tien do truc tiep, may nhan / may chay, ket qua, huy."""
+"""Tac vu: moi viec giao cho may tram, kem tien do, may nhan / may chay, ket qua va nut huy."""
 import json
 import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QPlainTextEdit, QSplitter, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPlainTextEdit
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import (Card, EmptyState, Table, bar_cell, button, clear_layout, confirm, fill_combo, hline,
-                             job_pill, job_pill_cell, kv_grid, label, progress, scroll)
+from desktop.widgets import (Card, EmptyState, ListDetail, Table, bar_cell, button, clear_layout, confirm, fill_combo,
+                             hline, job_pill, job_pill_cell, kv_grid, label, progress)
 
-AGENTS_EVERY = 30.0  # giay: danh sach may (cho o loc) it doi - khong tai lai moi 2,5 giay
+AGENTS_EVERY = 30.0  # giay; danh sach may (cho o loc) it doi nen khong tai lai moi 2,5 giay
 
 
 class JobsPage(Page):
@@ -33,7 +33,7 @@ class JobsPage(Page):
         self.f_status.addItem("Mọi trạng thái", None)
         for k, (t, _k) in fmt.JOB_STATUS.items():
             self.f_status.addItem(t, k)
-        self.f_agent.currentIndexChanged.connect(self.refresh)  # loc theo may o server: du 150 viec moi nhat cua may
+        self.f_agent.currentIndexChanged.connect(self.refresh)  # server loc theo may, du 150 viec moi nhat cua may do
         self.f_status.currentIndexChanged.connect(self._render)
         self._agents_at = -1e9
         bar.addWidget(label("Máy", "muted"))
@@ -43,26 +43,16 @@ class JobsPage(Page):
         bar.addStretch(1)
         self.lay.addLayout(bar)
 
-        split = QSplitter()
-        split.setChildrenCollapsible(False)
         c = Card(None).set_flush()
         self.table = Table(["#", "Tác vụ", "Máy", "Trạng thái", "Tiến độ", "Tạo lúc", "Thời gian chạy", "Kết quả"], stretch=7,
-                           optional=(6, 5, 4), min_stretch=120)
+                           optional=(6, 5, 4, 7), min_stretch=230)
         self.table.itemSelectionChanged.connect(self._detail)
         c.add(self.table, 1)
         self.empty = EmptyState("activity", "Chưa có tác vụ nào")
         self.empty.hide()
         c.add(self.empty)
-        split.addWidget(c)
-        self.detail = QFrame()
-        self.detail.setObjectName("card")
-        self.detail.setMinimumWidth(360)
-        self.detail.setMaximumWidth(480)
-        self.dl = QVBoxLayout(self.detail)
-        self.dl.setContentsMargins(18, 16, 18, 16)
-        split.addWidget(scroll(self.detail))
-        split.setStretchFactor(0, 1)
-        split.setSizes([860, 420])
+        split = ListDetail(c)
+        self.detail, self.dl = split.card, split.body
         self.lay.addWidget(split, 1)
         self._detail()
 
@@ -90,7 +80,7 @@ class JobsPage(Page):
     def _render(self, *_):
         st = self.f_status.currentData()
         rows = []
-        for j in self.jobs:  # da loc theo may o server
+        for j in self.jobs:  # server da loc theo may
             if st and j["status"] != st:
                 continue
             secs = fmt.seconds_between(j.get("started_at"), j.get("completed_at")) if j.get("started_at") else None
@@ -100,9 +90,10 @@ class JobsPage(Page):
                                    fmt.fmt_duration(secs) if secs is not None else "–",
                                    (j.get("message") or "", j.get("message"))]))
         self.table.fill(rows)
-        has = bool(self.jobs)
-        self.table.setVisible(has)
-        self.empty.setVisible(not has)
+        self.table.setVisible(bool(rows))
+        self.empty.hide()
+        if not rows:
+            self.empty.show_for(filtered=bool(st) or self.f_agent.currentData() is not None)
         self.select_wanted(self.table)
         self._detail()
         active = any(j["status"] in ("pending", "running") for j in self.jobs)
@@ -189,9 +180,10 @@ class JobsPage(Page):
                  ok_msg="Đã tạo tác vụ sao lưu mới")
 
     def cancel(self, j):
-        if not confirm(self, "Huỷ tác vụ", f"Huỷ #{j['id']} {fmt.job_title(j)}?",
-                       ["Tác vụ đang chờ: huỷ ngay", "Đang chạy: máy trạm dừng ở bước an toàn kế tiếp"], "Huỷ tác vụ",
-                       danger=True):
+        what = ("Máy trạm chưa nhận việc: tác vụ được huỷ ngay" if j["status"] == "pending"
+                else "Tác vụ đang chạy: máy trạm dừng ở bước an toàn kế tiếp")
+        if not confirm(self, "Huỷ tác vụ", f"Huỷ #{j['id']} {fmt.job_title(j)}?", [what], "Huỷ tác vụ", danger=True,
+                       cancel_label="Không huỷ"):
             return
         self.act(lambda: self.api.post(f"/api/ui/jobs/{j['id']}/cancel"), lambda _r: self.refresh(),
                  ok_msg="Đã gửi yêu cầu huỷ")
