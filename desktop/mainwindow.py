@@ -5,7 +5,6 @@ Dinh ky lay tong quan de cap nhat huy hieu va bao khi sao luu xong, that bai hay
 hinh khac.
 """
 import importlib
-import logging
 import time
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
@@ -16,7 +15,6 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
 from desktop import APP_NAME, fmt, icons, tasks, theme
 from desktop.widgets import Banner, confirm, fit_to_screen, label, plain_tip, restack_toasts, scroll, toast
 
-log = logging.getLogger("desktop.main")
 
 # (nhom, [(khoa, module, lop)])
 NAV = [

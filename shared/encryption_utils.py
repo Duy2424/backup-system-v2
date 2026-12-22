@@ -193,20 +193,3 @@ def open_decrypt_stream(src, key_str):
     else:
         raise IntegrityError("Khong phai file backup (.bkup) hop le")
     return io.BufferedReader(raw, buffer_size=SEG_SIZE)
-
-
-# --- tien ich file
-
-def encrypt_file(in_path, out_path, key_str):
-    with open(in_path, "rb") as fin, open(out_path, "wb") as fout:
-        w = EncryptWriter(fout, key_str)
-        for block in iter(lambda: fin.read(SEG_SIZE), b""):
-            w.write(block)
-        w.close()
-
-
-def decrypt_file(in_path, out_path, key_str):
-    with open(in_path, "rb") as fin, open(out_path, "wb") as fout:
-        r = open_decrypt_stream(fin, key_str)
-        for block in iter(lambda: r.read(SEG_SIZE), b""):
-            fout.write(block)

@@ -2,14 +2,12 @@
 Duyet thu muc cua may agent cho app quan tri, goi qua kenh dieu khien nguoc (agent.control: fs.quick, fs.list). May tram
 khong mo cong nao va khong giu token tai khoan.
 """
-import logging
 import os
 import platform
 import string
 
 from shared.fileops import iso_time
 
-log = logging.getLogger("agent.browser")
 IS_WINDOWS = platform.system() == "Windows"
 MAX_FILES = 200
 _HIDDEN_SYSTEM = 0x2 | 0x4  # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM

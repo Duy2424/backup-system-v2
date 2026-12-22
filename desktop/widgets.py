@@ -1029,13 +1029,6 @@ def choose(parent, title, message, options, danger=False):
     return btns.get(box.clickedButton())
 
 
-def error(parent, title, e):
-    box = _msgbox(parent, title, QMessageBox.Critical)
-    box.setText(str(e))
-    box.addButton(QMessageBox.Ok)
-    box.exec()
-
-
 def ask_text(parent, title, prompt, value="", placeholder=""):
     dlg = Dialog(parent)
     dlg.setWindowTitle(title)
