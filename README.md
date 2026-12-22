@@ -292,7 +292,7 @@ Chạy đủ bộ (kho API, server, agent, app quản trị) trên cùng máy, m
 .venv\Scripts\python -m kho --kho D:\ThuBackup\kho        # API kho, 127.0.0.1:8080
 .\tasks.ps1 server                                       # server, cổng 5000 (in mật khẩu admin lần đầu)
 .\tasks.ps1 console                                      # app quản trị: Máy trạm > Thêm máy để lấy mã đăng ký
-.\tasks.ps1 agent                                        # agent: dán mã đăng ký khi được hỏi
+.\tasks.ps1 agent                                        # agent: điền mã vào AGENT_TOKEN= trong agent\agent_config.txt
 ```
 
 Các tình huống sự cố (ransomware bị cổng chặn, dựng lại trên máy mới, kho từ chối lệnh xoá, lật bit trong kho, giới
