@@ -228,7 +228,7 @@ class V2Engine:
                     "system_applied": False, "dry_run": dry, "selected": len(incs), "files": st.get("files", 0),
                     "bytes": st.get("bytes", 0), "target": os.path.abspath(target),
                     "errors": st.get("errors") or [], "errors_count": st.get("errors_count", 0)}
-        damaged, applied, st = None, False, {}
+        damaged, system, st = None, {}, {}
         try:
             if params.get("target_dir"):
                 st = repo.restore(sid, params["target_dir"], dry_run=dry, progress=progress)
@@ -237,20 +237,22 @@ class V2Engine:
                                   progress=progress)
         except IntegrityError as e:  # kho hong vai file: file khac da ve, ap cau hinh he thong xong moi bao loi
             damaged = e
-        if params.get("restore_system", True) and not params.get("target_dir") and not dry:
+        if params.get("restore_system", True) and not params.get("target_dir"):
             try:
                 state = self._saved_state(repo, sid)
             except IntegrityError as e:
                 state, damaged = None, IntegrityError(f"{damaged}; {e}" if damaged else str(e))
-            if state is not None:
+            if state is not None and dry:
+                now = system_state.capture_system_state(state.get("components"), firewall_rule_limit=None)
+                system = {"system_diffs": system_state.compare_system_state(state, now)}
+            elif state is not None:
                 if progress_cb:
                     progress_cb(100, "Khôi phục dữ liệu xong, đang áp dụng cấu hình hệ thống...")
-                system_state.restore_system_state(state)
-                applied = True
+                system = {"system_applied": True, "system_left": system_state.restore_system_state(state)}
         if damaged:
             raise damaged
         return {"to_add_or_overwrite": st.get("to_write", 0), "unchanged": st.get("unchanged", 0),
-                "deleted": st.get("deleted", 0), "system_applied": applied, "dry_run": dry,
+                "deleted": st.get("deleted", 0), "system_applied": False, "dry_run": dry, **system,
                 "errors": st.get("errors") or [], "errors_count": st.get("errors_count", 0),
                 "delete_errors": st.get("delete_errors") or [], "kept_unreadable": st.get("kept_unreadable", 0),
                 "delete_skipped": st.get("delete_skipped"), "kept_own": st.get("kept_own", 0)}

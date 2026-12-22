@@ -51,7 +51,10 @@ class RestoreDialog(FormDialog):
         g = QButtonGroup(self)
         g.addButton(self.in_place)
         g.addButton(self.other)
-        self.other.setChecked(True)
+        comps = b.get("components") or []
+        self.has_sys = any(c != "files" for c in comps)
+        # Ban chi co cau hinh: ghi ra thu muc khac thi khong ap duoc gi
+        (self.in_place if self.has_sys and "files" not in comps else self.other).setChecked(True)
         v.addWidget(self.other)
         tr = QHBoxLayout()
         tr.setContentsMargins(24, 0, 0, 0)
@@ -66,15 +69,13 @@ class RestoreDialog(FormDialog):
         opt.setContentsMargins(24, 0, 0, 0)
         self.delete_extra = QCheckBox("Xoá file thừa (có trên máy nhưng không có trong bản sao lưu)")
         self.restore_system = QCheckBox("Áp lại cấu hình hệ thống (IP, DNS, tường lửa, route…)")
-        has_sys = any(c != "files" for c in b.get("components") or [])
-        self.restore_system.setChecked(has_sys)
-        self.restore_system.setEnabled(has_sys)
+        self.restore_system.setChecked(self.has_sys)
         opt.addWidget(self.delete_extra)
         opt.addWidget(self.restore_system)
         v.addLayout(opt)
         self.note = label("", "subtle", wrap=True)
         v.addWidget(self.note)
-        for w in (self.in_place, self.other):
+        for w in (self.in_place, self.other, self.restore_system):
             w.toggled.connect(self._update)
         self.agent.currentIndexChanged.connect(self._update)
 
@@ -93,7 +94,7 @@ class RestoreDialog(FormDialog):
         for w in (self.target, self.pick):
             w.setEnabled(not inp)
         self.delete_extra.setEnabled(inp)
-        self.restore_system.setEnabled(inp and any(c != "files" for c in self.b.get("components") or []))
+        self.restore_system.setEnabled(inp and self.has_sys)
         a = self._agent()
         for w in (self.dry, self.ok):
             w.setEnabled(bool(a))
@@ -105,6 +106,8 @@ class RestoreDialog(FormDialog):
             notes.append("Máy đang ngoại tuyến: tác vụ chờ tới khi máy bật lại.")
         if inp and self.restore_system.isChecked():
             notes.append("Áp cấu hình mạng có thể làm máy mất kết nối vài giây.")
+            if a and a.get("elevated") is False:
+                notes.append("Agent trên máy này không có quyền quản trị: Windows sẽ từ chối đổi cấu hình hệ thống.")
         self.note.setText("\n".join(notes))
 
     def _pick(self):

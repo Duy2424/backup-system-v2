@@ -78,11 +78,11 @@ với lý do *Phát hiện bất thường*.
 
 ### Khôi phục
 
-Nút Chạy thử cho biết trước sẽ thêm, ghi đè và xoá bao nhiêu file. Khi chạy thật, agent chỉ ghi những file thiếu hoặc
-khác. File thừa, ví dụ file `.locked` do ransomware tạo ra, chỉ bị xoá nếu người dùng tick chọn. Riêng kho v2 đang có
-trên máy thì agent luôn để nguyên, vì các bản sao lưu mới hơn chỉ nằm trong đó. Với bản có cấu hình thì có thêm ô "Áp
-lại cấu hình hệ thống". Kho hỏng một phần vẫn khôi phục được mọi file còn lành: agent nêu tên các file không lấy lại
-được và không bao giờ ghi ra file sai nội dung.
+Nút Chạy thử cho biết trước sẽ thêm, ghi đè, xoá bao nhiêu file và đổi mục cấu hình nào. Khi chạy thật, agent chỉ ghi
+những file thiếu hoặc khác. File thừa, ví dụ file `.locked` do ransomware tạo ra, chỉ bị xoá nếu người dùng tick chọn.
+Riêng kho v2 đang có trên máy thì agent luôn để nguyên, vì các bản sao lưu mới hơn chỉ nằm trong đó. Với bản có cấu hình
+thì có thêm ô "Áp lại cấu hình hệ thống". Kho hỏng một phần vẫn khôi phục được mọi file còn lành: agent nêu tên các file
+không lấy lại được và không bao giờ ghi ra file sai nội dung.
 
 Rule tường lửa được tạo lại đúng phạm vi đã chụp, gồm chương trình, dịch vụ, địa chỉ, cổng, profile, loại card, ICMP và
 edge traversal. Các rule cùng tên bị xoá và tạo lại theo nhóm, nhóm nào giống hệt trên máy thì để nguyên. Có những rule
@@ -92,6 +92,10 @@ mà lỗi, nó trả lại các rule cũ.
 
 Route, SMB share và portproxy được đưa về đúng như trong bản sao lưu, thiếu thì thêm, thừa thì gỡ. Gỡ share chỉ là bỏ
 chia sẻ, thư mục vẫn còn đó. Riêng route mặc định `0.0.0.0` không bị gỡ vì nó thuộc cấu hình IPv4 của card.
+
+Card mạng chỉ được đặt lại phần đặt tay: địa chỉ, gateway, DNS. Phần do DHCP hay router cấp thì không so, vì mỗi lần cấp
+một khác. Card giống bản sao lưu thì agent không chạy lệnh nào lên nó. Áp xong, agent đọc lại máy và so thêm một lần,
+mục nào Windows không cho đổi thì ghi rõ trong kết quả tác vụ. Agent không có quyền quản trị thì tác vụ báo thất bại.
 
 ### Xem và tải từng file trong bản kho v2
 
