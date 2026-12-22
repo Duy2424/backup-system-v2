@@ -113,6 +113,7 @@ def manual_state(data):
         if not isinstance(dns, list):
             raise InputError(f"Card '{name}': DNS phải là danh sách địa chỉ")
         v4["dns"] = [_ip(d, f"Card '{name}': DNS") for d in dns if str(d).strip()][:4]
+        v4["dns_static"] = bool(v4["dns"])
         adapters.append({"name": name, "mac": None, "ipv4": v4, **{k: v4[k] for k in v4}})
     if adapters:
         comps.append("ipv4")

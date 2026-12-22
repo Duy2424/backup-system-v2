@@ -53,7 +53,7 @@ if ($want -contains 'wifi') {
   New-Item -ItemType Directory -Path $tmp | Out-Null
   netsh wlan export profile key=clear folder="$tmp" | Out-Null
   $r.wifi = @(Get-ChildItem -Path $tmp -Filter *.xml | ForEach-Object {
-    $x = Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8
+    $x = [IO.File]::ReadAllText($_.FullName)  # Get-Content kem thuoc tinh PSPath, ConvertTo-Json doi chuoi thanh doi tuong
     $doc = [xml]$x
     [ordered]@{ name = [string]$doc.WLANProfile.name; ssid = [string]$doc.WLANProfile.SSIDConfig.SSID.name
       auth = [string]$doc.WLANProfile.MSM.security.authEncryption.authentication
@@ -218,10 +218,12 @@ def restore_wifi(profiles):
     n = 0
     for p in profiles or []:
         xml = p.get("xml") or ""
+        if isinstance(xml, dict):  # ban sao luu cu ghi {"value": "<xml>", "PSPath": ...}
+            xml = str(xml.get("value") or "")
         if "<WLANProfile" not in xml:
             continue
         path = os.path.join(tempfile.gettempdir(), f"bks-wlan-{secrets.token_hex(4)}.xml")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(xml)
         try:
             _, rc = run_cmd(f'netsh wlan add profile filename="{path}" user=all')
@@ -244,7 +246,9 @@ def restore_proxy(proxy):
         try:
             cmd = f'netsh winhttp set proxy proxy-server="{safe_arg(w["server"])}"'
             if w.get("bypass"):
-                cmd += f' bypass-list="{safe_arg(w["bypass"])}"'
+                # "<local>" la gia tri hay gap nhat. Trong nhay kep, cmd khong coi < > la chuyen huong.
+                safe_arg(w["bypass"].replace("<local>", ""))
+                cmd += f' bypass-list="{w["bypass"]}"'
             run_cmd(cmd)
         except ValueError as e:
             log.warning("Bo qua WinHTTP proxy: %s", e)

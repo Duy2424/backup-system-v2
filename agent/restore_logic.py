@@ -123,7 +123,8 @@ def _extra_files(backup_snap, extra, current):
 def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, delete_extra=False,
                     target_dir=None, restore_system=True):
     """
-    Tra ve {success, dry_run, compare_result, system_diffs, components, backup_date}. Neu co thi kem errors va
+    Tra ve {success, dry_run, compare_result, system_diffs, system_applied, system_left (khac biet con lai sau khi ap cau
+    hinh he thong), components, backup_date}. Neu co thi kem errors va
     errors_count (file khong ghi duoc), delete_errors, kept_unreadable, delete_skipped (xem _extra_files).
 
     progress_cb(percent, message) co the nem JobCancelled.
@@ -225,7 +226,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                              f"thừa {s['to_delete']}, giữ nguyên {s['unchanged']}")
             sys_diffs = []
             if backup_state and restore_system:
-                current_state = system_state.capture_system_state(backup_state.get("components"))
+                current_state = system_state.capture_system_state(backup_state.get("components"), firewall_rule_limit=None)
                 sys_diffs = system_state.compare_system_state(backup_state, current_state)
 
             if not dry_run:
@@ -275,7 +276,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
             progress(99 if errors else 100, f"Khôi phục xong trong {vn_num(secs)} giây" +
                      (", đang áp dụng cấu hình hệ thống..." if backup_state and restore_system and not target_dir else ""))
             if backup_state and restore_system and not target_dir:
-                system_state.restore_system_state(backup_state)
+                notes.update(system_applied=True, system_left=system_state.restore_system_state(backup_state))
 
         if errors:
             notes.update(errors=errors[:200], errors_count=len(errors))
