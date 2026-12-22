@@ -15,6 +15,8 @@ from core import packer
 from core.errors import IntegrityError, RepoError
 from core.locks import RepoLock
 from core.repo_local import LocalRepo
+from core.repository import made_at
+from shared.fileops import epoch
 
 POLICY_DEFAULT = {"hourly": 24, "daily": 7, "weekly": 4, "monthly": 3}
 _BUCKET = {
@@ -53,8 +55,12 @@ def select_keep(snaps, policy=None):
             continue
         groups.setdefault((s["host"], tuple(s["sources"])), []).append(s)
     for items in groups.values():
-        items.sort(key=lambda s: s["time"], reverse=True)
+        items.sort(key=made_at, reverse=True)
         keep.setdefault(items[0]["id"], []).append("mới nhất")
+        # may tram het pin CMOS, dong ho lui ve nam cu: ban vua sao luu trong nhu cu nhat va tung bi don mat
+        last = max(items, key=lambda s: epoch(s.get("received")))
+        if last is not items[0]:
+            keep.setdefault(last["id"], []).append("kho nhận sau cùng")
         for rule, n in policy.items():
             if not n:
                 continue
@@ -126,7 +132,7 @@ def run_prune(repo, plan, log=print):
     lock = RepoLock(be.root, exclusive=True).acquire()
     try:
         now = frozenset(s["id"] for s in be.list_snapshots())
-        if plan.snapshots and now != plan.snapshots:
+        if now != plan.snapshots:
             raise RepoError("Kho đã có snapshot mới từ lúc lập kế hoạch dọn - chạy lại lệnh dọn kho")
         be._index = None
         before = sum(be._pack_path(p).stat().st_size for p in be.list_packs())

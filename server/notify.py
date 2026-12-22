@@ -4,7 +4,6 @@ Su kien (muc Thong bao tren web) va tin Telegram kem nut Binh thuong / Su co.
 TelegramPoller nhan nut bam de xac nhan su kien; /start hoac /id tra ve chat id.
 """
 import html
-import json
 import logging
 import queue
 import re
@@ -260,10 +259,7 @@ def job_finished(job, host=None, user_id=None):
         return None
     params = job.get("params")
     if isinstance(params, str):
-        try:
-            params = json.loads(params or "{}")
-        except ValueError:
-            params = {}
+        params = database.load_json(params)
     params = params or {}
     if jt == "restore" and params.get("include"):  # tai ve tung file / thu muc chon trong app
         return notify("restore", ("Tải file về xong" if st == "completed" else "Tải file về THẤT BẠI") + where, msg,

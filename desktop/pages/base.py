@@ -1,9 +1,52 @@
-"""Khung chung cua moi man hinh: tieu de, tu lam moi khi dang hien, goi API nen khong chong cheo."""
+"""Khung chung cua moi man hinh (tieu de, tu lam moi khi dang hien, goi API nen khong chong cheo) va cua hop thoai
+nhap lieu."""
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from desktop import tasks
-from desktop.widgets import PageHeader, scroll, toast
+from desktop.widgets import Dialog, PageHeader, button, scroll, set_busy, toast
+
+
+class FormDialog(Dialog):
+    """Hop thoai nhap lieu: server nhan xong moi dong; loi thi bao va giu nguyen nhung gi da nhap."""
+    sending = False
+
+    def reject(self):
+        """Huỷ, Esc, nut X. Yeu cau da gui di thi dong hop khong rut lai duoc: dong luc do la tuong da huy trong khi may
+        tram van khoi phuc."""
+        if self.sending:
+            return toast("Đã gửi yêu cầu, đang chờ server trả lời", "info")
+        super().reject()
+
+    def add_foot(self, lay, *actions, default=None):
+        """Hang nut cuoi: Huỷ, roi cac nut hanh dong. Enter bam nut `default` (khong ghi: nut cuoi)."""
+        lay.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        for b in (button("Huỷ", on_click=self.reject), *actions):
+            row.addWidget(b)
+        (default or actions[-1]).setDefault(True)
+        lay.addLayout(row)
+
+    def submit(self, btn, fn, keep=None, busy_text="Đang xử lý…"):
+        """Goi API nen, khoa nut trong luc cho. keep: ten truong cua ket qua can giu cho noi mo hop thoai - thanh thuoc
+        tinh cung ten (vd "job" -> self.job)."""
+        if self.sending:  # hop co 2 nut gui (Chạy thử / Khôi phục): moi luc mot yeu cau
+            return
+        self.sending = True
+        set_busy(btn, True, busy_text)
+
+        def ok(res):
+            self.sending = False
+            if keep:
+                setattr(self, keep, res.get(keep))
+            self.accept()
+
+        def err(e):
+            self.sending = False
+            set_busy(btn, False)
+            toast(str(e), "err")
+        tasks.run(fn, ok, err, owner=self)
 
 
 class Page(QWidget):
@@ -20,6 +63,7 @@ class Page(QWidget):
         self.ctx = ctx
         self._inflight = set()
         self._queued = {}
+        self._missed = set()    # cac lan tai hong vi mat mang, chua tai lai duoc
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
@@ -29,7 +73,8 @@ class Page(QWidget):
         self.lay.setSpacing(16)
         self.header = PageHeader(self.title, self.subtitle, self.header_actions())
         self.lay.addWidget(self.header)
-        outer.addWidget(scroll(inner) if self.scrollable else inner)
+        self.area = scroll(inner) if self.scrollable else None
+        outer.addWidget(self.area or inner)
         self._timer = QTimer(self, timeout=self._tick)
         self.build()
 
@@ -66,6 +111,11 @@ class Page(QWidget):
         """Du lieu tong quan moi (cua so chinh lay dinh ky)."""
 
     # --- vong doi
+    def back_online(self):
+        """Co mang tro lai: tai lai phan bi hong. Trang khong tu lam moi (vd Sao luu ngay) truoc day de trong mai."""
+        if self._missed:
+            self.refresh()
+
     def activate(self):
         self.refresh()
         if self.refresh_ms:
@@ -98,12 +148,15 @@ class Page(QWidget):
                 self.load(key, *nxt)
 
         def ok(res):
+            self._missed.discard(key)
             try:
                 on_ok(res)
             finally:
                 done()
 
         def err(e):
+            if getattr(e, "status", None) == 0:
+                self._missed.add(key)
             try:
                 if on_err:
                     on_err(e)
@@ -120,7 +173,6 @@ class Page(QWidget):
 
     def act(self, fn, on_ok=None, button=None, busy_text="Đang xử lý…", ok_msg=None, on_err=None):
         """Thao tac nguoi dung (bam nut): khoa nut, bao loi bang thong bao noi, xong thi lam moi."""
-        from desktop.widgets import set_busy
         if button is not None:
             set_busy(button, True, busy_text)
 

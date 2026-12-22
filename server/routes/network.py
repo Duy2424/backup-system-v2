@@ -1,10 +1,10 @@
 """Mang: profile cau hinh mang (chup tu may, nhap tay, nhap file; ap len may khac) va router MikroTik (thu ket noi,
 sao luu, xem / so sanh / tai cau hinh, khoi phuc). Agent lam viec, server luu ket qua."""
-import json
 import re
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 
+from shared import database
 from server import netstore
 from server.routes.common import ApiError, _body, _json_obj, _new_job, _pick, _target_agent, ui_auth
 
@@ -98,7 +98,7 @@ def ui_profile_update(pid):
 def ui_profile_recapture(pid):
     p = _own_profile(pid)
     return _net_job("net_capture", {"name": p["name"], "profile_id": pid,
-                                    "components": json.loads(p.get("components") or "[]") or netstore.PROFILE_COMPONENTS})
+                                    "components": database.load_json(p.get("components")) or netstore.PROFILE_COMPONENTS})
 
 
 @bp.delete("/api/ui/net/profiles/<int:pid>")
@@ -212,9 +212,9 @@ def ui_router_download(bid, kind):
 @ui_auth()
 def ui_router_diff(bid):
     b = _own_router_backup(bid)
-    other = request.args.get("with", "")
-    if other.isdigit():
-        a = _own_router_backup(int(other))
+    other = request.args.get("with")
+    if other:
+        a = _own_router_backup(int(other) if re.fullmatch("[0-9]{1,18}", other) else 0)
     else:
         prev = [x for x in netstore.list_router_backups(b["router_id"], 1000) if x["id"] < b["id"]]
         if not prev:

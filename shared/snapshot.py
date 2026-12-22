@@ -32,24 +32,48 @@ def is_link_path(path):
     return _stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in _LINK_TAGS
 
 
+_LONG, _LONG_UNC = "\\\\?\\", "\\\\?\\UNC\\"
+
+
 def long_path(p):
-    """Them tien to \\\\?\\ de vuot gioi han 260 ky tu tren Windows."""
-    if not _IS_WINDOWS:
+    """Them tien to \\\\?\\ de vuot gioi han 260 ky tu tren Windows. Da co tien to thi giu nguyen tung ky tu."""
+    p = os.fspath(p)
+    if not _IS_WINDOWS or p.startswith(_LONG):
         return p
     p = os.path.abspath(p)
-    if p.startswith("\\\\?\\"):
-        return p
-    if p.startswith("\\\\"):
-        return "\\\\?\\UNC\\" + p[2:]
-    return "\\\\?\\" + p
+    return _LONG_UNC + p[2:] if p.startswith("\\\\") else _LONG + p
+
+
+def _bare(p):
+    if p.startswith(_LONG_UNC):
+        return "\\\\" + p[len(_LONG_UNC):]
+    return p[len(_LONG):] if p.startswith(_LONG) else p
 
 
 def strip_long(p):
-    if p.startswith("\\\\?\\UNC\\"):
-        return "\\\\" + p[8:]
-    if p.startswith("\\\\?\\"):
-        return p[4:]
-    return p
+    """Bo tien to \\\\?\\ de hien ra / luu lai. Giu tien to neu thieu no thi Windows hieu thanh file KHAC: ten ket thuc
+    bang dau cham, dau cach ("bao cao." -> "bao cao"), ten thiet bi ("nul") - NAS, WSL, Git Bash tao duoc ten nhu vay."""
+    q = _bare(p)
+    return q if q == p or long_path(q) == p else p
+
+
+def path_key(p):
+    """De so 2 duong dan co cung la mot file: tuyet doi, bo tien to \\\\?\\, khong phan biet hoa thuong (Windows)."""
+    p = os.fspath(p)
+    return os.path.normcase(_bare(p) if p.startswith(_LONG) else os.path.abspath(p))
+
+
+def tar_name(rel):
+    """Ten ghi vao file tar. Ten tren NTFS co the chua nua ky tu UTF-16 (ten bi cat ngang emoji), tar khong nhan: doi sang
+    dang byte ma tar giu nguyen duoc; real_name() doi nguoc lai."""
+    return rel if rel.isascii() else rel.encode("utf-8", "surrogatepass").decode("utf-8", "surrogateescape")
+
+
+def real_name(name):
+    try:
+        return name if name.isascii() else name.encode("utf-8", "surrogateescape").decode("utf-8", "surrogatepass")
+    except UnicodeError:  # ban sao luu cu: ten da duoc ghi theo cach khac
+        return name
 
 
 class ExcludeMatcher:
@@ -58,7 +82,7 @@ class ExcludeMatcher:
     def __init__(self, dir_patterns=(), file_patterns=(), abs_paths=(), appdata_dir_patterns=()):
         self.dirs = [p.lower() for p in dir_patterns]
         self.files = [p.lower() for p in file_patterns]
-        self.abs = {os.path.normcase(os.path.abspath(p)) for p in abs_paths}
+        self.abs = {path_key(p) for p in abs_paths}
         self.appdata_dirs = [p.lower() for p in appdata_dir_patterns]
 
     @classmethod
@@ -71,7 +95,7 @@ class ExcludeMatcher:
         n = name.lower()
         if any(fnmatch.fnmatchcase(n, p) for p in self.dirs):
             return True
-        if path is not None and os.path.normcase(strip_long(path)) in self.abs:
+        if path is not None and path_key(path) in self.abs:
             return True
         # ten bo nho dem chung chung (Temp, Cache, Packages...): chi bo qua khi nam trong mot thu muc AppData THUOC
         # phan duoc chon sao luu - khong xet noi dat nguon (TEMP cua Windows cung nam trong AppData)
@@ -151,15 +175,11 @@ def hash_file(path, chunk_size=HASH_BUF):
         return None
 
 
-def create_snapshot(paths, exclude_patterns=None, matcher=None, reference=None):
+def create_snapshot(paths, matcher, reference=None):
     """
     Manifest cua `paths`. `reference` (snapshot khac): file cung size + mtime voi
     reference thi lay lai hash cu, khong doc file (nhanh khi restore so sanh).
-    `exclude_patterns` giu de tuong thich: danh sach glob ap cho ca file lan thu muc.
     """
-    if matcher is None:
-        pats = exclude_patterns or []
-        matcher = ExcludeMatcher(pats, pats)
     ref_files = (reference or {}).get("files", {})
     snap = {"created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "paths": list(paths), "files": {}}

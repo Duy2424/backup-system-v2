@@ -19,7 +19,9 @@ import uuid
 import requests
 
 from shared import config
+from shared.fileops import write_json
 from shared.fsacl import is_elevated, restrict_to_owner
+from shared.text import os_name
 
 log = logging.getLogger("agent.identity")
 ENV_CODE = "BACKUP_AGENT_TOKEN"
@@ -95,13 +97,6 @@ def identity_path():
     return config.AGENT_IDENTITY_FILE or os.path.join(config.INSTANCE_DIR, "agent_identity.json")
 
 
-def os_name():
-    try:
-        return f"{platform.system()} {platform.release()} ({platform.version()})"[:120]
-    except Exception:  # noqa: BLE001
-        return platform.platform()[:120]
-
-
 class Identity:
     def __init__(self, path=None):
         self.path = path or identity_path()
@@ -116,7 +111,9 @@ class Identity:
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
-            self.agent_uid = d.get("agent_uid")
+            if not isinstance(d, dict) or not isinstance(d.get("agent_uid"), str):
+                raise ValueError("không phải danh tính của agent")
+            self.agent_uid = d["agent_uid"]
             self.agent_key = d.get("agent_key")
             self.agent_id = d.get("agent_id")
             self.server = d.get("server_url")
@@ -134,13 +131,9 @@ class Identity:
             self.save()
 
     def save(self):
-        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"agent_uid": self.agent_uid, "agent_key": self.agent_key, "agent_id": self.agent_id,
-                       "server_url": self.server, "enrolled_with": self.enrolled_with, "hostname": platform.node()},
-                      f, indent=2)
-        os.replace(tmp, self.path)
+        write_json(self.path, {"agent_uid": self.agent_uid, "agent_key": self.agent_key, "agent_id": self.agent_id,
+                               "server_url": self.server, "enrolled_with": self.enrolled_with,
+                               "hostname": platform.node()}, indent=2)
         restrict_to_owner(self.path)
 
     @property

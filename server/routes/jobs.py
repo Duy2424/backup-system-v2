@@ -4,7 +4,7 @@ from flask import Blueprint, g, jsonify, request
 from shared import database
 from server import notify
 from server.routes.common import ApiError, _agent_names, _int, _json_obj, _new_job, ui_auth
-from server.routes.serializers import _loads, job_out
+from server.routes.serializers import job_out
 
 bp = Blueprint("jobs", __name__)
 
@@ -38,7 +38,7 @@ def ui_job_retry(job_id):
         raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
     if j["job_type"] != "backup" or j["status"] not in ("failed", "cancelled"):
         raise ApiError(409, "Chỉ chạy lại được tác vụ sao lưu đã thất bại hoặc bị huỷ", "not_retryable")
-    params = {k: v for k, v in (_loads(j.get("params"), {}) or {}).items() if k != "force"}
+    params = {k: v for k, v in (database.load_json(j.get("params")) or {}).items() if k != "force"}
     if _json_obj().get("force") is True:
         params["force"] = True
         notify.notify("anomaly", f"Bỏ qua cổng chặn bất thường cho tác vụ #{job_id}",

@@ -36,7 +36,8 @@ def _now():
 
 
 def _err(status, code, message):
-    return jsonify({"error": code, "message": message}), status
+    # thong bao co the chep lai chu nguoi gui viet: nua emoji khong ghi duoc ra UTF-8 -> loi 500 thay vi 400
+    return jsonify({"error": code, "message": message.encode("utf-8", "replace").decode()}), status
 
 
 def _disk_full(e):
@@ -92,12 +93,15 @@ def create_app(root, repo=None, hold_lock=True):
 
     # --- tien ich
     def _ids():
-        d = request.get_json(silent=True)
+        try:
+            d = request.get_json(silent=True)
+        except RecursionError:  # JSON long nhau qua sau
+            d = None
         if not isinstance(d, dict) or not isinstance(d.get("ids"), list):
             return None, _err(400, "bad_request", 'Cần JSON {"ids": [...]}')
         if len(d["ids"]) > MAX_IDS:
             return None, _err(413, "too_many_ids", f"Tối đa {MAX_IDS} ID mỗi lần")
-        if not all(packer.is_hex_id(i) for i in d["ids"]):
+        if not packer.all_hex_ids(d["ids"]):
             return None, _err(400, "bad_request", "ID phải là 64 ký tự hex thường")
         return d["ids"], None
 
@@ -268,7 +272,9 @@ def create_app(root, repo=None, hold_lock=True):
             disk = {"total": du.total, "free": du.free}
         except OSError:
             disk = None
-        v = {"packs": len(repo.list_packs()), "snapshots": len(repo.list_snapshots()), "keys": len(repo.list_keys()),
+        snaps = repo.list_snapshots()
+        v = {"packs": len(repo.list_packs()), "snapshots": len(snaps), "keys": len(repo.list_keys()),
+             "last_snapshot": snaps[-1]["mtime"] if snaps else None,
              "bytes_packs": total["packs"], "bytes_snapshots": total["snapshots"],
              "bytes_on_disk": total["packs"] + total["snapshots"], "disk": disk, "has_config": repo.exists()}
         cache["at"], cache["value"] = time.monotonic(), v
@@ -282,6 +288,9 @@ def create_app(root, repo=None, hold_lock=True):
 
     @app.get("/stats")
     def stats():
-        return jsonify({**_usage(), "version": VERSION, "kho": root, **state, "time": _now()})
+        u = _usage()
+        # dich vu vua khoi dong lai: lay gio snapshot moi nhat tren dia (truoc day trang Kho hien "Ghi gần nhất: –")
+        return jsonify({**u, "version": VERSION, "kho": root, **state,
+                        "last_write": state["last_write"] or u["last_snapshot"], "time": _now()})
 
     return app

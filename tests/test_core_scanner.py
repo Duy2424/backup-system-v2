@@ -32,9 +32,9 @@ def test_cache_by_size_and_mtime(tmp_path):
     write(r / "f.txt", b"abc")
     e = next(x for x in scan([str(r)]) if x.type == "file")
     cache = FileCache([e.to_tree(["id1"])])
-    assert cache.lookup(e) == ["id1"]
+    assert cache.match(e)["chunks"] == ["id1"]
     os.utime(r / "f.txt", ns=(e.mtime_ns + 10 ** 9, e.mtime_ns + 10 ** 9))
-    assert cache.lookup(next(x for x in scan([str(r)]) if x.type == "file")) is None
+    assert cache.match(next(x for x in scan([str(r)]) if x.type == "file")) is None
     write(r / "f.txt", b"abcd")
     os.utime(r / "f.txt", ns=(e.mtime_ns, e.mtime_ns))
-    assert cache.lookup(next(x for x in scan([str(r)]) if x.type == "file")) is None
+    assert cache.match(next(x for x in scan([str(r)]) if x.type == "file")) is None

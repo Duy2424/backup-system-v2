@@ -5,11 +5,13 @@ Moi luong (QThreadPool) co requests.Session rieng nhung dung CHUNG mot hu cookie
 (vd trang Tong quan dang tu lam moi trong khi hop thoai duyet thu muc dang cho may agent tra loi).
 """
 import threading
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import requests
 from requests.cookies import RequestsCookieJar
 
+from desktop import fmt
 from shared import config
 
 UA = f"BackupConsole/{config.VERSION}"
@@ -77,6 +79,7 @@ class Api:
         headers = {}
         if method != "GET":
             headers["X-CSRF-Token"] = self.csrf
+        sent = datetime.now(timezone.utc)
         try:
             r = self._session().request(method, url, json=json, params=params, headers=headers,
                                         timeout=timeout or self.timeout)
@@ -89,6 +92,7 @@ class Api:
         except requests.exceptions.RequestException:
             raise ApiError(0, f"Không kết nối được server {self.host}. Kiểm tra mạng / Tailscale "
                               "(máy này đã đăng nhập cùng tailnet chưa?).", "network") from None
+        fmt.sync_clock(r.headers.get("Date"), sent)
         if raw:
             if not r.ok:
                 raise self._error(r, path)

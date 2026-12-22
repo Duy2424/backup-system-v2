@@ -19,26 +19,30 @@ def _mac(m):
     return (m or "").replace("-", "").replace(":", "").upper()
 
 
+def _match_rank(b, c, mapping):
+    """Card cu `b` ghep voi card `c` cua may nay chac toi dau: 0 = chi dinh tay, 1 = trung MAC va ten, 2 = trung MAC,
+    3 = trung ten, None = khong ghep. (Card ao Hyper-V dung chung MAC voi card that nen phai xet ca ten.)"""
+    name = b["name"].lower()
+    if name in mapping:
+        return 0 if mapping[name].lower() == c["name"].lower() else None
+    if _mac(b.get("mac")) and _mac(b.get("mac")) == _mac(c.get("mac")):
+        return 1 if name == c["name"].lower() else 2
+    return 3 if name == c["name"].lower() else None
+
+
 def match_adapters(backup, current, mapping=None):
-    """[(card_cu, card_moi | None, cach_ghep)] - uu tien: chi dinh tay > MAC > ten."""
-    mapping = mapping or {}
-    by_name = {a["name"]: a for a in current}
-    by_mac = {_mac(a.get("mac")): a for a in current if _mac(a.get("mac"))}
-    used, out = set(), []
-    for b in backup:
-        c, how = None, None
-        if b["name"] in mapping:
-            c, how = by_name.get(mapping[b["name"]]), "chỉ định"
-        elif _mac(b.get("mac")) in by_mac:
-            c, how = by_mac[_mac(b.get("mac"))], "MAC"
-        elif b["name"] in by_name:
-            c, how = by_name[b["name"]], "tên"
-        if c is not None and c["name"] in used:
-            c, how = None, "trùng"
-        if c is not None:
-            used.add(c["name"])
-        out.append((b, c, how))
-    return out
+    """[(card_cu, card_moi | None, cach_ghep)] - cap chac chan nhat duoc ghep truoc, khong theo thu tu card trong ban
+    sao luu. mapping: {ten card cu: ten card moi} chi dinh tay (khong phan biet hoa thuong)."""
+    mapping = {k.lower(): v for k, v in (mapping or {}).items()}
+    pairs = sorted((rank, i, j) for i, b in enumerate(backup) for j, c in enumerate(current)
+                   if (rank := _match_rank(b, c, mapping)) is not None)
+    found, taken = {}, set()
+    for rank, i, j in pairs:
+        if i not in found and j not in taken:
+            found[i] = current[j], ("chỉ định", "MAC", "MAC", "tên")[rank]
+            taken.add(j)
+    wanted = {i for _, i, _ in pairs}  # co card ung nhung da ghep cho card khac chac hon
+    return [(b, *found.get(i, (None, "trùng" if i in wanted else None))) for i, b in enumerate(backup)]
 
 
 @dataclass
@@ -69,9 +73,9 @@ def _preview(fn, *args):
 def build_plan(backup_state, current_state, mapping=None, only=None):
     comps = set(only or NET_COMPONENTS)
     steps, warnings = [], []
+    matched = match_adapters(backup_state.get("adapters", []), current_state.get("adapters", []), mapping)
     if comps & {"ipv4", "ipv6"}:
-        cur = current_state.get("adapters", [])
-        for b, c, how in match_adapters(backup_state.get("adapters", []), cur, mapping):
+        for b, c, how in matched:
             if c is None:
                 warnings.append(f"Card '{b['name']}' (MAC {b.get('mac')}) không ghép được với card nào trên máy này"
                                 + (" (trùng card đã ghép)" if how == "trùng" else "") + " - dùng --map")
@@ -115,8 +119,10 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         steps.append(Step("hosts", "Ghi lại file hosts (bản cũ giữ ở hosts.bak)",
                           [f"{len(na_b['hosts_file'].splitlines())} dòng"], [network_advanced.HOSTS_PATH],
                           (lambda h=na_b["hosts_file"]: network_advanced.restore_hosts_file(h))))
-    for key, comp, label, fn in (("network_shares", "shares", "SMB share", network_advanced.restore_network_shares),
-                                 ("port_proxy", "portproxy", "portproxy", network_advanced.restore_port_proxy)):
+    for key, comp, label, fn in (
+            ("network_shares", "shares", "SMB share",
+             lambda v: network_advanced.restore_network_shares(v, na_c.get("network_shares"))),
+            ("port_proxy", "portproxy", "portproxy", network_advanced.restore_port_proxy)):
         items = na_b.get(key) or []
         if comp in comps and items:
             have = {json.dumps(x, sort_keys=True) for x in na_c.get(key, [])}
@@ -142,22 +148,24 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         if d.get("realtime_enabled") != current_state.get("defender", {}).get("realtime_enabled"):
             steps.append(Step("defender", "Windows Defender", [f"realtime -> {d.get('realtime_enabled')}"],
                               ["Set-MpPreference ..."], (lambda: system_state.restore_defender_state(d))))
-    steps += _router_steps(backup_state, current_state, comps, mapping or {})
+    names = {k.lower(): v for k, v in (mapping or {}).items()}
+    names.update((old["name"].lower(), new["name"]) for old, new, _ in matched if new)
+    steps += _router_steps(backup_state, current_state, comps, names)
     return steps, warnings
 
 
-def _rename_alias(items, mapping):
-    """Doi ten card trong forwarding/ARP/route theo --map (card cu -> card moi)."""
-    return [dict(x, alias=mapping.get(x.get("alias"), x.get("alias"))) for x in items or []]
+def _rename_alias(items, names):
+    """Doi ten card trong forwarding/ARP/route theo cach da ghep card (card cu -> card moi)."""
+    return [dict(x, alias=names.get(str(x.get("alias")).lower(), x.get("alias"))) for x in items or []]
 
 
-def _router_steps(b, c, comps, mapping):
+def _router_steps(b, c, comps, names):
     """Buoc ap cho router (forwarding/NAT/ARP/route IPv4+IPv6), Wi-Fi, proxy - chi phan KHAC hien tai."""
     steps = []
     if "router" in comps and b.get("router"):
         br, cr = dict(b["router"]), c.get("router") or {}
         for k in ("forwarding", "arp_static", "routes"):
-            br[k] = _rename_alias(br.get(k), mapping)
+            br[k] = _rename_alias(br.get(k), names)
         cur_f = {(f.get("alias"), f.get("family")): str(f.get("forwarding", "")).lower() for f in cr.get("forwarding") or []}
         fwd = [f for f in br.get("forwarding") or []
                if cur_f.get((f.get("alias"), f.get("family"))) not in (None, str(f.get("forwarding", "")).lower())]

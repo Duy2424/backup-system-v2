@@ -3,7 +3,8 @@ Ban sao BAT BIEN cua kho v2 len cloud chuan S3 co Object Lock
 (AWS S3, Backblaze B2, Wasabi, Cloudflare R2, MinIO tu dung).
 
   - Chi THEM: file nao cloud chua co thi day len, khong bao gio xoa hay ghi de. Pack / snapshot / key dat ten theo
-    SHA-256 noi dung nen cung ten = cung noi dung; khac kich thuoc la dau hieu bat thuong -> bao loi.
+    SHA-256 noi dung nen cung ten = cung noi dung. File hong trong kho (noi dung khac ten) khong bao gio duoc day len:
+    da khoa tren cloud thi khong thay lai duoc. "Kiem tra" doi chieu du file + kich thuoc.
   - Moi file day len kem Object Lock (COMPLIANCE/GOVERNANCE, giu N ngay): ke ca lo khoa truy cap cloud cung khong
     xoa duoc truoc han -> ransomware xoa ban sao luu that bai.
   - Thu tu: config, keys, packs, snapshots SAU CUNG (snapshot chi xuat hien khi moi pack no can da nam tren cloud).
@@ -29,6 +30,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from shared import config, database
+from shared.fileops import under_any
 from shared.text import vn_bytes, vn_int, vn_num
 
 log = logging.getLogger("server.cloud")
@@ -37,7 +39,6 @@ LOCK_MODES = ("COMPLIANCE", "GOVERNANCE", "NONE")
 DEFAULTS = {"endpoint": "", "region": "us-east-1", "bucket": "", "prefix": "kho", "access_key": "",
             "lock_mode": "COMPLIANCE", "retention_days": 30, "enabled": False, "time": "02:30", "verify_tls": True,
             "path_style": True, "workers": 4}
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # file hop le cua kho tren cloud (dung bo cuc _inventory day len). Ten object khac (co '..', dau gach nguoc, thu muc la) khong
 # bao gio duoc ghi xuong dia khi dung lai kho - bucket bi chiem / dung chung khong duoc ghi file ra ngoai thu muc dich
 KHO_REL = re.compile(r"^(?:config|keys/[0-9a-f]{64}|snapshots/[0-9a-f]{64}|packs/([0-9a-f]{2})/\1[0-9a-f]{62})$")
@@ -98,7 +99,7 @@ def configured(s=None):
     return bool(s["bucket"] and s["access_key"] and s.get("secret_sealed"))
 
 
-def _clean(data, current):
+def _clean(data):
     """Kiem tra + chuan hoa du lieu form. Tra ve dict cac truong hop le."""
     out = {}
     if "endpoint" in data:
@@ -134,7 +135,7 @@ def _clean(data, current):
     if "retention_days" in data:
         try:
             d = int(data.get("retention_days"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
             raise CloudError("Số ngày giữ phải là số") from None
         if not 1 <= d <= 3650:
             raise CloudError("Số ngày giữ từ 1 đến 3650")
@@ -147,7 +148,7 @@ def _clean(data, current):
     if "workers" in data:
         try:
             out["workers"] = max(1, min(int(data.get("workers")), 16))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise CloudError("Số luồng phải là số") from None
     for k in ("enabled", "verify_tls", "path_style"):
         if k in data:
@@ -156,9 +157,7 @@ def _clean(data, current):
 
 
 def save_settings(data, secret):
-    cur = load_settings()
-    vals = _clean(data, cur)
-    for k, v in vals.items():
+    for k, v in _clean(data).items():
         database.set_setting(f"cloud_{k}", ("1" if v else "0") if isinstance(v, bool) else v)
     sk = data.get("secret_key")
     if sk is not None and str(sk) != "":
@@ -234,10 +233,12 @@ def _status():
 
 
 def _history():
-    try:
-        return json.loads(database.get_setting("cloud_history") or "[]")
-    except ValueError:
-        return []
+    return database.load_json(database.get_setting("cloud_history")) or []
+
+
+def _last():
+    """Ket qua lan day gan nhat (None = chua day lan nao)."""
+    return database.load_json(database.get_setting("cloud_last"))
 
 
 def _record(result):
@@ -251,21 +252,12 @@ def state():
     s = load_settings()
     pub = {k: s[k] for k in DEFAULTS}
     pub["has_secret"] = bool(s.get("secret_sealed"))
-    try:
-        last = json.loads(database.get_setting("cloud_last") or "null")
-    except ValueError:
-        last = None
-    return {"settings": pub, "configured": configured(s), "status": _status(), "last_sync": last,
+    return {"settings": pub, "configured": configured(s), "status": _status(), "last_sync": _last(),
             "history": _history(), "next_auto": _next_auto(s), "source": _source_desc()}
 
 
 def summary():
-    s = load_settings()
-    try:
-        last = json.loads(database.get_setting("cloud_last") or "null")
-    except ValueError:
-        last = None
-    st = _status()
+    s, last, st = load_settings(), _last(), _status()
     return {"configured": configured(s), "enabled": s["enabled"], "bucket": s["bucket"], "lock_mode": s["lock_mode"],
             "retention_days": s["retention_days"], "running": st["running"], "op": st["op"],
             "last": {k: last.get(k) for k in ("status", "finished_at", "uploaded", "bytes", "errors_count", "message")}
@@ -334,7 +326,15 @@ def _remote_index(cli, s):
         kw["ContinuationToken"] = r["NextContinuationToken"]
 
 
+def _intact(rel, data):
+    """Noi dung dung voi ten (SHA-256); config thi phai doc duoc."""
+    return _config_ok(data) if rel == "config" else hashlib.sha256(data).hexdigest() == rel.rsplit("/", 1)[-1]
+
+
 def _put(cli, s, rel, data):
+    if not _intact(rel, data):
+        raise CloudError(f"{rel}: file trong kho đã hỏng (nội dung khác SHA-256) - không đẩy lên cloud, hãy chạy "
+                         "Kiểm tra kho")
     md5 = hashlib.md5(data)  # noqa: S324 - Content-MD5 bat buoc cho PUT co Object Lock, khong dung cho bao mat
     kw = {"Bucket": s["bucket"], "Key": _k(s, rel), "Body": data, "ContentMD5": base64.b64encode(md5.digest()).decode(),
           "ContentType": "application/octet-stream"}
@@ -368,7 +368,10 @@ def _retention(cli, s, rel):
 def _finish(op, t0, by, status, message, extra=None, level=None, notify_title=None):
     res = {"op": op, "status": status, "message": message, "seconds": round(time.monotonic() - t0, 1),
            "finished_at": database.now_iso(), "by": by, **(extra or {})}
-    _record(res)
+    try:
+        _record(res)
+    except Exception:  # noqa: BLE001 - CSDL dang khoa...: van phai nha co "dang chay" ben duoi
+        log.exception("Không lưu được kết quả cloud")
     _set(running=False, message=message)
     try:
         from server import notify
@@ -386,6 +389,23 @@ def _begin(op, by):
             raise CloudError(f"Đang chạy việc cloud khác ({_run['op']}) - đợi xong rồi thử lại", 409, "busy")
         _run.update(op=op, running=True, done=0, total=0, bytes=0, total_bytes=0, started=database.now_iso(),
                     message="Đang chuẩn bị…", by=by)
+
+
+def _start(op, by, fn, *args):
+    """Chay 1 viec cloud o luong nen. Viec do vang loi giua chung cung phai nha co "dang chay"."""
+    def run():
+        try:
+            fn(*args, by)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Việc cloud '%s' dừng vì lỗi", op)
+            _set(running=False, message=f"Lỗi: {e}")
+    _begin(op, by)
+    try:
+        threading.Thread(target=run, daemon=True, name=f"cloud-{op}").start()
+    except BaseException:
+        _set(running=False)
+        raise
+    return {"started": True, "status": _status()}
 
 
 # --- day len
@@ -450,9 +470,7 @@ def sync(secret, by="lịch"):
 
 
 def start_sync(secret, by="?"):
-    _begin("sync", by)
-    threading.Thread(target=sync, args=(secret, by), daemon=True, name="cloud-sync").start()
-    return {"started": True, "status": _status()}
+    return _start("sync", by, sync, secret)
 
 
 # --- kiem tra: moi file kho da co tren cloud, dung kich thuoc
@@ -499,9 +517,7 @@ def verify(secret, by="?"):
 
 
 def start_verify(secret, by="?"):
-    _begin("verify", by)
-    threading.Thread(target=verify, args=(secret, by), daemon=True, name="cloud-verify").start()
-    return {"started": True, "status": _status()}
+    return _start("verify", by, verify, secret)
 
 
 # --- ket noi / bucket
@@ -509,7 +525,7 @@ def test_connection(override, secret):
     """Thu ket noi bang cau hinh da luu (hoac `override` chua luu tu form)."""
     s = load_settings()
     if override:
-        s.update(_clean(override, s))
+        s.update(_clean(override))
         if override.get("secret_key"):
             s["secret_sealed"] = _seal(str(override["secret_key"]), secret)
     cli = _client(s, secret, timeout=20)
@@ -639,11 +655,31 @@ def _config_ok(data):
         return False
 
 
+def _fetch(cli, s, rel, size, target_dir):
+    """Tai 1 file kho ve. Tra ve so byte da ghi, None neu da co san, False neu noi dung hong (khong ghi)."""
+    dest = os.path.join(target_dir, *rel.split("/"))
+    if rel != "config" and os.path.isfile(dest) and os.path.getsize(dest) == size:
+        return None
+    data = cli.get_object(Bucket=s["bucket"], Key=_k(s, rel))["Body"].read()
+    if not _intact(rel, data):
+        return False
+    if rel == "config" and os.path.isfile(dest):
+        with open(dest, "rb") as f:
+            if f.read() != data:
+                raise CloudError(f"{target_dir} đang chứa một kho KHÁC với kho trên cloud - chọn thư mục trống")
+        return None
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, dest)
+    return len(data)
+
+
 def restore(secret, target_dir, by="?"):
     t0 = time.monotonic()
     s = load_settings()
     n = nbytes = skipped = 0
-    bad = []
     try:
         cli = _client(s, secret)
         remote = _remote_index(cli, s)
@@ -656,28 +692,28 @@ def restore(secret, target_dir, by="?"):
             raise CloudError("Trên cloud không có kho (thiếu file config) ở thư mục này")
         _set(total=len(rels), total_bytes=sum(remote[r]["size"] for r in rels),
              message=f"Tải {vn_int(len(rels))} file từ cloud về {target_dir}")
-        for rel in rels:
-            dest = os.path.join(target_dir, *rel.split("/"))
-            if os.path.isfile(dest) and os.path.getsize(dest) == remote[rel]["size"]:
-                skipped += 1
-            else:
-                data = cli.get_object(Bucket=s["bucket"], Key=_k(s, rel))["Body"].read()
-                name = rel.rsplit("/", 1)[-1]
-                if (rel != "config" and hashlib.sha256(data).hexdigest() != name) or (
-                        rel == "config" and not _config_ok(data)):
-                    bad.append(rel)  # ten = SHA-256 noi dung: khong khop -> khong ghi; config hong -> khong ghi
-                else:
-                    os.makedirs(os.path.dirname(dest), exist_ok=True)
-                    tmp = dest + ".part"
-                    with open(tmp, "wb") as f:
-                        f.write(data)
-                    os.replace(tmp, dest)
-                    n += 1
-                    nbytes += len(data)
-            with _lock:
-                _run["done"] = n + skipped + len(bad)
-                _run["bytes"] = nbytes
-                _run["message"] = f"Đã tải {vn_int(n)} file ({vn_bytes(nbytes)}), bỏ qua {vn_int(skipped)} đã có"
+        snaps = [r for r in rels if r.startswith("snapshots/")]
+        with ThreadPoolExecutor(max_workers=int(s.get("workers") or 4)) as ex:
+            # config truoc (thu muc dich la kho khac thi dung ngay), snapshot sau cung (dut giua chung: khong co
+            # snapshot nao thieu pack)
+            for group in (["config"], [r for r in rels if r.startswith(("keys/", "packs/"))], snaps):
+                futs = {ex.submit(_fetch, cli, s, rel, remote[rel]["size"], target_dir): rel for rel in group}
+                try:
+                    for f in as_completed(futs):
+                        got = f.result()
+                        if got is None:
+                            skipped += 1
+                        elif got is False:
+                            bad.append(futs[f])  # ten = SHA-256 noi dung: khong khop -> khong ghi
+                        else:
+                            n += 1
+                            nbytes += got
+                        _set(done=n + skipped + len(bad), bytes=nbytes,
+                             message=f"Đã tải {vn_int(n)} file ({vn_bytes(nbytes)}), bỏ qua {vn_int(skipped)} đã có")
+                except BaseException:
+                    for f in futs:
+                        f.cancel()
+                    raise
     except CloudError as e:
         return _finish("restore", t0, by, "error", f"Tải kho từ cloud LỖI: {e}")
     except Exception as e:  # noqa: BLE001
@@ -698,14 +734,12 @@ def start_restore(secret, target_dir, by="?"):
     if not target_dir or not os.path.isabs(target_dir) or len(target_dir) > 400:
         raise CloudError("Chọn thư mục đích là đường dẫn đầy đủ trên máy server, vd E:\\kho-tu-cloud")
     real = os.path.realpath(target_dir)
-    if config.KHO_DIR and os.path.commonpath([real, os.path.realpath(config.KHO_DIR)]) == os.path.realpath(config.KHO_DIR):
+    if config.KHO_DIR and under_any(real, {os.path.normcase(os.path.realpath(config.KHO_DIR))}):
         raise CloudError("Không tải đè vào thư mục kho đang chạy - chọn thư mục khác")
     if os.path.isdir(real) and os.listdir(real) and not os.path.isfile(os.path.join(real, "config")):
         raise CloudError("Thư mục đích đã có dữ liệu khác - chọn thư mục trống")
     os.makedirs(real, exist_ok=True)
-    _begin("restore", by)
-    threading.Thread(target=restore, args=(secret, real, by), daemon=True, name="cloud-restore").start()
-    return {"started": True, "status": _status()}
+    return _start("restore", by, restore, secret, real)
 
 
 # --- lich hang ngay
@@ -725,11 +759,10 @@ def tick(secret, now=None):
     if database.get_setting("cloud_auto_day") == day:
         return False
     try:
-        _begin("sync", "lịch")
+        _start("sync", "lịch", sync, secret)
     except CloudError:
         return False
     database.set_setting("cloud_auto_day", day)
-    threading.Thread(target=sync, args=(secret, "lịch"), daemon=True, name="cloud-sync-auto").start()
     return True
 
 

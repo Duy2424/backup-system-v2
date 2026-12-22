@@ -11,7 +11,6 @@ from agent import network_advanced, router_win
 from agent.winexec import IS_WINDOWS, run_cmd, run_ps, safe_arg
 
 log = logging.getLogger("agent.system")
-HOSTS_PATH = r"C:\Windows\System32\drivers\etc\hosts"
 
 NETWORK_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "defender",
                       "router", "wifi", "proxy"]
@@ -231,7 +230,7 @@ def _read_hosts():
     if not IS_WINDOWS:
         return ""
     try:
-        with open(HOSTS_PATH, encoding="utf-8", errors="ignore") as f:
+        with open(network_advanced.HOSTS_PATH, encoding="utf-8", errors="ignore") as f:
             return f.read()
     except OSError as e:
         log.warning("Khong doc duoc hosts: %s", e)

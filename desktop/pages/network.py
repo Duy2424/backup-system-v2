@@ -3,22 +3,34 @@ Mang & router: profile cau hinh mang (chup tu may, nhap file, ap len may khac co
 router MikroTik (SSH, sao luu .rsc/.backup, xem / so sanh cau hinh, khoi phuc).
 """
 import json
+import os
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
                                QLineEdit, QPlainTextEdit, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
-from desktop import fmt, tasks
-from desktop.pages.base import Page
-from desktop.widgets import Card, EmptyState, Table, button, choose, confirm, fit_to_screen, label, set_busy, toast
+from desktop import fmt
+from desktop.pages.base import FormDialog, Page
+from desktop.widgets import (Card, Dialog, EmptyState, Table, button, choose, confirm, fill_combo, first_online,
+                             fit_to_screen, label, toast)
 
 SOURCE = {"capture": "Chụp từ máy", "manual": "Nhập tay", "import": "Nhập file"}
 
 
+def _save(path, data):
+    """Ghi nguyen byte ra file nguoi dung chon. Loi -> cau tieng Viet, khong phai "[Errno 13] Permission denied"."""
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+    except OSError as e:
+        raise OSError(f"Không ghi được {fmt.file_error(e, path)}") from None
+
+
 def text_dialog(parent, title, text, save_name=None):
-    dlg = QDialog(parent)
+    dlg = Dialog(parent)
     dlg.setWindowTitle(title)
     fit_to_screen(dlg, 900, 640)
     v = QVBoxLayout(dlg)
+    v.setContentsMargins(20, 18, 20, 16)
     t = QPlainTextEdit(text)
     t.setObjectName("mono")
     t.setReadOnly(True)
@@ -29,24 +41,29 @@ def text_dialog(parent, title, text, save_name=None):
         def save():
             p, _ = QFileDialog.getSaveFileName(dlg, "Lưu file", save_name)
             if p:
-                with open(p, "w", encoding="utf-8") as f:
-                    f.write(text)
+                try:
+                    _save(p, text.encode("utf-8"))
+                except OSError as e:
+                    return toast(str(e), "err")
                 toast(f"Đã lưu {p}")
         row.addWidget(button("Lưu ra file…", "download", on_click=save))
-    row.addWidget(button("Đóng", on_click=dlg.accept))
+    close = button("Đóng", on_click=dlg.accept)
+    close.setDefault(True)
+    row.addWidget(close)
     v.addLayout(row)
     dlg.exec()
 
 
-def _agent_combo(agents, allow_any=True):
+def _agent_combo(agents, host=None):
+    """host: ten may (hostname) nen chon san neu con; khong thi may truc tuyen dau tien."""
     cb = QComboBox()
     live = [a for a in agents if not a.get("disabled")]
-    if allow_any and len(live) != 1:
+    if len(live) != 1:
         cb.addItem("Máy bất kỳ", None)
     for a in live:
         cb.addItem(f"{a['name']} · {'trực tuyến' if a.get('online') else 'ngoại tuyến'}", a["id"])
-    if len(live) > 1 and allow_any:
-        cb.setCurrentIndex(1)
+    want = next((a["id"] for a in live if host and a.get("hostname") == host), None) or first_online(live)
+    cb.setCurrentIndex(max(cb.findData(want), 0))
     return cb
 
 
@@ -60,13 +77,25 @@ def _adapter_text(a):
     return str(a.get("name") or "").strip(), addr
 
 
-class CaptureDialog(QDialog):
+def _comp_checks(lay, comps):
+    """Luoi o chon thanh phan, chon san het. Tra ve {thanh phan: o}."""
+    g, checks = QGridLayout(), {}
+    for i, c in enumerate(comps):
+        cb = checks[c] = QCheckBox(fmt.comp_label(c))
+        cb.setChecked(True)
+        g.addWidget(cb, i // 3, i % 3)
+    lay.addLayout(g)
+    return checks
+
+
+class CaptureDialog(FormDialog):
     def __init__(self, parent, api, agents, comps):
         super().__init__(parent)
         self.api, self.job = api, None
         self.setWindowTitle("Chụp profile mạng từ máy")
         self.resize(560, 420)
         v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
         f = QFormLayout()
         self.name = QLineEdit()
         self.name.setPlaceholderText("vd Phòng lab - cấu hình chuẩn")
@@ -77,58 +106,31 @@ class CaptureDialog(QDialog):
         f.addRow("Chụp từ máy", self.agent)
         v.addLayout(f)
         v.addWidget(label("Thành phần", "h3"))
-        g = QGridLayout()
-        self.checks = {}
-        for i, c in enumerate(comps):
-            cb = QCheckBox(fmt.comp_label(c))
-            cb.setChecked(True)
-            self.checks[c] = cb
-            g.addWidget(cb, i // 3, i % 3)
-        v.addLayout(g)
-        v.addStretch(1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(button("Huỷ", on_click=self.reject))
+        self.checks = _comp_checks(v, comps)
         self.ok = button("Chụp", "play", "primary", on_click=self._go)
-        row.addWidget(self.ok)
-        v.addLayout(row)
+        self.add_foot(v, self.ok)
 
     def _go(self):
         body = {"mode": "capture", "name": self.name.text().strip(), "description": self.desc.text().strip(),
                 "components": [c for c, cb in self.checks.items() if cb.isChecked()], "agent_id": self.agent.currentData()}
-        set_busy(self.ok, True)
-
-        def ok(d):
-            self.job = d.get("job")
-            self.accept()
-
-        def err(e):
-            set_busy(self.ok, False)
-            toast(str(e), "err")
-        tasks.run(lambda: self.api.post("/api/ui/net/profiles", body), ok, err, owner=self)
+        self.submit(self.ok, lambda: self.api.post("/api/ui/net/profiles", body), "job")
 
 
-class ApplyDialog(QDialog):
+class ApplyDialog(FormDialog):
     def __init__(self, parent, api, agents, profile):
         super().__init__(parent)
         self.api, self.p, self.job = api, profile, None
         self.setWindowTitle(f"Áp profile “{profile['name']}”")
         fit_to_screen(self, 640, 560)
         v = QVBoxLayout(self)
-        v.addWidget(label(f"Áp profile “{profile['name']}” lên máy", "h2"))
+        v.setContentsMargins(20, 18, 20, 16)
+        v.addWidget(label(f"Áp profile “{profile['name']}” lên máy", "h2", wrap=True))
         f = QFormLayout()
-        self.agent = _agent_combo(agents)
+        self.agent = _agent_combo(agents, profile.get("host"))  # thuong ap lai len chinh may da chup
         f.addRow("Máy đích", self.agent)
         v.addLayout(f)
         v.addWidget(label("Thành phần áp dụng", "h3"))
-        g = QGridLayout()
-        self.checks = {}
-        for i, c in enumerate(profile.get("components") or []):
-            cb = QCheckBox(fmt.comp_label(c))
-            cb.setChecked(True)
-            self.checks[c] = cb
-            g.addWidget(cb, i // 3, i % 3)
-        v.addLayout(g)
+        self.checks = _comp_checks(v, profile.get("components") or [])
         ads = (profile.get("summary") or {}).get("adapters") or []
         self.maps = {}
         if ads:
@@ -148,13 +150,8 @@ class ApplyDialog(QDialog):
         v.addWidget(self.dry)
         v.addWidget(label("Áp cấu hình IP có thể làm máy mất kết nối tới server vài giây; agent tự báo kết quả khi "
                           "nối lại.", "subtle", wrap=True))
-        v.addStretch(1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(button("Huỷ", on_click=self.reject))
         self.ok = button("Gửi", "send", "primary", on_click=self._go)
-        row.addWidget(self.ok)
-        v.addLayout(row)
+        self.add_foot(v, self.ok)
 
     def _go(self):
         dry = self.dry.isChecked()
@@ -165,25 +162,17 @@ class ApplyDialog(QDialog):
         body = {"dry_run": dry, "agent_id": self.agent.currentData(),
                 "components": [c for c, cb in self.checks.items() if cb.isChecked()],
                 "map": {k: e.text().strip() for k, e in self.maps.items() if e.text().strip()}}
-        set_busy(self.ok, True)
-
-        def ok(d):
-            self.job = d.get("job")
-            self.accept()
-
-        def err(e):
-            set_busy(self.ok, False)
-            toast(str(e), "err")
-        tasks.run(lambda: self.api.post(f"/api/ui/net/profiles/{self.p['id']}/apply", body), ok, err, owner=self)
+        self.submit(self.ok, lambda: self.api.post(f"/api/ui/net/profiles/{self.p['id']}/apply", body), "job")
 
 
-class RouterDialog(QDialog):
+class RouterDialog(FormDialog):
     def __init__(self, parent, api, router=None):
         super().__init__(parent)
-        self.api, self.r, self.saved = api, router, None
+        self.api, self.r = api, router
         self.setWindowTitle("Sửa router" if router else "Thêm router MikroTik")
         self.resize(480, 340)
         v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
         f = QFormLayout()
         self.name = QLineEdit((router or {}).get("name", ""))
         self.name.setPlaceholderText("vd R1 phòng máy chủ")
@@ -200,38 +189,24 @@ class RouterDialog(QDialog):
         self.pw = QLineEdit()
         self.pw.setEchoMode(QLineEdit.Password)
         self.pw.setPlaceholderText("Để trống = giữ mật khẩu cũ" if router else "Mật khẩu SSH")
+        self.accepted.connect(self.pw.clear)
         f.addRow("Mật khẩu", self.pw)
         v.addLayout(f)
         v.addWidget(label("Mật khẩu được server mã hoá AES-256-GCM; agent dùng để SSH tới router.", "subtle", wrap=True))
-        v.addStretch(1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(button("Huỷ", on_click=self.reject))
         self.ok = button("Lưu", "check", "primary", on_click=self._go)
-        row.addWidget(self.ok)
-        v.addLayout(row)
+        self.add_foot(v, self.ok)
 
     def _go(self):
         body = {"name": self.name.text().strip(), "host": self.host.text().strip(), "port": self.port.value(),
                 "username": self.user.text().strip()}
         if self.pw.text():
             body["password"] = self.pw.text()
-        set_busy(self.ok, True)
 
         def call():
             if self.r:
                 return self.api.patch(f"/api/ui/net/routers/{self.r['id']}", body)
             return self.api.post("/api/ui/net/routers", body)
-
-        def ok(d):
-            self.pw.clear()
-            self.saved = d.get("router")
-            self.accept()
-
-        def err(e):
-            set_busy(self.ok, False)
-            toast(str(e), "err")
-        tasks.run(call, ok, err, owner=self)
+        self.submit(self.ok, call)
 
 
 class NetworkPage(Page):
@@ -246,13 +221,15 @@ class NetworkPage(Page):
 
     def build(self):
         self.profiles, self.routers, self.agents, self.comps, self.rbackups = [], [], [], [], []
+        self._rb_for = None  # (router, ban moi nhat) cua danh sach ban sao luu dang hien
         tabs = QTabWidget()
         # --- profile
         pw = QWidget()
         pl = QVBoxLayout(pw)
         pl.setContentsMargins(0, 10, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(button("Chụp từ máy…", "play", "primary", on_click=self.capture))
+        self.b_capture = button("Chụp từ máy…", "play", "primary", on_click=self.capture)
+        bar.addWidget(self.b_capture)
         bar.addWidget(button("Nhập file JSON…", "upload", on_click=self.import_file))
         bar.addStretch(1)
         self.b_view = button("Xem / xuất", "eye", on_click=self.view_profile)
@@ -268,8 +245,7 @@ class NetworkPage(Page):
         self.ptable.itemSelectionChanged.connect(self._psel)
         self.ptable.activated_id.connect(lambda _i: self.view_profile())
         c.add(self.ptable, 1)
-        self.pempty = EmptyState("network", "Chưa có profile mạng",
-                                 "Chụp cấu hình mạng chuẩn của một máy để áp lại khi máy bị đổi cấu hình hoặc thay máy.")
+        self.pempty = EmptyState("network", "Chưa có profile mạng", " ")  # chu tuy da co may tram chua, xem refresh
         self.pempty.hide()
         c.add(self.pempty)
         pl.addWidget(c, 1)
@@ -304,7 +280,7 @@ class NetworkPage(Page):
         self.btable = Table(["#", "Lúc", "Identity", "Phiên bản", ".rsc", ".backup"], stretch=2)
         bc.add(self.btable, 1)
         bb = QHBoxLayout()
-        bb.setContentsMargins(12, 8, 12, 12)
+        bb.setContentsMargins(12, 8, 12, 4)
         self.b_rsc = button("Xem cấu hình", "file", on_click=self.view_rsc)
         self.b_diff = button("So với bản trước", "diff", on_click=self.diff_rsc)
         self.b_dl = button("Tải về…", "download", on_click=self.download)
@@ -341,15 +317,11 @@ class NetworkPage(Page):
             self.ptable.fill(rows)
             self.ptable.setVisible(bool(rows))
             self.pempty.setVisible(not rows)
-            cur = self.r_agent.currentData()
-            self.r_agent.clear()
-            live = [a for a in self.agents if not a.get("disabled")]
-            if len(live) != 1:
-                self.r_agent.addItem("Máy bất kỳ", None)
-            for a in live:
-                self.r_agent.addItem(a["name"], a["id"])
-            i = self.r_agent.findData(cur)
-            self.r_agent.setCurrentIndex(max(i, 0))
+            live = [(a["name"], a["id"]) for a in self.agents if not a.get("disabled")]
+            self.b_capture.setEnabled(bool(live))
+            self.pempty.text.setText("Chụp cấu hình mạng chuẩn của một máy để áp lại khi máy bị đổi cấu hình hoặc thay máy."
+                                     if live else "Thêm máy trạm trước, rồi chụp cấu hình mạng chuẩn của máy đó.")
+            fill_combo(self.r_agent, live if len(live) == 1 else [("Máy bất kỳ", None)] + live)
             rrows = []
             for x in self.routers:
                 info, lb = x.get("info") or {}, x.get("last_backup")
@@ -389,11 +361,13 @@ class NetworkPage(Page):
         try:
             with open(p, encoding="utf-8-sig") as f:
                 state = json.load(f)
-        except (OSError, ValueError) as e:
-            return toast(f"Không đọc được file: {e}", "err")
+        except OSError as e:
+            return toast(f"Không đọc được {fmt.file_error(e, p)}", "err")
+        except (ValueError, RecursionError) as e:  # JSON hong, khong phai UTF-8, long qua sau
+            where = f" (dòng {e.lineno}, cột {e.colno})" if isinstance(e, json.JSONDecodeError) else ""
+            return toast(f"{os.path.basename(p)} không phải file JSON hợp lệ{where}", "err")
         if isinstance(state, dict) and "state" in state and "name" in state:
             state = state["state"]  # file xuat tu app
-        import os
         name = os.path.splitext(os.path.basename(p))[0][:60]
         self.act(lambda: self.api.post("/api/ui/net/profiles", {"mode": "import", "name": name, "state": state}),
                  lambda _d: self.refresh(), ok_msg=f"Đã nhập profile “{name}”")
@@ -439,20 +413,27 @@ class NetworkPage(Page):
         r = self._rcur()
         for b in (self.b_rtest, self.b_rbak, self.b_redit, self.b_rdel):
             b.setEnabled(bool(r))
-        if r and getattr(self, "_rb_for", None) != r["id"]:
-            self._rb_for = r["id"]
-            self.load("rb", lambda: self.api.get(f"/api/ui/net/routers/{r['id']}/backups"), self._rb_loaded)
-        elif not r:
-            self.rbackups = []
-            self.btable.fill([])
+        want = (r["id"], (r.get("last_backup") or {}).get("id")) if r else None
+        if want != self._rb_for:
+            if not (want and self._rb_for and want[0] == self._rb_for[0]):
+                self._rb_fill([])  # sang router khac: khong de ban cua router truoc nam duoi ten router nay
+            self._rb_for = want
+            if r:
+                self.load("rb", lambda: self.api.get(f"/api/ui/net/routers/{r['id']}/backups"),
+                          lambda d: self._rb_for == want and self._rb_fill(d.get("backups") or []), self._rb_failed)
         self._bsel()
 
-    def _rb_loaded(self, d):
-        self.rbackups = d.get("backups") or []
+    def _rb_failed(self, e):
+        self._rb_for = None  # lan lam moi sau tai lai
+        if getattr(e, "status", None) != 401 and not self._offline(e):
+            toast(str(e), "err")
+
+    def _rb_fill(self, backups):
+        self.rbackups = backups
         self.btable.fill([(b["id"], [str(b["id"]), fmt.fmt_date(b.get("created_at")), b.get("identity") or "–",
                                      b.get("version") or "–", fmt.fmt_bytes(b.get("rsc_size")),
                                      fmt.fmt_bytes(b.get("bin_size")) if b.get("has_binary") else "–"])
-                          for b in self.rbackups])
+                          for b in backups])
         self._bsel()
 
     def _bcur(self):
@@ -519,9 +500,7 @@ class NetworkPage(Page):
 
         def fetch():
             r = self.api.request("GET", f"/api/ui/net/router-backups/{b['id']}/download/{kind}", raw=True, timeout=60)
-            with open(path, "wb") as f:
-                f.write(r.content)
-            return path
+            _save(path, r.content)
         self.act(fetch, ok_msg=f"Đã lưu {path}")
 
     def restore_router(self):

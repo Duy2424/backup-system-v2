@@ -123,7 +123,7 @@ Phải thấy đủ các bản (kể cả bản trước tấn công). Muốn ch
 
 ### 11. Chốt (1–2 phút)
 Bảng *Sức chứa và kiểm thử áp lực* trong README: 200 máy, 2.000 tác vụ trong 55 giây, 0 mất / 0 nhầm máy. Bộ test
-tự động và GitHub Actions chạy mỗi lần push. Mở phần hỏi đáp.
+tự động chạy bằng `.\tasks.ps1 test`; GitHub Actions đóng gói hai file `.exe` khi gắn tag. Mở phần hỏi đáp.
 
 ---
 

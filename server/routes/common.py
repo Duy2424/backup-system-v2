@@ -14,7 +14,7 @@ from flask import current_app, g, jsonify, request, session
 from shared import config, database
 from server.routes.serializers import job_out
 
-FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.bkup$")
+FILENAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,120}\.bkup\Z")  # \Z: $ de lot ky tu xuong dong o cuoi ten
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 TOUCH_EVERY = 15      # giay: ghi lai last_seen cua may toi da 1 lan / khoang nay neu khong co gi doi (online = 45 giay)
 
@@ -74,8 +74,28 @@ def rt():
 
 # --- doc / kiem tra du lieu gui len
 
+def _clean(v):
+    """JSON co the chua nua ky tu UTF-16 ("\\ud800", vd ten file hong tren NTFS): json doc duoc nhung SQLite, file log
+    va cau tra loi khong ghi duoc -> thay bang "?"."""
+    if isinstance(v, str):
+        return v if v.isascii() else v.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(v, list):
+        return [_clean(x) for x in v]
+    if isinstance(v, dict):
+        return {_clean(k): _clean(x) for k, x in v.items()}
+    return v
+
+
+def read_json():
+    """Than yeu cau dang JSON (da lam sach). Khong co / khong doc duoc / long nhau qua sau -> None."""
+    try:
+        return _clean(request.get_json(silent=True))
+    except RecursionError:
+        return None
+
+
 def _body():
-    data = request.get_json(silent=True)
+    data = read_json()
     if not isinstance(data, dict):
         raise ApiError(400, "Dữ liệu gửi lên không hợp lệ (cần JSON)", "bad_json")
     return data
@@ -83,7 +103,7 @@ def _body():
 
 def _json_obj():
     """Body JSON tuy chon: khong co / khong doc duoc -> {}; JSON hop le nhung khong phai object -> 400 (khong 500)."""
-    data = request.get_json(silent=True)
+    data = read_json()
     if data is None:
         return {}
     if not isinstance(data, dict):
@@ -118,6 +138,7 @@ def _obj(value):
     return value if isinstance(value, dict) else {}
 
 
+COPY_SKIPPED = 100  # agent.file_copy.SKIPPED_KEPT
 MAX_STAT = 2 ** 53  # so nguyen lon nhat JSON / JavaScript con giu dung tung don vi
 
 
@@ -161,8 +182,15 @@ def _copy_items(value, limit=50):
         txt = {k: (str(it[k])[:4096] if isinstance(it.get(k), (str, int, float)) and not isinstance(it.get(k), bool)
                    else None) for k in ("source", "target")}
         n = {k: (int(x) if (x := _stat_num(it.get(k))) is not None else None) for k in ("files", "bytes")}
-        out.append({**txt, "kind": str(it["kind"])[:16] if isinstance(it.get("kind"), str) else None,
-                    "replaced": bool(it.get("replaced")) if isinstance(it.get("replaced"), (bool, int)) else False, **n})
+        item = {**txt, "kind": str(it["kind"])[:16] if isinstance(it.get("kind"), str) else None,
+                "replaced": bool(it.get("replaced")) if isinstance(it.get("replaced"), (bool, int)) else False, **n}
+        raw = it.get("skipped") or []
+        skipped = _strs(raw, COPY_SKIPPED)
+        if skipped:  # muc luc sao luu khong doc duoc: khoi phuc + xoa file thua khong duoc xoa chung
+            item["skipped"] = skipped
+        if it.get("skipped_more") is True or not isinstance(raw, list) or len(raw) != len(skipped):
+            item["skipped_more"] = True  # khong biet het nhung muc nao
+        out.append(item)
     return out
 
 
@@ -244,7 +272,7 @@ def ui_auth(admin=False):
                 raise ApiError(401, "Phiên đăng nhập đã hết, hãy đăng nhập lại", "unauthorized")
             if request.method in WRITE_METHODS:
                 sent = request.headers.get("X-CSRF-Token", "")
-                if not hmac.compare_digest(sent, session.get("csrf", "")):
+                if not hmac.compare_digest(sent.encode("utf-8"), session.get("csrf", "").encode("utf-8")):
                     raise ApiError(403, "Thiếu hoặc sai mã CSRF, hãy tải lại trang", "csrf")
             if admin and user["role"] != "admin":
                 raise ApiError(403, "Chỉ quản trị viên được làm việc này", "forbidden")

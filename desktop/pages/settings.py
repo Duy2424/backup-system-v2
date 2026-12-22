@@ -1,20 +1,22 @@
 """Cai dat: tai khoan (doi mat khau, token), nguoi dung, Telegram, thong tin server + dia chi cong khai, giao dien."""
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit,
-                               QRadioButton, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QRadioButton,
+                               QTabWidget, QVBoxLayout, QWidget)
 
-from desktop import fmt, tasks, theme
-from desktop.pages.base import Page
-from desktop.widgets import (Card, Pill, Table, button, confirm, copy_text, kv_grid, label, progress, set_busy, toast)
+from desktop import fmt, theme
+from desktop.pages.base import FormDialog, Page
+from desktop.widgets import (Card, Pill, Table, button, clear_layout, confirm, copy_text, disk_kind, kv_grid, label,
+                             progress, scroll, set_progress, set_ready, toast)
 
 
-class UserDialog(QDialog):
+class UserDialog(FormDialog):
     def __init__(self, parent, api, user=None):
         super().__init__(parent)
-        self.api, self.user, self.saved = api, user, None
+        self.api, self.user = api, user
         self.setWindowTitle("Sửa người dùng" if user else "Thêm người dùng")
-        self.resize(420, 260)
+        self.resize(440, 260)
         v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
         f = QFormLayout()
         self.name = QLineEdit((user or {}).get("username", ""))
         self.name.setEnabled(user is None)
@@ -29,33 +31,19 @@ class UserDialog(QDialog):
         self.role.setCurrentIndex(1 if (user or {}).get("role") == "admin" else 0)
         f.addRow("Quyền", self.role)
         v.addLayout(f)
-        v.addStretch(1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(button("Huỷ", on_click=self.reject))
         self.ok = button("Lưu", "check", "primary", on_click=self._go)
-        row.addWidget(self.ok)
-        v.addLayout(row)
+        self.add_foot(v, self.ok)
 
     def _go(self):
         body = {"role": self.role.currentData()}
         if self.pw.text():
             body["password"] = self.pw.text()
-        set_busy(self.ok, True)
 
         def call():
             if self.user:
                 return self.api.patch(f"/api/ui/users/{self.user['id']}", body)
             return self.api.post("/api/ui/users", {**body, "username": self.name.text().strip()})
-
-        def ok(d):
-            self.saved = d.get("user")
-            self.accept()
-
-        def err(e):
-            set_busy(self.ok, False)
-            toast(str(e), "err")
-        tasks.run(call, ok, err, owner=self)
+        self.submit(self.ok, call)
 
 
 class SettingsPage(Page):
@@ -66,13 +54,17 @@ class SettingsPage(Page):
 
     def build(self):
         tabs = QTabWidget()
-        tabs.addTab(self._account_tab(), "Tài khoản")
+        # cuon duoc: man hinh thap (laptop zoom 150%) truoc day ep cac o mat khau det lai, khong doc / go duoc
+        tabs.addTab(scroll(self._account_tab()), "Tài khoản")
         if self.api.is_admin:
             tabs.addTab(self._users_tab(), "Người dùng")
-            tabs.addTab(self._telegram_tab(), "Telegram")
-        tabs.addTab(self._server_tab(), "Server")
-        tabs.addTab(self._look_tab(), "Giao diện")
+            tabs.addTab(scroll(self._telegram_tab()), "Telegram")
+        tabs.addTab(scroll(self._server_tab()), "Server")
+        tabs.addTab(scroll(self._look_tab()), "Giao diện")
         self.lay.addWidget(tabs, 1)
+        # form con trong: luu luc nay la xoa cau hinh dang co tren server
+        self.save_btns = (self.b_tg, self.b_pub) if self.api.is_admin else ()
+        set_ready(self.save_btns, False, "Chưa tải xong cấu hình từ server")
 
     # --- tai khoan
     def _account_tab(self):
@@ -95,6 +87,7 @@ class SettingsPage(Page):
             f.addRow(t, e)
         pc.lay.addLayout(f)
         self.b_pw = button("Đổi mật khẩu", "key", "primary", on_click=self.change_pw)
+        self.new_pw2.returnPressed.connect(self.b_pw.click)
         pc.add(self.b_pw)
         v.addWidget(pc)
         tc = Card("Token webhook", subtitle="Chỉ dùng cho script / công cụ gửi cảnh báo vào /api/notify. KHÔNG dùng "
@@ -147,14 +140,22 @@ class SettingsPage(Page):
         v.addLayout(bar)
         c = Card(None).set_flush()
         self.utable = Table(["Tên đăng nhập", "Quyền", "Tạo lúc"], stretch=0)
+        self.utable.itemSelectionChanged.connect(self._usel)
+        self.utable.activated_id.connect(lambda _i: self.edit_user())
         c.add(self.utable, 1)
         v.addWidget(c, 1)
         self.users = []
+        self._usel()
         return w
 
     def _ucur(self):
         uid = self.utable.selected_id()
         return next((u for u in self.users if u["id"] == uid), None)
+
+    def _usel(self):
+        u = self._ucur()
+        self.b_uedit.setEnabled(bool(u))
+        self.b_udel.setEnabled(bool(u) and u["id"] != self.api.user.get("id"))  # server khong cho tu xoa minh
 
     def add_user(self):
         if UserDialog(self, self.api).exec():
@@ -292,10 +293,7 @@ class SettingsPage(Page):
         def ok(res):
             me, sysd, users, tg, enroll = res
             self.token.setText((me.get("user") or {}).get("token", ""))
-            while self.sys_body.count():
-                it = self.sys_body.takeAt(0)
-                if it.widget():
-                    it.widget().deleteLater()
+            clear_layout(self.sys_body)
             disk = sysd.get("disk") or {}
             self.sys_body.addWidget(kv_grid([
                 ("Tên máy", sysd.get("hostname")), ("Phiên bản", sysd.get("version")), ("Hệ điều hành", sysd.get("platform")),
@@ -303,13 +301,15 @@ class SettingsPage(Page):
                 ("Ổ lưu trữ", f"còn trống {fmt.fmt_bytes(disk.get('free'))} / {fmt.fmt_bytes(disk.get('total'))}" if disk else "–"),
             ], 140))
             if disk.get("total"):
-                self.disk_bar.setValue(int(100 * (disk.get("used") or 0) / disk["total"]))
+                used = 100 * (disk.get("used") or 0) / disk["total"]
+                set_progress(self.disk_bar, used, disk_kind(used))
             if users is not None:
                 self.users = users.get("users") or []
                 me_id = self.api.user.get("id")
                 self.utable.fill([(u["id"], [u["username"] + (" (bạn)" if u["id"] == me_id else ""),
                                              Pill("Quản trị viên", "info") if u["role"] == "admin" else "Người dùng",
                                              fmt.fmt_date(u.get("created_at"))]) for u in self.users])
+                self._usel()
             if tg is not None:
                 self._tg_loaded(tg)
             if enroll is not None and hasattr(self, "public"):
@@ -321,6 +321,7 @@ class SettingsPage(Page):
                 self.public.setCurrentText(enroll.get("public_url") or cur or "")
                 self.addr_list.setText("Địa chỉ server phát hiện được:\n" + "\n".join(
                     f"• {c['url']}  - {c.get('note') or c.get('kind')}" for c in cands))
+            set_ready(self.save_btns, True)
 
         admin = self.api.is_admin
 

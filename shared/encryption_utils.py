@@ -50,29 +50,22 @@ class EncryptWriter(io.RawIOBase):
         self._header = MAGIC_V2 + bytes([1, SEG_EXP, 0, 0]) + self._prefix
         self._buf = bytearray()
         self._counter = 0
-        self.plain_bytes = 0
-        self.cipher_bytes = 0
-        self._emit(self._header)
+        self._sink.write(self._header)
 
     def writable(self):
         return True
-
-    def _emit(self, data):
-        self._sink.write(data)
-        self.cipher_bytes += len(data)
 
     def _seal(self, data, last):
         if self._counter >= 2 ** 32:
             raise OverflowError("Qua nhieu doan")
         nonce = self._prefix + struct.pack(">I", self._counter)
         self._counter += 1
-        self._emit(self._aead.encrypt(nonce, bytes(data), self._header + (b"\x01" if last else b"\x00")))
+        self._sink.write(self._aead.encrypt(nonce, bytes(data), self._header + (b"\x01" if last else b"\x00")))
 
     def write(self, b):
         if self.closed:
             raise ValueError("write tren writer da dong")
         self._buf += b
-        self.plain_bytes += len(b)
         # Giu lai toi thieu 1 byte de doan cuoi khong bao gio rong tru khi file rong
         while len(self._buf) > SEG_SIZE:
             self._seal(self._buf[:SEG_SIZE], last=False)

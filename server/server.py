@@ -22,6 +22,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import Flask, jsonify, request  # noqa: E402
+from werkzeug.routing import IntegerConverter  # noqa: E402
 
 from shared import config, database  # noqa: E402
 from shared.fsacl import restrict_to_owner  # noqa: E402
@@ -62,7 +63,32 @@ def longpoll_limit():
     return max(1, min(threads, config.CONNECTION_LIMIT // 2))
 
 
+def web_server(app, host, port):
+    """waitress cau hinh nhu khi chay that (stress test cung chay qua day)."""
+    from waitress import create_server
+    # channel_timeout: ket noi giu song (keep-alive) khong lam gi 30 giay thi dong (kiem tra moi 10 giay) - tra socket
+    # cho may khac; Windows chi co 480 socket. Ket noi dang co yeu cau (long-poll, tai file lon) khong bi dong.
+    # Linux/macOS: poll() thay select() (select gioi han so hieu socket < 1024) -> vuot nghin ket noi
+    # sockmap: bang socket cua waitress (dang nghe + moi ket noi) - len() chinh la so waitress so voi connection_limit;
+    # cho server biet khi nao dong may that su (ke ca ket noi keep-alive dang ranh, khong chi long-poll)
+    sockmap = {}
+    srv = create_server(app, map=sockmap, host=host, port=port, threads=config.SERVER_THREADS,
+                        connection_limit=config.CONNECTION_LIMIT, max_request_body_size=config.MAX_UPLOAD_BYTES,
+                        channel_timeout=30, cleanup_interval=10, ident="backup-server",
+                        asyncore_use_poll=sys.platform != "win32")
+    app.config["open_sockets"], app.config["socket_map"] = sockmap.__len__, sockmap
+    return srv
+
+
 # --- app
+
+class IdConverter(IntegerConverter):
+    """<int:...> trong duong dan la id trong CSDL: so lon hon SQLite chua duoc -> 404 (truoc day loi 500)."""
+    regex = r"\d{1,19}"
+
+    def __init__(self, url_map):
+        super().__init__(url_map, max=2 ** 63 - 1)
+
 
 BIG_BODY_PATHS = ("/api/storage/", "/api/kho/")  # file .bkup / mau kho: route tu kiem tra kich thuoc
 OPEN_PATHS = ("/api/agents/enroll", "/api/ui/login", "/api/notify")  # goi duoc khi chua dang nhap
@@ -78,6 +104,7 @@ def create_app(start_scheduler=False):
         SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=config.COOKIE_SECURE,
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12), MAX_CONTENT_LENGTH=None)
     app.json.ensure_ascii = False
+    app.url_map.converters["int"] = IdConverter
     wake = agenthub.Wakeups()  # danh thuc DUNG may dang cho (job moi / yeu cau dieu khien)
     hub = agenthub.AgentHub(connected_ttl=config.AGENT_ONLINE_SECONDS, wakeups=wake)
     signal = agenthub.JobSignal(wake)
@@ -185,7 +212,7 @@ def main(argv=None):
     except Exception:  # noqa: BLE001
         pass
     try:
-        from waitress import create_server
+        srv = web_server(app, args.host, args.port)
     except ImportError:
         log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
         app.run(host=args.host, port=args.port, threaded=True)
@@ -194,17 +221,6 @@ def main(argv=None):
     log.info("Sức chứa: %d luồng, tối đa %d kết nối, %d long-poll đồng thời (phần còn lại để trống cho app / yêu "
              "cầu ngắn; máy vượt ngưỡng chuyển sang hỏi ngắn) - agent bản mới mỗi máy giữ 1 kết nối, bản cũ giữ 2",
              config.SERVER_THREADS, config.CONNECTION_LIMIT, lp)
-    # channel_timeout: ket noi giu song (keep-alive) khong lam gi 30 giay thi dong (kiem tra moi 10 giay) - tra socket
-    # cho may khac; Windows chi co 480 socket. Ket noi dang co yeu cau (long-poll, tai file lon) khong bi dong.
-    # Linux/macOS: poll() thay select() (select gioi han so hieu socket < 1024) -> vuot nghin ket noi
-    # sockmap: bang socket cua waitress (dang nghe + moi ket noi) - len() chinh la so waitress so voi connection_limit;
-    # cho server biet khi nao dong may that su (ke ca ket noi keep-alive dang ranh, khong chi long-poll)
-    sockmap = {}
-    srv = create_server(app, map=sockmap, host=args.host, port=args.port, threads=config.SERVER_THREADS,
-                        connection_limit=config.CONNECTION_LIMIT, max_request_body_size=config.MAX_UPLOAD_BYTES,
-                        channel_timeout=30, cleanup_interval=10, ident="backup-server",
-                        asyncore_use_poll=sys.platform != "win32")
-    app.config["open_sockets"], app.config["socket_map"] = sockmap.__len__, sockmap
     srv.print_listen("Serving on http://{}:{}")
     srv.run()
 

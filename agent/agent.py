@@ -18,7 +18,7 @@ import requests  # noqa: E402
 
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
-from shared.text import vn_bytes, vn_int, vn_num  # noqa: E402
+from shared.text import os_name, vn_bytes, vn_int, vn_num  # noqa: E402
 from agent import backup_logic, copy_guard, file_copy, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 
@@ -53,7 +53,6 @@ class ServerApi:
 
     def __init__(self, url, identity=None):
         """identity: agent.identity.Identity - moi yeu cau xac thuc bang khoa rieng cua may (chua dang ky: khong co)."""
-        from agent.identity import os_name
         from shared.fsacl import is_elevated
         self.url = url.rstrip("/")
         self.identity = identity
@@ -74,6 +73,7 @@ class ServerApi:
         self.busy = threading.Event()    # dang chay job: kenh dieu khien tu giu long-poll rieng
         self.pressure = False            # server dong may: khong giu ket noi ranh, kenh dieu khien hoi ngan
         self.rejected = False            # lan hoi viec truoc bi tu choi (503): lan sau nhieu kha nang cung vay
+        self.unsent = {}                 # job_id -> bao cao cuoi server chua nhan (mat mang lau): poll() gui tiep
         self.apply_auth()
 
     def apply_auth(self):
@@ -86,6 +86,9 @@ class ServerApi:
         return {k: v for k, v in self.s.headers.items() if k in self.AUTH_HEADERS}
 
     def poll(self, startup=False, wait=0.0):
+        for jid, data in list(self.unsent.items()):
+            if self._post(f"{self.url}/api/jobs/{jid}/update", data, 10).status_code < 500:  # 404: job khong con
+                del self.unsent[jid]
         params = {"startup": int(startup), "wait": wait}
         if self.on_call is not None and wait:
             params["rpc"] = 1  # nhan luon yeu cau dieu khien trong long-poll nay
@@ -144,9 +147,13 @@ class ServerApi:
 
     def update(self, job_id, **data):
         final = data.get("status") in ("completed", "failed", "cancelled") or bool(data.get("completed"))
+        if final:
+            data = self.unsent[job_id] = {**self.unsent.get(job_id, {}), **data}
         try:
             # trang thai cuoi phai toi server (khong thi job treo "dang chay" mai); tien do thi mat 1 lan cung duoc
             r = self._post(f"{self.url}/api/jobs/{job_id}/update", data, 10, retry=final, close=self.pressure)
+            if final and r.status_code < 500:
+                del self.unsent[job_id]
             d = r.json() if r.ok else {}
             self.pressure = bool(d.get("close"))
             if self.pressure:  # server dong may: khong giu ket noi ranh giua 2 lan bao tien do
@@ -213,6 +220,20 @@ def reset_v2():
     _v2 = None
 
 
+def _sources_text(failed):
+    """[{path, error}] cac nguon khong sao luu duoc -> chu de bao cho nguoi dung."""
+    more = f" và {len(failed) - 3} nguồn khác" if len(failed) > 3 else ""
+    return "; ".join(f"{f['path']} ({f['error']})" for f in failed[:3]) + more
+
+
+def _left_out(stats, missing):
+    """Phan ban sao luu nay KHONG co: file khong doc duoc, nguon da chon nhung khong con."""
+    text = f", bỏ qua {vn_int(stats['skipped'])} file không đọc được" if stats.get("skipped") else ""
+    if missing:
+        text += f". KHÔNG có trong bản này: {_sources_text([{'path': p, 'error': 'không tồn tại'} for p in missing])}"
+    return text
+
+
 def _legacy_backup(api, job, rep):
     """Job khong co noi luu (lich cu, CLI): file dong goi vao .bkup hoac kho v2."""
     user, params = job["_user"], job.get("params") or {}
@@ -226,7 +247,7 @@ def _legacy_backup(api, job, rep):
         api.backup_done(job["id"], payload)
         s = payload["stats"]
         return (f"Sao lưu v2 xong: {vn_int(s['files'])} file, mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
-                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
+                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây" + _left_out(s, payload["missing"]))
     result = backup_logic.perform_backup(user, paths=params.get("paths"),
                                          components=params.get("components"), progress_cb=rep)
     api.backup_done(job["id"], {
@@ -236,7 +257,7 @@ def _legacy_backup(api, job, rep):
     })
     s = result["stats"]
     return (f"Sao lưu xong: {vn_int(s['files'])} file, gửi {vn_bytes(s['bytes_uploaded'])}, "
-            f"{vn_num(s['seconds'])} giây" + (f", bỏ qua {s['skipped']} file" if s["skipped"] else ""))
+            f"{vn_num(s['seconds'])} giây" + _left_out(s, result["missing"]))
 
 
 def _scaled(rep, start, end):
@@ -261,26 +282,30 @@ def handle_backup(api, job):
     if "files" in comps:
         # Cong chan bat thuong truoc khi chep: file bi ma hoa khong duoc de len ban sao tot
         from core.anomaly import AnomalyDetected
+        paths, mode = params.get("paths") or [], params.get("copy_mode") or "replace"
         rep(1, "Kiểm tra dấu hiệu bất thường (file mồi, file bị mã hoá)…")
+        copy_guard.check_targets(file_copy.plan_copy(paths, params["dest"], mode)[0])
         try:
-            _, guard_entries = copy_guard.check(params.get("paths") or [], force=params.get("force") is True)
+            _, guard_entries = copy_guard.check(paths, force=params.get("force") is True)
         except AnomalyDetected as e:
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không chép gì ra nơi lưu: {'; '.join(e.report['reasons'])}") from None
         t0 = time.perf_counter()
-        r = file_copy.copy_to_destination(params.get("paths") or [], params["dest"], params.get("copy_mode") or "replace",
+        r = file_copy.copy_to_destination(paths, params["dest"], mode,
                                           progress_cb=_scaled(rep, 0, 60 if sys_comps else 99))
         secs = time.perf_counter() - t0
         try:
-            copy_guard.save_baseline(params.get("paths") or [], guard_entries)
+            copy_guard.save_baseline(paths, guard_entries)
+            copy_guard.remember_targets(r["items"])
         except OSError as e:
             log.warning("Không lưu được mốc cổng chặn: %s", e)
         api.backup_done(job["id"], {"engine": "copy", "copy": r, "components": ["files"],
                                     "stats": {"seconds": round(secs, 2), "files": r["files"], "bytes_source": r["bytes"],
                                               "skipped": len(r["skipped"])}})
-        replaced = sum(1 for it in r["items"] if it["replaced"])
+        replaced, n_skip = sum(1 for it in r["items"] if it["replaced"]), max(0, len(r["skipped"]) - len(r["failed"]))
         msgs.append(f"Chép {vn_int(r['files'])} file ({vn_bytes(r['bytes'])}) vào {r['dest']}"
                     + (f", thay thế {replaced} bản cũ" if replaced else "")
-                    + (f", bỏ qua {len(r['skipped'])} file không đọc được" if r["skipped"] else ""))
+                    + (f", bỏ qua {vn_int(n_skip)} file không đọc được" if n_skip else "")
+                    + (f". KHÔNG có trong bản sao này: {_sources_text(r['failed'])}" if r["failed"] else ""))
     if not sys_comps:
         return "Sao lưu xong: " + msgs[0]
     rep_sys = _scaled(rep, 60, 100) if "files" in comps else rep
@@ -341,13 +366,15 @@ def handle_restore(api, job):
         delete_extra=bool(params.get("delete_extra")), target_dir=params.get("target_dir") or None,
         restore_system=params.get("restore_system", True))
     s = res["compare_result"]["summary"]
+    _raise_file_errors(res, max(0, s["to_add"] + s["to_overwrite"]
+                                - (0 if params.get("target_dir") else res.get("errors_count", 0))))
     head = "Chạy thử" if res["dry_run"] else "Khôi phục xong"
     msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
            f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, "
            f"giữ nguyên {s['unchanged']}")
     if res["system_diffs"]:
         msg += f"; cấu hình hệ thống khác {len(res['system_diffs'])} mục"
-    return msg
+    return msg + _restore_notes(res)
 
 
 def _raise_file_errors(r, done):
@@ -378,7 +405,7 @@ def _restore_copy(params, rep):
                                  progress_cb=rep)
     if len(s["missing"]) == len(items):
         raise FileNotFoundError("Không còn bản sao nào ở nơi lưu: " + ", ".join(s["missing"][:3]))
-    _raise_file_errors(s, s["to_add"] + s["to_overwrite"])
+    _raise_file_errors(s, max(0, s["to_add"] + s["to_overwrite"] - s.get("errors_count", 0)))
     head = "Chạy thử" if params.get("dry_run") else "Khôi phục xong"
     msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
            f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, giữ nguyên {s['unchanged']}")
@@ -538,6 +565,16 @@ HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle
             "router_test": handle_router_test, "router_backup": handle_router_backup, "router_restore": handle_router_restore}
 
 
+def _error_text(e):
+    """Loi mang cua requests la tieng Anh kem dia chi noi bo ("HTTPConnectionPool(host=...): Max retries exceeded...") -
+    khong dua nguyen van len app."""
+    if isinstance(e, requests.Timeout):
+        return "server không trả lời kịp khi gửi / nhận dữ liệu"
+    if isinstance(e, requests.ConnectionError):
+        return "mất kết nối tới server giữa chừng"
+    return str(e) or type(e).__name__
+
+
 def run_job(api, job):
     jid, jtype = job["id"], job.get("job_type")
     log.info("Nhận job #%s (%s)", jid, jtype)
@@ -547,6 +584,8 @@ def run_job(api, job):
         handler = HANDLERS.get(jtype)
         if handler is None:
             raise ValueError(f"Loại job không hỗ trợ: {jtype}")
+        # bao ngay: hoi viec tiep ma server chua thay lan bao nay thi no hieu la job bi mat tren duong va giao lai
+        Reporter(api, jid)(0, "Máy đã nhận việc", force=True)
         msg = handler(api, job)
         api.update(jid, status="completed", progress=100, message=msg, completed=True)
         log.info("Job #%s xong: %s", jid, msg)
@@ -555,7 +594,7 @@ def run_job(api, job):
         log.info("Job #%s đã huỷ", jid)
     except Exception as e:  # noqa: BLE001 - moi loi deu bao ve server
         log.error("Job #%s lỗi: %s\n%s", jid, e, traceback.format_exc())
-        api.update(jid, status="failed", message=f"Lỗi: {e}", completed=True)
+        api.update(jid, status="failed", message=f"Lỗi: {_error_text(e)}", completed=True)
 
 
 ENROLL_RECHECK = 60      # giay: chua co ma dang ky dung duoc -> doc lai agent_config.txt moi khoang nay

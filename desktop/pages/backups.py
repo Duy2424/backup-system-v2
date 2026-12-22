@@ -2,21 +2,20 @@
 Ban sao luu: loc theo may, xem chi tiet, khoi phuc an toan - chay thu truoc, khoi phuc ra thu muc khac
 (khong ghi de) hoac dung lai tren may khac (may hong / thay may).
 """
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdit,
-                               QRadioButton, QSplitter, QVBoxLayout)
+from PySide6.QtWidgets import QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QRadioButton, QVBoxLayout
 
-from desktop import fmt, tasks
+from desktop import fmt
 from desktop.browse import BrowseDialog
-from desktop.pages.base import Page
+from desktop.pages.base import FormDialog, Page
 from desktop.picker import pick_remote
-from desktop.widgets import (Card, EmptyState, Pill, Table, button, clear_layout, confirm, fill_combo, fit_to_screen, hline, kv_grid,
-                             label, plain_tip, pill_cell, scroll, set_busy, toast)
+from desktop.widgets import (Card, EmptyState, ListDetail, Pill, Table, button, clear_layout, confirm, fill_combo,
+                             fit_to_screen, hline, kv_grid, label, pill_cell, plain_tip, toast)
 
 PAGE = 500  # ban sao luu moi lan tai (server phan trang; hang nghin ban khong tai het mot luc)
 STATUS = {"completed": ("Hoàn tất", "ok"), "failed": ("Lỗi", "err"), "pending": ("Đang tạo", "info")}
 
 
-class RestoreDialog(QDialog):
+class RestoreDialog(FormDialog):
     def __init__(self, parent, api, b, agents, dry=False):
         super().__init__(parent)
         self.api, self.b, self.agents = api, b, agents
@@ -59,7 +58,8 @@ class RestoreDialog(QDialog):
         self.target = QLineEdit()
         self.target.setPlaceholderText("vd D:\\KhoiPhuc\\2026-12-17")
         tr.addWidget(self.target, 1)
-        tr.addWidget(button("Chọn…", "folder", on_click=self._pick))
+        self.pick = button("Chọn…", "folder", on_click=self._pick)
+        tr.addWidget(self.pick)
         v.addLayout(tr)
         v.addWidget(self.in_place)
         opt = QVBoxLayout()
@@ -74,19 +74,13 @@ class RestoreDialog(QDialog):
         v.addLayout(opt)
         self.note = label("", "subtle", wrap=True)
         v.addWidget(self.note)
-        v.addStretch(1)
         for w in (self.in_place, self.other):
             w.toggled.connect(self._update)
         self.agent.currentIndexChanged.connect(self._update)
 
-        foot = QHBoxLayout()
-        foot.addStretch(1)
-        foot.addWidget(button("Huỷ", on_click=self.reject))
         self.dry = button("Chạy thử (không ghi gì)", "eye", on_click=lambda: self._go(True))
-        foot.addWidget(self.dry)
         self.ok = button("Khôi phục", "restore", "primary", on_click=lambda: self._go(False))
-        foot.addWidget(self.ok)
-        v.addLayout(foot)
+        self.add_foot(v, self.dry, self.ok, default=self.dry if dry else self.ok)
         self._update()
         if dry:
             self.dry.setFocus()
@@ -96,11 +90,14 @@ class RestoreDialog(QDialog):
 
     def _update(self, *_):
         inp = self.in_place.isChecked()
-        self.target.setEnabled(not inp)
+        for w in (self.target, self.pick):
+            w.setEnabled(not inp)
         self.delete_extra.setEnabled(inp)
         self.restore_system.setEnabled(inp and any(c != "files" for c in self.b.get("components") or []))
         a = self._agent()
-        notes = []
+        for w in (self.dry, self.ok):
+            w.setEnabled(bool(a))
+        notes = [] if a else ["Chưa có máy trạm nào nhận được dữ liệu: thêm máy, hoặc mở khoá một máy ở trang Máy trạm."]
         if a and a["id"] != self.b.get("agent_id"):
             notes.append("Dựng lại trên máy khác: dữ liệu ghi vào đúng đường dẫn cũ trên máy mới; cấu hình mạng "
                          "của máy cũ có thể không hợp với card mạng máy mới - nên chạy thử trước.")
@@ -135,17 +132,8 @@ class RestoreDialog(QDialog):
         body = {"dry_run": dry, "agent_id": self.agent.currentData(), "target_dir": None if inp else target,
                 "delete_extra": inp and self.delete_extra.isChecked(),
                 "restore_system": inp and self.restore_system.isChecked()}
-        btn = self.dry if dry else self.ok
-        set_busy(btn, True, "Đang gửi…")
-
-        def ok(d):
-            self.job = d["job"]
-            self.accept()
-
-        def err(e):
-            set_busy(btn, False)
-            toast(str(e), "err")
-        tasks.run(lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), ok, err, owner=self)
+        self.submit(self.dry if dry else self.ok,
+                    lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), "job", "Đang gửi…")
 
 
 class BackupsPage(Page):
@@ -179,11 +167,9 @@ class BackupsPage(Page):
         bar.addWidget(self.more)
         self.lay.addLayout(bar)
 
-        split = QSplitter()
-        split.setChildrenCollapsible(False)
         c = Card(None).set_flush()
         self.table = Table(["#", "Thời gian", "Máy", "Loại", "Thành phần", "Số file", "Dung lượng", "Trạng thái"],
-                           stretch=4, optional=(5, 3, 6), min_stretch=130)
+                           stretch=4, optional=(5, 3, 6, 4), min_stretch=170)
         self.table.itemSelectionChanged.connect(self._detail)
         self.table.activated_id.connect(lambda _i: self.restore())
         c.add(self.table, 1)
@@ -191,16 +177,8 @@ class BackupsPage(Page):
                                 button("Sao lưu ngay", "upload", "primary", on_click=lambda: self.ctx.navigate("backup")))
         self.empty.hide()
         c.add(self.empty)
-        split.addWidget(c)
-        self.detail = QFrame()
-        self.detail.setObjectName("card")
-        self.detail.setMinimumWidth(340)
-        self.detail.setMaximumWidth(460)
-        self.dl = QVBoxLayout(self.detail)
-        self.dl.setContentsMargins(18, 16, 18, 16)
-        split.addWidget(scroll(self.detail))
-        split.setStretchFactor(0, 1)
-        split.setSizes([880, 400])
+        split = ListDetail(c)
+        self.detail, self.dl = split.card, split.body
         self.lay.addWidget(split, 1)
         self._detail()
 
@@ -276,8 +254,10 @@ class BackupsPage(Page):
         self.count.setText(f"{len(rows)} / {self.total} bản" if not more
                            else f"{len(rows)} bản (mới nhất {len(self.items)} / {self.total})")
         self.more.setVisible(more and len(self.items) < 5000)
-        self.table.setVisible(bool(self.items))
-        self.empty.setVisible(not self.items)
+        self.table.setVisible(bool(rows))
+        self.empty.hide()
+        if not rows:
+            self.empty.show_for(filtered=bool(self.items) or self.f_agent.currentData() is not None)
         self.select_wanted(self.table)
         self._detail()
 
@@ -330,9 +310,11 @@ class BackupsPage(Page):
         if b.get("paths"):
             self.dl.addWidget(label("Thư mục nguồn", "h3"))
             for p in b["paths"][:12]:
-                lb = label(p.replace("\\", "\\​").replace("/", "/​"), "mono", wrap=True, select=True)
-                lb.setToolTip(plain_tip(p))  # duong dan dai: cho phep xuong dong sau moi dau "\"
+                lb = label(p, "mono", wrap=True, select=True)
+                lb.setToolTip(plain_tip(p))
                 self.dl.addWidget(lb)
+            if len(b["paths"]) > 12:
+                self.dl.addWidget(label(f"… và {len(b['paths']) - 12} thư mục khác", "subtle"))
         self.dl.addWidget(hline())
         can = b.get("status") == "completed"
         if not can:  # nut bi khoa: noi ly do thay vi de nguoi dung tu doan

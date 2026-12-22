@@ -25,14 +25,14 @@ def test_replacing_old_copy_keeps_unreadable_files(tmp_path, monkeypatch):
 
     (src / "a.txt").write_text("a moi", encoding="utf-8")
     (src / "khoa.txt").write_text("dang bi khoa", encoding="utf-8")
-    real = file_copy._copy_file
+    real = file_copy.copy_file
     locked = str(src / "khoa.txt")
 
     def fake(s, d, on_bytes):
         if s == locked:
             raise PermissionError(13, "file dang bi khoa", s)
         return real(s, d, on_bytes)
-    monkeypatch.setattr(file_copy, "_copy_file", fake)
+    monkeypatch.setattr(file_copy, "copy_file", fake)
     r = file_copy.copy_to_destination([str(src)], str(dest), "replace")
 
     assert len(r["skipped"]) == 1

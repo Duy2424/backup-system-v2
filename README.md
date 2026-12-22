@@ -41,6 +41,10 @@ file với lần chép thành công trước. Có dấu hiệu ransomware thì j
 agent ghi vào tên tạm rồi mới đổi tên, nên lỗi giữa chừng không làm mất bản cũ. Chế độ "Lưu thành bản mới" giữ lại mọi bản
 cũ, mỗi bản có ngày giờ trong tên.
 
+File hay thư mục nguồn không đọc được (đang bị khoá, ổ bị rút) thì bản cũ của nó được giữ trong bản sao mới, và kết quả
+ghi rõ mục nào bị bỏ qua. Agent dừng và không đụng tới bản sao cũ khi thư mục nguồn bỗng trống trơn trong lúc lần trước
+còn file, khi nơi lưu đang là bản sao của một nguồn khác, hoặc khi nguồn nằm trong chính thư mục sẽ bị thay thế.
+
 **3. Sao lưu cấu hình vào kho v2.** Agent chụp cấu hình Windows bằng một tiến trình PowerShell, rồi đưa vào kho v2:
 
 - Cắt dữ liệu thành mẩu theo nội dung (FastCDC), ID mỗi mẩu là HMAC-SHA256.
@@ -56,7 +60,8 @@ không có gì bị ghi đè, và tác vụ thất bại với lý do *Phát hi�
 
 **5. Khôi phục.** Luôn có nút Chạy thử để xem trước sẽ thêm, ghi đè, xoá bao nhiêu file. Agent chỉ ghi file thiếu hoặc
 khác; file thừa (ví dụ file `.locked` do ransomware tạo) chỉ bị xoá khi người dùng tick. Với bản cấu hình, có thể tick
-"Áp dụng lại cấu hình mạng và hệ thống".
+"Áp dụng lại cấu hình mạng và hệ thống". Nếu một phần kho bị hỏng, agent vẫn lấy lại mọi file còn lành và nêu tên các
+file không lấy lại được; không bao giờ ghi ra file sai nội dung.
 
 Rule tường lửa được tạo lại đúng phạm vi đã chụp: chương trình, dịch vụ, địa chỉ, cổng, profile, loại card, ICMP, edge
 traversal. Các rule cùng tên được xoá và tạo lại cả nhóm; nhóm giống hệt máy hiện tại thì để nguyên. Agent bỏ qua cả nhóm,
@@ -102,6 +107,9 @@ máy trạm không mở cổng nào. Ở đây agent đọc danh sách qua kênh
 
 **6. Kho chỉ cho thêm.** API kho trả 405 cho DELETE, PATCH, MOVE; PUT trùng ID thì bỏ qua. Pack được kiểm tra SHA-256
 khi kho nhận và khi khôi phục, nên sửa 1 byte trong kho cũng bị phát hiện.
+
+Khi ổ đĩa của kho làm hỏng một pack: chạy `python -m core check` để biết tên pack, xoá đúng file đó trong `packs\`, khởi
+động lại kho rồi sao lưu lại. Agent tự nhận ra kho thiếu mẩu và gửi lại, với điều kiện dữ liệu gốc còn trên máy.
 
 **7. Theo dõi.** Trang Tổng quan cho biết RPO, tức tuổi của bản sao lưu thành công gần nhất: xanh khi trong mục tiêu
 24 giờ, vàng khi trễ hoặc lần gần nhất thất bại, đỏ khi quá hạn, tính riêng cho **từng máy**. Sự kiện quan trọng hiện
@@ -255,8 +263,9 @@ chọn" một lần, nếu thật sự đổi. Bản sao lưu tải 500 bản m�
 Bộ test áp lực `tests\stress` (`.\tasks.ps1 stress`) dồn tranh chấp thật lên kho, server và agent: nhiều máy sao
 lưu song song vào cùng kho, dọn kho (prune) trong lúc khôi phục, kiểm tra toàn vẹn trong lúc sao lưu đang ghi, đẩy
 cloud giữa hai lần liệt kê, fuzz mọi API của server và của kho bằng dữ liệu ngẫu nhiên / sai kiểu, làm hỏng ngẫu nhiên
-từng file trong kho (phải bị phát hiện, không bao giờ âm thầm khôi phục sai). Mỗi lần chạy dùng seed ngẫu nhiên và in
-ra; chạy lại đúng lần đó bằng `.\tasks.ps1 stress -Seed <seed>`.
+từng file trong kho (phải bị phát hiện, không bao giờ âm thầm khôi phục sai), bấm ngẫu nhiên mọi nút của app quản trị
+trong lúc server lỗi, chậm hoặc mất câu trả lời. Mỗi lần chạy dùng seed ngẫu nhiên và in ra; chạy lại đúng lần đó bằng
+`.\tasks.ps1 stress -Seed <seed>`.
 
 ## Chạy thử nhanh trên một máy
 
@@ -298,8 +307,8 @@ hạn tốc độ) được diễn tập tự động trong `tests\test_incident
 .\tasks.ps1 build -Agent             # đóng gói BackupConsole.exe + BackupAgent.exe
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) chạy toàn bộ test trên Windows mỗi lần push / pull request; gắn tag `v*`
-(hoặc bấm chạy tay ở tab Actions) thì đóng gói thêm hai file `.exe` và đính kèm vào lần chạy.
+Test chạy trên máy phát triển bằng các lệnh trên. GitHub Actions (`.github/workflows/ci.yml`) không chạy test, chỉ đóng gói
+hai file `.exe` và đính kèm vào lần chạy khi gắn tag `v*` hoặc bấm chạy tay ở tab Actions.
 
 `tests\test_multi_machine.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
 kênh điều khiển, khoá / gỡ máy (gỡ rồi không tự đăng ký lại), token tài khoản bị từ chối, kho qua server.
@@ -317,6 +326,11 @@ cũng chạy hộp thoại của app desktop với agent thật. `tests\test_fol
 liệt kê kèm ngày sửa, giới hạn số file, ẩn mục hệ thống; app desktop lùi / lên chọn sẵn thư mục vừa rời, tìm không dấu,
 sắp xếp thư mục trước, đường dẫn ban đầu là file hoặc chưa tồn tại. `tests\test_cloud_s3.py` chạy trên S3 giả lập
 (moto, cần `requirements-dev.txt`): Object Lock, chỉ đẩy phần mới, thử xoá bị từ chối, khôi phục thảm hoạ từ cloud.
+`tests\test_data_safety.py` giữ các tình huống có thể làm mất dữ liệu: nguồn không đọc được, ổ đích đầy hoặc mất điện
+đúng lúc thay bản cũ, pack hỏng, tên file mà Windows tự đổi (kết thúc bằng dấu chấm, tên `nul`).
+`tests\test_reliability.py` kiểm tra mạng chập chờn, tác vụ rơi giữa đường, máy mất liên lạc rồi quay lại.
+`tests\test_bad_input.py` gửi dữ liệu sai vào API. `tests\test_desktop_ui.py` và `tests\test_desktop_refresh.py` kiểm tra
+giao diện: cửa sổ nhỏ, tài khoản chưa có máy, mất mạng, phím Enter, chữ bị cắt.
 
 ## Cấu trúc thư mục
 

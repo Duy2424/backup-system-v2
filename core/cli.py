@@ -57,7 +57,7 @@ def _logging(args):
     import logging
     handlers = [logging.StreamHandler(sys.stderr)]
     if getattr(args, "log_file", None):
-        handlers.append(logging.FileHandler(args.log_file, encoding="utf-8"))
+        handlers.append(logging.FileHandler(args.log_file, encoding="utf-8", errors="backslashreplace"))
     logging.basicConfig(level=logging.INFO if args.verbose or args.log_file else logging.WARNING,
                         format="%(asctime)s %(levelname)-7s %(message)s", handlers=handlers)
 

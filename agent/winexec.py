@@ -10,7 +10,7 @@ import threading
 log = logging.getLogger("agent.exec")
 IS_WINDOWS = platform.system() == "Windows"
 
-_SAFE = re.compile(r'^[^"&|<>^%\r\n]*$')
+_SAFE = re.compile(r'[^"&|<>^%\r\n]*\Z')  # \Z chu khong $: $ de lot ky tu xuong dong o cuoi
 _local = threading.local()
 
 

@@ -176,7 +176,7 @@ EXCLUDE_APPDATA_DIRS = [
     "Temp", "Tmp", "Cache", "CachedData", "PackageCache", "Packages", "LocalState", "pip", "CrashDumps", "WER",
 ]
 EXCLUDE_FILES = [
-    "*.tmp", "*.temp", "~$*", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
+    "*.tmp", "*.temp", "*.bks-part", "~$*", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
     "Thumbs.db", "desktop.ini", "backup_system.db", "backup_system.db-*", "agent_config.txt",
     "*.etl", "*.evtx", "*.blf", "*.regtrans-ms", "*.LOG1", "*.LOG2",
     "NTUSER.DAT*", "UsrClass.dat*",
@@ -186,9 +186,6 @@ EXCLUDE_FILES = [
 def exclude_abs_paths():
     """Thu muc du lieu cua chinh he thong (khong bao gio backup)."""
     return [WORK_DIR, STORAGE_DIR, INSTANCE_DIR]
-
-
-CHUNK_SIZE = 1024 * 1024  # 1 MiB - kich thuoc khoi doc/ghi/mang
 
 
 def ensure_dirs(*extra):

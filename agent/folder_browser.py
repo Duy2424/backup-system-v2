@@ -8,7 +8,8 @@ import logging
 import os
 import platform
 import string
-from datetime import datetime
+
+from shared.fileops import iso_time
 
 log = logging.getLogger("agent.browser")
 IS_WINDOWS = platform.system() == "Windows"
@@ -46,14 +47,6 @@ def _protected(e):
     return attrs & _HIDDEN_SYSTEM == _HIDDEN_SYSTEM
 
 
-def _mtime(st):
-    """Ngay sua (gio dia phuong, ISO) cho cot "Ngay sua" cua hop chon thu muc; loi thi bo qua."""
-    try:
-        return datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")
-    except (OverflowError, OSError, ValueError):
-        return None
-
-
 def list_directory(path):
     if not path:
         if IS_WINDOWS:
@@ -74,13 +67,13 @@ def list_directory(path):
                         continue
                     if e.is_dir(follow_symlinks=False):  # Windows: stat cua DirEntry co san, khong ton them lan doc
                         folders.append({"name": e.name, "path": e.path, "is_drive": False,
-                                        "mtime": _mtime(e.stat(follow_symlinks=False))})
+                                        "mtime": iso_time(e.stat(follow_symlinks=False).st_mtime_ns)})
                     elif e.is_file(follow_symlinks=False):
                         if len(files) >= MAX_FILES:
                             more += 1
                             continue
                         st = e.stat(follow_symlinks=False)
-                        files.append({"name": e.name, "path": e.path, "size": st.st_size, "mtime": _mtime(st)})
+                        files.append({"name": e.name, "path": e.path, "size": st.st_size, "mtime": iso_time(st.st_mtime_ns)})
                 except OSError:
                     continue
     except PermissionError:

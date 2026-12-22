@@ -6,6 +6,7 @@ Router MikroTik gia lap (SSH + SFTP bang paramiko) de test va demo khi khong co 
 --ros6 gia lap RouterOS 6. Cau hinh chi giu trong RAM.
 """
 import argparse
+import contextlib
 import os
 import re
 import socket
@@ -205,8 +206,11 @@ class _Server(paramiko.ServerInterface):
                 out = self.router.handle(cmd, read_stdin)
                 channel.sendall(out.replace("\n", "\r\n").encode())
                 channel.send_exit_status(0)
+            except (EOFError, OSError):  # agent da ngat ket noi giua chung (test het thoi gian cho)
+                pass
             finally:
-                channel.close()
+                with contextlib.suppress(EOFError, OSError):
+                    channel.close()
         threading.Thread(target=run, daemon=True).start()
         return True
 

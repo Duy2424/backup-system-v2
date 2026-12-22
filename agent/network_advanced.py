@@ -73,7 +73,8 @@ def restore_routing_table(routes):
             log.warning("Bo qua route: %s", e)
             continue
         if dest and mask and gw:
-            run_cmd(f"route add {dest} mask {mask} {gw} metric {metric or 1} -p")
+            # metric tu dong: `route print` ghi bang chu ("Default", theo ngon ngu Windows) -> bo, de Windows tu dat
+            run_cmd(f"route add {dest} mask {mask} {gw}" + (f" metric {metric}" if metric.isdigit() else "") + " -p")
             log.info("Route %s/%s -> %s", dest, mask, gw)
 
 
@@ -292,25 +293,37 @@ def restore_firewall_rules(rules, current=None):
     return {"added": added, "failed": failed, "unchanged": unchanged, "skipped": skipped}
 
 
-def restore_network_shares(shares):
+def _share_key(s):
+    return str(s.get("name", "")).lower(), str(s.get("path", "")).rstrip("\\/").lower()
+
+
+def restore_network_shares(shares, current=None):
+    """Share da dung ten + thu muc (theo current) thi khong xoa roi tao lai: lam vay mat quyen truy cap da dat cho no."""
+    have = {_share_key(s): str(s.get("description") or "") for s in current or []}
     restored = 0
     for s in shares:
         try:
-            name, path = safe_arg(s.get("name", "")), safe_arg(s.get("path", ""))
-            if not name or not path:
-                continue
+            name, path, desc = (safe_arg(s.get(k) or "") for k in ("name", "path", "description"))
+        except ValueError as e:
+            log.warning("Bo qua share: %s", e)
+            continue
+        if not name or not path:
+            continue
+        old = have.get(_share_key(s))
+        if old == desc:
+            restored += 1
+            continue
+        cmd = f'net share "{name}"'
+        if old is None:
             if not os.path.exists(path):
                 log.warning("Bo qua share '%s': %s khong ton tai", name, path)
                 continue
-            run_cmd(f"net share {name} /delete /y")
-            cmd = f'net share {name}="{path}"'
-            desc = safe_arg(s.get("description", ""))
-            if desc:
-                cmd += f' /remark:"{desc}"'
-            _, rc = run_cmd(cmd)
-            restored += rc == 0
-        except ValueError as e:
-            log.warning("Bo qua share: %s", e)
+            run_cmd(f"{cmd} /delete /y")
+            # dau \ cuoi (chia se ca o "D:\") phai gap doi, khong thi no nuot mat dau nhay dong
+            cmd += f'="{path}' + ('\\"' if path.endswith("\\") else '"')
+        if desc or old is not None:
+            cmd += f' /remark:"{desc}"'
+        restored += run_cmd(cmd)[1] == 0
     log.info("SMB share: %d/%d", restored, len(shares))
 
 
@@ -389,7 +402,7 @@ def restore_network_advanced(na, current=None):
     cur = current or {}
     steps = [("routing_table", remove_extra_routes, restore_routing_table), ("hosts_file", None, restore_hosts_file),
              ("firewall_rules", None, lambda rules: restore_firewall_rules(rules, cur.get("firewall_rules"))),
-             ("network_shares", remove_extra_shares, restore_network_shares),
+             ("network_shares", remove_extra_shares, lambda v: restore_network_shares(v, cur.get("network_shares"))),
              ("port_proxy", remove_extra_port_proxy, restore_port_proxy)]
     for key, remove_extra, fn in steps:
         if key in na:

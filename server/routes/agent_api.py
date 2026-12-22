@@ -19,10 +19,8 @@ from server import agenthub, monitor, netstore, notify
 from server.routes.common import (FILENAME_RE, MAX_STAT, ApiError, _agent_id, _body, _copy_items, _float, _int,
                                   _json_obj, _obj, _open_sockets, _stats_obj, _strs, _summary_obj, _touch_agent,
                                   agent_auth, rt, user_dir)
-from server.routes.serializers import _loads
 
-JOB_STATUSES = {"running", "completed", "failed", "cancelled"}
-TERMINAL = {"completed", "failed", "cancelled"}
+JOB_STATUSES = ("running", *database.FINISHED)
 RESCAN = 5.0          # giay: long-poll nhan viec quet lai CSDL it nhat 1 lan / khoang nay
 BUSY_RETRY = (2, 6)   # giay: het cho long-poll -> agent quay lai sau ngau nhien trong khoang nay (khong don cuc)
 
@@ -110,8 +108,7 @@ def api_agent_rpc_poll():
     hub, gate = rt().hub, rt().gate
     wait = _float(request.args.get("wait"), 20, 0, 25)
     if wait > 0 and not gate.try_enter():
-        with hub.polling(aid):  # van tinh la dang giu kenh; lay yeu cau dang cho (neu co) roi bao ban
-            c = hub.try_next(aid)
+        c = hub.next_call(aid, wait=0)  # van tinh la dang giu kenh; lay yeu cau dang cho (neu co) roi bao ban
         return jsonify({"call": _call_out(c)}) if c else _busy({"call": None})
     try:
         c = hub.next_call(aid, wait=wait, yield_to_job_poll=True)
@@ -135,14 +132,19 @@ def api_poll():
     """Agent hoi viec. wait=N (giay, toi da 25): long-poll - giu ket noi toi khi co job cho may nay."""
     uid = g.agent_user["id"]
     aid = _touch_agent(current_job=None)
+    me = rt().hub.open_poll("job", aid)
     if request.args.get("startup") == "1":
-        database.fail_running_jobs(uid, "Agent khởi động lại khi tác vụ đang chạy", aid)
+        for j in database.fail_running_jobs(aid, "Agent khởi động lại khi tác vụ đang chạy"):
+            notify.job_finished(j, host=database.agent_label(g.agent), user_id=uid)
+    else:
+        for jid in database.requeue_lost_jobs(uid, aid):
+            log.warning("Job #%s: máy #%s hỏi việc tiếp mà chưa nhận được job này - giao lại", jid, aid)
     wait = _float(request.args.get("wait"), 0, 0, 25)
     with_rpc = request.args.get("rpc") == "1"  # agent moi: luc ranh chi giu 1 long-poll cho ca viec + dieu khien
     st = rt()
     busy = wait > 0 and not st.gate.try_enter()
     try:
-        job, call = _wait_work(uid, aid, 0 if busy else wait, with_rpc)
+        job, call = _wait_work(uid, aid, me, 0 if busy else wait, with_rpc)
     finally:
         if wait > 0 and not busy:
             st.gate.leave()
@@ -154,7 +156,7 @@ def api_poll():
     with st.touched_lock:
         st.touched.pop(aid, None)  # current_job vua doi ngoai bo nho dem -> lan bao tiep theo phai ghi
     u = g.agent_user
-    job["params"] = _loads(job.get("params"), {}) or {}
+    job["params"] = database.load_json(job.get("params")) or {}
     # khong bao gio kem token tai khoan: agent gui / tai file bang khoa rieng cua may
     job["_user"] = {"id": u["id"], "username": u["username"], "encryption_key": u["encryption_key"]}
     try:
@@ -168,9 +170,9 @@ def api_poll():
     return jsonify({"job": job})
 
 
-def _wait_work(uid, aid, wait, with_rpc):
+def _wait_work(uid, aid, me, wait, with_rpc):
     """Cho job cho may nay (hoac yeu cau dieu khien neu with_rpc). Chi thuc day khi co viec DUNG cua may nay;
-    van quet lai CSDL moi RESCAN giay phong job tao tu tien trinh khac."""
+    van quet lai CSDL moi RESCAN giay phong job tao tu tien trinh khac. me: so cua long-poll nay (hub.open_poll)."""
     deadline = time.monotonic() + wait
     keys = agenthub.JobSignal.keys(uid, aid) + ((("rpc", aid),) if with_rpc else ())
     hub, wake = rt().hub, rt().wake
@@ -181,11 +183,13 @@ def _wait_work(uid, aid, wait, with_rpc):
         with hub.polling(aid) if with_rpc else nullcontext():
             while True:
                 w.event.clear()
-                if with_rpc:
+                job, newest = None, hub.is_newest("job", aid, me)
+                if newest and with_rpc:
                     c = hub.try_next(aid)
                     if c:
                         return None, c
-                job = database.claim_next_job(uid, aid)
+                if newest:
+                    job = database.claim_next_job(uid, aid)
                 left = deadline - time.monotonic()
                 if job or left <= 0:
                     return job, None
@@ -230,39 +234,30 @@ def _agent_job(job_id):
     j = database.get_job(job_id)
     if not j or j["user_id"] != g.agent_user["id"] or j.get("claimed_by") != g.agent["id"]:
         raise ApiError(404, "Không tìm thấy job", "not_found")
+    if j["message"] is None:  # may da nhan job (ke ca khi bao cao nay sai dinh dang): requeue_lost_jobs khong giao lai
+        database.update_job(job_id, message="")
     return j
 
 
 @bp.post("/api/jobs/<int:job_id>/update")
 @agent_auth
 def api_job_update(job_id):
-    j = _agent_job(job_id)
+    _agent_job(job_id)
     d = _json_obj()
-    upd = {}
-    status = d.get("status") if isinstance(d.get("status"), str) else None
-    # bao xong som roi moi loi (doi IP / ap profile mang co the cat ket noi nen agent bao xong truoc): chinh may
-    # da chay job duoc doi "xong" -> "that bai", de app va Telegram khong bao thanh cong
-    late_fail = (status == "failed" and j["status"] == "completed" and j.get("claimed_by") is not None
-                 and j["claimed_by"] == _agent_id())
-    if status in JOB_STATUSES and (j["status"] not in TERMINAL or late_fail):
-        upd["status"] = status
-    if j["status"] not in TERMINAL or status in TERMINAL:
-        if "progress" in d:
-            upd["progress"] = _int(d.get("progress"), 0, 0, 100)
-        if "message" in d:
-            upd["message"] = str(d.get("message") or "")[:1000]
-        if "result" in d:
-            upd["result"] = str(d.get("result") or "")[:65536] or None
-    if d.get("completed") and j["status"] not in TERMINAL:
-        upd["completed_at"] = database.now_iso()
-    if upd:
-        database.update_job(job_id, **upd)
-        if upd.get("status") in TERMINAL:  # su kien + Telegram khi job ket thuc
-            notify.job_finished(database.get_job(job_id), host=database.agent_label(g.agent),
-                                user_id=g.agent_user["id"])
-    _touch_agent(current_job=None if upd.get("status") in TERMINAL else job_id)
+    status = next((x for x in JOB_STATUSES if x == d.get("status")), None)
+    fields = {}
+    if "progress" in d:
+        fields["progress"] = _int(d.get("progress"), 0, 0, 100)
+    if "message" in d:
+        fields["message"] = str(d.get("message") or "")[:1000]
+    if "result" in d:
+        fields["result"] = str(d.get("result") or "")[:65536] or None
+    j, ended = database.report_job(job_id, status, bool(d.get("completed")), **fields)
+    if ended:  # su kien + Telegram khi job ket thuc
+        notify.job_finished(j, host=database.agent_label(g.agent), user_id=g.agent_user["id"])
+    _touch_agent(current_job=None if status in database.FINISHED else job_id)
     # dong may: cang nhieu may dang ket noi, agent bao tien do thua hon va khong giu ket noi ranh giua 2 lan bao
-    return jsonify({"ok": True, "cancel": bool(j.get("cancel_requested")), **_pressure()})
+    return jsonify({"ok": True, "cancel": bool(j and j["cancel_requested"]), **_pressure()})
 
 
 def _host():
@@ -359,7 +354,7 @@ def api_net_profile(job_id):
     j = _agent_job(job_id)
     if j["job_type"] != "net_capture":
         raise ApiError(400, "Job không phải chụp profile", "bad_job")
-    p = _loads(j.get("params"), {}) or {}
+    p = database.load_json(j.get("params")) or {}
     d = _json_obj()
     host = _host()
     prof = netstore.get_profile(int(p.get("profile_id") or 0)) if p.get("profile_id") else None
@@ -379,7 +374,7 @@ def _agent_router_job(job_id, types):
     j = _agent_job(job_id)
     if j["job_type"] not in types:
         raise ApiError(400, "Job không phải việc router", "bad_job")
-    p = _loads(j.get("params"), {}) or {}
+    p = database.load_json(j.get("params")) or {}
     r = netstore.get_router(int(p.get("router_id") or 0))
     if not r or r["user_id"] != g.agent_user["id"]:
         raise ApiError(404, "Thiết bị router đã bị xoá", "not_found")

@@ -14,6 +14,20 @@ for _s in (sys.stdout, sys.stderr):  # in tieng Viet ra console cp1252 (Git Bash
         pass
 
 
+def _printable(text):
+    """Ten file thu co the chua nua ky tu UTF-16 (ten bi cat ngang emoji)."""
+    return text.encode("utf-8", "backslashreplace").decode()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport():
+    """pytest-xdist khong truyen duoc ky tu do ve tien trinh chinh: ca lan chay sap, khong biet test nao hong."""
+    rep = (yield).get_result()
+    rep.sections = [(title, _printable(text)) for title, text in rep.sections]
+    if rep.failed and _printable(str(rep.longrepr)) != str(rep.longrepr):
+        rep.longrepr = _printable(str(rep.longrepr))
+
+
 def _paths(root):
     """Moi duong dan config mac dinh nam trong repo (CSDL, thu muc lam viec, agent_config.txt) -> duoi root."""
     work = root / "work"

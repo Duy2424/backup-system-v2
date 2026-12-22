@@ -5,13 +5,17 @@ Backup: file khong doi (path, size, mtime) dung lai danh sach mau cu; chi gui ma
 sau cung, nen dut giua chung thi lan sau chi gui phan con thieu.
 Restore: kiem tra SHA-256 pack, giai ma + HMAC tung mau, ghi file tam roi doi ten.
 """
+import errno
 import getpass
 import hashlib
 import json
 import logging
 import os
 import platform
+import random
 import secrets
+import shutil
+import tempfile
 import time
 from collections import OrderedDict
 from datetime import datetime
@@ -24,7 +28,9 @@ from core.crypto import Keys, key_id, make_key_file, open_key_file, sha256_hex
 from core.errors import Cancelled, IntegrityError, NotFound, RepoError, WrongPassword
 from core.repoconfig import CONFIG_FORMAT, parse_config
 from core.scanner import FileCache, make_matcher, scan
-from shared.snapshot import long_path, root_names
+from shared.fileops import epoch, iso_time, make_writable, retry_locked, set_attrs, temp_name, under_any
+from shared.snapshot import long_path, path_key, root_names, strip_long
+from shared.text import fold, natural
 
 log = logging.getLogger("core")
 _WINDOWS = os.name == "nt"
@@ -33,7 +39,8 @@ QUERY_BATCH = 1000
 LOCATE_BATCH = 10000
 PENDING_BYTES = 32 * 1024 * 1024
 PACK_CACHE = 8
-_ATTR_MASK = 0x1 | 0x2 | 0x4 | 0x20 | 0x2000  # READONLY HIDDEN SYSTEM ARCHIVE NOT_CONTENT_INDEXED
+READ_AHEAD = 4 * 1024 * 1024   # khoi phuc tung file: tai chung toi da bay nhieu byte blob lien nhau trong 1 lan goi
+BLOB_CACHE = 32 * 1024 * 1024  # ... va giu lai toi da bay nhieu byte blob da tai
 
 
 def _clean_path(p):
@@ -52,19 +59,37 @@ def _norm_paths(include):
     return tuple(dict.fromkeys(out))
 
 
-def _snapshot_shape_ok(snap):
-    """Khung toi thieu ma liet ke / khoi phuc / don kho can (snapshot da qua xac thuc AES-GCM; day la phong ho
-    snapshot do ban loi ghi ra - mot snapshot hong khong duoc lam hong ca danh sach)."""
-    if not isinstance(snap, dict) or not isinstance(snap.get("version", 0), int):
-        return False
-    if not isinstance(snap.get("time"), str) or not isinstance(snap.get("host"), str):
-        return False
-    roots, tree = snap.get("roots"), snap.get("tree")
-    if not isinstance(roots, list) or not isinstance(tree, list):
-        return False
-    return (all(isinstance(r, dict) and isinstance(r.get("name"), str) and isinstance(r.get("source"), str)
-                for r in roots)
-            and all(isinstance(e, dict) for e in tree))
+def _list_of(v, ok):
+    return isinstance(v, list) and all(map(ok, v))
+
+
+def _entry_ok(e):
+    """Mot muc trong cay, dung dang Entry.to_tree ghi ra."""
+    return (isinstance(e["path"], str) and type(e["mtime_ns"]) is int and type(e["attrs"]) is int
+            and (e["type"] == "dir" and "chunks" not in e
+                 or e["type"] == "file" and type(e["size"]) is int and e["size"] >= 0
+                 and isinstance(e.get("sha256", ""), str) and packer.all_hex_ids(e["chunks"])))
+
+
+def _snapshot_ok(snap):
+    """Moi truong ma liet ke / sao luu lan sau / khoi phuc / don kho dung toi deu dung kieu (thieu, sai kieu -> False hoac
+    KeyError / TypeError / ValueError). Snapshot da qua xac thuc AES-GCM; day la phong ho ban loi hoac may bi chiem ghi
+    ra: kho chi cho THEM nen snapshot hong nam lai mai, khong duoc lam ket ca kho."""
+    datetime.fromisoformat(snap["time"])
+    return (isinstance(snap["host"], str) and isinstance(snap.get("stats", {}), dict)
+            and _list_of(snap["roots"], lambda r: isinstance(r["name"], str) and isinstance(r["source"], str))
+            and _list_of(snap["tree"], _entry_ok)
+            # khoi phuc tai cho + xoa file thua dua vao ba truong nay de khong xoa file chua duoc sao luu
+            and _list_of(snap.get("errors", []), lambda x: isinstance(x["path"], str))
+            and type(snap.get("errors_total", 0)) is int
+            and _list_of(snap.get("excludes", []), lambda p: isinstance(p, str)))
+
+
+def made_at(s):
+    """Khoa sap xep cua mot muc list_snapshots(): luc sao luu theo dong ho may tram. Muon hon luc kho nhan qua 1 ngay =
+    dong ho may sai: lay luc kho nhan, neu khong ban ghi "nam 2099" se la "moi nhat" mai mai."""
+    t, got = epoch(s["time"]), epoch(s.get("received"))
+    return got if got and t > got + 86400 else t
 
 
 def _within(path, top):
@@ -74,18 +99,6 @@ def _within(path, top):
         return os.path.commonpath([t, os.path.normcase(path)]) == t
     except ValueError:  # khac o dia
         return False
-
-
-def _under_protected(path, protected):
-    """path hoac mot thu muc cha cua no nam trong `protected` (duong dan normcase)."""
-    p = os.path.normcase(os.path.abspath(path))
-    while True:
-        if p in protected:
-            return True
-        parent = os.path.dirname(p)
-        if parent == p:
-            return False
-        p = parent
 
 
 def _under_any(path, prefixes):
@@ -109,13 +122,6 @@ def common_parent(paths):
             break
         out.append(seg[0])
     return "/".join(out)
-
-
-def _iso_ns(ns):
-    try:
-        return datetime.fromtimestamp(ns / 1e9).astimezone().isoformat(timespec="seconds") if ns else None
-    except (OverflowError, OSError, ValueError):
-        return None
 
 
 def now_iso():
@@ -206,7 +212,8 @@ class Repository:
 
     # --- snapshot
     def save_snapshot(self, snap):
-        raw = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        # surrogatepass: ten file NTFS co the chua nua ky tu UTF-16 (ten bi cat ngang emoji); json.loads(bytes) doc lai duoc
+        raw = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass")
         data = SNAP_HEADER + self.keys.seal(self._zc.compress(raw), SNAP_HEADER)
         sid = sha256_hex(data)
         self.backend.put_snapshot(sid, data)
@@ -219,11 +226,15 @@ class Repository:
         if not data.startswith(SNAP_HEADER):
             raise IntegrityError(f"snapshot {sid[:12]}: sai header")
         z = self.keys.open(data[len(SNAP_HEADER):], SNAP_HEADER, f"snapshot {sid[:12]}")
-        snap = json.loads(self._zd.decompress(z, max_output_size=512 * 1024 * 1024))
-        if not _snapshot_shape_ok(snap):
+        try:
+            snap = json.loads(self._zd.decompress(z, max_output_size=512 * 1024 * 1024))
+            if snap.get("version", 0) > FORMAT_VERSION:  # xet truoc: ban moi hon co the ghi khac, khong phai hong
+                raise RepoError("Snapshot phiên bản mới hơn phần mềm này")
+            ok = _snapshot_ok(snap)
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError, zstandard.ZstdError):
+            ok = False
+        if not ok:
             raise IntegrityError(f"snapshot {sid[:12]}: cấu trúc không hợp lệ")
-        if snap.get("version", 0) > FORMAT_VERSION:
-            raise RepoError("Snapshot phiên bản mới hơn phần mềm này")
         return snap
 
     def list_snapshots(self):
@@ -233,10 +244,11 @@ class Repository:
                 snap = self.load_snapshot(s["id"])
                 out.append({"id": s["id"], "time": snap["time"], "host": snap["host"], "user": snap.get("user"),
                             "sources": [r["source"] for r in snap["roots"]], "tags": snap.get("tags", []),
-                            "parent": snap.get("parent"), "stats": snap.get("stats", {}), "size": s["size"]})
+                            "parent": snap.get("parent"), "stats": snap.get("stats", {}), "size": s["size"],
+                            "received": s.get("mtime", "")})
             except (IntegrityError, RepoError, ValueError) as e:
                 out.append({"id": s["id"], "error": str(e), "time": s.get("mtime", "")})
-        return sorted(out, key=lambda x: x["time"])
+        return sorted(out, key=made_at)
 
     def resolve(self, ref):
         snaps = [s for s in self.list_snapshots() if "error" not in s]
@@ -249,32 +261,38 @@ class Repository:
             raise NotFound(f"Không xác định được snapshot '{ref}' ({len(hits)} kết quả)")
         return hits[0]
 
-    def find_parent(self, host, sources, limit=50):
-        """Snapshot moi nhat cung may + cung danh sach thu muc nguon (giai ma tu moi nhat, dung som)."""
-        metas = sorted(self.backend.list_snapshots(), key=lambda s: s["mtime"], reverse=True)[:limit]
-        best = None
-        for m in metas:
+    def find_parent(self, host, sources, limit=50, hint=None):
+        """(id, snapshot) moi nhat cung may + cung danh sach thu muc nguon, None neu khong thay. Giai ma tu moi nhat, dung
+        som. hint: ID ban sao luu truoc ma may nay con nho - kho chung cho nhieu may thi no nam ngoai `limit` ban dau."""
+        ids = [m["id"] for m in sorted(self.backend.list_snapshots(), key=lambda s: s["mtime"], reverse=True)]
+        for sid in ([hint] if hint in ids else []) + ids[:limit]:
             try:
-                snap = self.load_snapshot(m["id"])
+                snap = self.load_snapshot(sid)
             except (IntegrityError, RepoError, ValueError):
                 continue
-            if snap.get("host") == host and [r["source"] for r in snap["roots"]] == sources:
-                if best is None or snap["time"] > best[1]["time"]:
-                    best = (m["id"], snap)
-                break
-        return best
+            if snap["host"] == host and [r["source"] for r in snap["roots"]] == sources:
+                return sid, snap
+        return None
+
+    def _missing(self, ids):
+        """Tap con cua `ids` ma kho khong co."""
+        ids, out = list(ids), set()
+        for i in range(0, len(ids), LOCATE_BATCH):
+            out.update(self.backend.missing_chunks(ids[i:i + LOCATE_BATCH]))
+        return out
 
     # --- backup
     def backup(self, paths, host=None, user=None, tags=(), parent="auto", excludes=(),
-               progress=None, cancel=None, when=None, gate=True, thresholds=None, canaries=None, force=False):
-        """when: thoi diem ghi vao snapshot (mac dinh bay gio; test/nhap du lieu cu dung).
+               progress=None, cancel=None, when=None, gate=True, thresholds=None, canaries=None, force=False,
+               parent_hint=None):
+        """when: thoi diem ghi vao snapshot (mac dinh bay gio; test/nhap du lieu cu dung). parent_hint: xem find_parent.
         Giu khoa dung chung cua kho suot luc chay: prune khong the xoa pack ma ban sao luu nay dang dung lai."""
         with self.backend.shared_lock():
             return self._backup(paths, host, user, tags, parent, excludes, progress, cancel, when, gate, thresholds,
-                                canaries, force)
+                                canaries, force, parent_hint)
 
     def _backup(self, paths, host, user, tags, parent, excludes, progress, cancel, when, gate, thresholds, canaries,
-                force):
+                force, parent_hint):
         t0 = time.perf_counter()
         sources = [os.path.abspath(p) for p in paths]
         host, user = host or platform.node(), user or getpass.getuser()
@@ -286,7 +304,7 @@ class Repository:
 
         parent_id, parent_snap = None, None
         if parent == "auto":
-            found = self.find_parent(host, sources)
+            found = self.find_parent(host, sources, hint=parent_hint)
             if found:
                 parent_id, parent_snap = found
         elif parent:
@@ -303,9 +321,18 @@ class Repository:
                 if not force:
                     raise anomaly.AnomalyDetected(anomaly_report)
 
+        # File khong doi: dung lai danh sach mau cu - chi khi kho con du cac mau do (pack co the da mat vi o dia loi, trinh
+        # diet virus...). Thieu thi doc va gui lai file, khong ghi snapshot tro toi du lieu khong con.
+        reuse = {e.path: prev for e in entries if e.type == "file" and (prev := cache.match(e))}
+        lost = self._missing({h for prev in reuse.values() for h in prev.get("chunks", ())})
+        if lost:
+            n = len(reuse)
+            reuse = {p: prev for p, prev in reuse.items() if lost.isdisjoint(prev.get("chunks", ()))}
+            log.warning("Kho đã mất %d mẩu của bản sao lưu trước - đọc và gửi lại %d file", len(lost), n - len(reuse))
+
         st = dict(files=0, dirs=0, bytes=0, files_cached=0, files_read=0, bytes_read=0, chunks=0,
                   chunks_new=0, bytes_new=0, packs_new=0, bytes_uploaded=0)
-        prog = _Progress(progress, sum(e.size for e in entries if e.type == "file" and cache.lookup(e) is None))
+        prog = _Progress(progress, sum(e.size for e in entries if e.type == "file" and e.path not in reuse))
         known = set()
         batch, batch_bytes = [], 0
         writer = packer.PackWriter(self.keys, self.pack_target)
@@ -353,7 +380,7 @@ class Repository:
                 tree.append(e.to_tree())
                 st["dirs"] += 1
                 continue
-            prev = cache.match(e)
+            prev = reuse.get(e.path)
             if prev is not None:
                 cached = prev.get("chunks", [])
                 known.update(cached)
@@ -398,6 +425,11 @@ class Repository:
         flush()
         if len(writer):
             upload_pack()
+        # chot lai truoc khi ghi snapshot: kho xac nhan con du moi mau (vd kho bi don dung luc dang gui do)
+        lost = self._missing({h for e in tree for h in e.get("chunks", ())})
+        if lost:
+            raise RepoError(f"Kho vừa mất {len(lost)} mẩu trong lúc sao lưu (kho bị dọn hoặc ổ đĩa lỗi?) - không ghi bản "
+                            "sao lưu thiếu dữ liệu, hãy chạy lại")
 
         st["seconds"] = round(time.perf_counter() - t0, 3)
         snap = {
@@ -411,7 +443,7 @@ class Repository:
             snap["excludes"] = list(excludes)
         if anomaly_report is not None:
             snap["anomaly"] = {k: v for k, v in anomaly_report.items() if k != "examples"}
-        sid, snap_size = self.save_snapshot(snap)  # luon la buoc CUOI
+        sid, snap_size = self.save_snapshot(snap)
         st["bytes_uploaded"] += snap_size
         log.info("Ghi snapshot %s (%d file, mẩu mới %d/%d, %d pack mới)", sid[:12], st["files"],
                  st["chunks_new"], st["chunks"], st["packs_new"])
@@ -444,13 +476,16 @@ class Repository:
         delete_extra (chi in_place): xoa file hien co ma snapshot khong co - mac dinh TAT.
         dry_run   : chi dem, khong ghi/xoa gi.
         partial   : (mac dinh = co include) chi tai index + dung mau can (Range), khong tai ca pack.
+        File khong ghi duoc (dang mo, het quyen) nam trong "errors" cua ket qua. Kho hong / thieu mau: van khoi phuc moi
+        file con lanh, khong ghi file hong, roi nem IntegrityError kem ten cac file hong.
         Giu khoa dung chung suot luc doc: prune khong xoa / gom lai pack dang duoc khoi phuc.
         """
         with self.backend.shared_lock():
-            return self._restore(snapshot_id, target, include, progress, partial, in_place, delete_extra, dry_run,
-                                 base)
+            return self._restore(self.load_snapshot(snapshot_id), target, include, progress, partial, in_place,
+                                 delete_extra, dry_run, base)
 
-    def _restore(self, snapshot_id, target, include, progress, partial, in_place, delete_extra, dry_run, base):
+    def _restore(self, snap, target=None, include=None, progress=None, partial=None, in_place=False,
+                 delete_extra=False, dry_run=False, base=None):
         t0 = time.perf_counter()
         if not in_place and not target:
             raise ValueError("Cần target hoặc in_place=True")
@@ -459,7 +494,6 @@ class Repository:
         base = _clean_path(base)
         if base and in_place:
             raise ValueError("base chỉ dùng khi khôi phục ra thư mục khác (target)")
-        snap = self.load_snapshot(snapshot_id)
         tree = snap["tree"]
         if incs:
             tree = [e for e in tree if _under_any(e["path"], inc_set)]
@@ -475,16 +509,18 @@ class Repository:
                 raise ValueError(f"'{out}' không nằm trong thư mục '{base}'")
         base_parts = base.split("/") if base else []
         roots = {r["name"]: r["source"] for r in snap["roots"]}
-        target = os.path.abspath(target) if target else None
+        # ghi qua duong dan \\?\ ngay tu goc: ten nhu "bao cao." khong bi Windows doi thanh "bao cao" (de len file khac)
+        tops = {n: long_path(s) for n, s in roots.items()}
+        target = long_path(target) if target else None
 
         def dest_of(path):
             parts = path.split("/")
             if any(p in ("", ".", "..") or ":" in p or "\x00" in p or (_WINDOWS and "\\" in p) for p in parts):
                 raise IntegrityError(f"Đường dẫn không an toàn trong snapshot: {path!r}")
             if in_place:
-                if parts[0] not in roots:
+                if parts[0] not in tops:
                     raise IntegrityError(f"Không rõ thư mục gốc của {path!r}")
-                top, rest = roots[parts[0]], parts[1:]
+                top, rest = tops[parts[0]], parts[1:]
             else:
                 top, rest = target, parts[len(base_parts):]
             dest = os.path.normpath(os.path.join(top, *rest))
@@ -492,26 +528,21 @@ class Repository:
                 raise IntegrityError(f"Đường dẫn trong snapshot ra ngoài thư mục đích: {path!r}")
             return dest
 
-        try:  # kiem tra MOI muc truoc khi ghi bat ky gi: snapshot bi sua (agent bi chiem) khong ghi duoc nua chung
-            dests = {e["path"]: dest_of(e["path"]) for e in tree}
-            for e in tree:
-                if e["type"] == "file" and (int(e["size"]) < 0 or not isinstance(e["chunks"], list)):
-                    raise ValueError(e["path"])
-        except (KeyError, TypeError, ValueError) as ex:
-            raise IntegrityError(f"Snapshot có mục không hợp lệ: {ex}") from None
+        # kiem tra MOI duong dan truoc khi ghi bat ky gi: snapshot bi sua (agent bi chiem) khong ghi duoc nua chung
+        dests = {e["path"]: dest_of(e["path"]) for e in tree}
 
         def unchanged(dest, e):
             try:
                 st_ = os.stat(long_path(dest))
-            except OSError:
-                return False
-            if st_.st_size != e["size"]:
-                return False
-            if st_.st_mtime_ns == e["mtime_ns"]:
-                return True
-            if e.get("sha256"):
-                with open(long_path(dest), "rb") as f:
-                    return hashlib.file_digest(f, "sha256").hexdigest() == e["sha256"]
+                if st_.st_size != e["size"]:
+                    return False
+                if st_.st_mtime_ns == e["mtime_ns"]:
+                    return True
+                if e.get("sha256"):
+                    with open(long_path(dest), "rb") as f:
+                        return hashlib.file_digest(f, "sha256").hexdigest() == e["sha256"]
+            except OSError:  # khong co, hoac dang bi khoa: coi nhu khac, loi (neu co) bao o buoc ghi
+                pass
             return False
 
         files = [e for e in tree if e["type"] == "file"]
@@ -522,10 +553,12 @@ class Repository:
         loc = {}
         for i in range(0, len(ids), LOCATE_BATCH):
             loc.update(self.backend.locate_chunks(ids[i:i + LOCATE_BATCH]))
-        lost = [h for h in ids if h not in loc]
-        if lost:
-            raise IntegrityError(f"Kho thiếu {len(lost)} mẩu mà snapshot cần (vd {lost[0][:12]})")
-        cache = _RangeFetcher(self) if (partial if partial is not None else bool(incs)) else _PackCache(self)
+        damaged = [{"path": e["path"], "error": "kho không còn đủ dữ liệu của file này"} for e in todo
+                   if any(h not in loc for h in e["chunks"])]
+        if damaged:
+            gone = {d["path"] for d in damaged}
+            todo = [e for e in todo if e["path"] not in gone]
+        cache = _RangeFetcher(self, loc) if (partial if partial is not None else bool(incs)) else _PackCache(self)
         prog = _Progress(progress, sum(e["size"] for e in todo))
 
         errors = []  # loi ghi tung file (file dang bi khoa, het quyen...): khong dung ca lan khoi phuc
@@ -537,51 +570,41 @@ class Repository:
                         st["dirs"] += 1
                     except OSError as ex:
                         errors.append({"path": e["path"], "error": str(ex)})
-        for e in ([] if dry_run else todo):
-            dest = dests[e["path"]]
-            tmp = dest + ".bks-part"
-            size, fh = 0, hashlib.sha256()
-            try:
-                os.makedirs(long_path(os.path.dirname(dest)), exist_ok=True)
-                with open(long_path(tmp), "wb") as out:
-                    for h in e["chunks"]:
-                        data = cache.chunk(h, loc[h])
-                        out.write(data)
-                        fh.update(data)
-                        size += len(data)
-                        prog.add(len(data), e["path"])
-                if size != e["size"]:
-                    raise IntegrityError(f"{e['path']}: kích thước khôi phục {size} != {e['size']}")
-                if e.get("sha256") and fh.hexdigest() != e["sha256"]:
-                    raise IntegrityError(f"{e['path']}: SHA-256 sau khôi phục không khớp lúc sao lưu")
-                st["verified"] = st.get("verified", 0) + bool(e.get("sha256"))
-                _make_writable(dest)
-                os.replace(long_path(tmp), long_path(dest))
-                os.utime(long_path(dest), ns=(e["mtime_ns"], e["mtime_ns"]))
-            except BaseException as ex:
+            for e in todo:
+                before = prog.done
                 try:
-                    os.remove(long_path(tmp))
-                except OSError:
-                    pass
-                if not isinstance(ex, OSError):
-                    raise
-                errors.append({"path": e["path"], "error": str(ex)})
-                continue
-            _set_attrs(dest, e.get("attrs", 0))
-            st["files"] += 1
-            st["bytes"] += size
-        if in_place and delete_extra:
+                    st["bytes"] += _write_file(dests[e["path"]], e, cache, loc, prog)
+                    st["files"] += 1
+                    st["verified"] = st.get("verified", 0) + bool(e.get("sha256"))
+                except OSError as ex:
+                    if ex.errno == errno.ENOSPC:
+                        raise RepoError(f"Ổ đích đầy khi ghi {strip_long(dests[e['path']])} "
+                                        f"(đã khôi phục {st['files']} file)") from None
+                    errors.append({"path": e["path"], "error": str(ex)})
+                    prog.add(e["size"] - (prog.done - before))
+                except (IntegrityError, NotFound) as ex:  # NotFound: pack vua mat khoi kho
+                    damaged.append({"path": e["path"], "error": str(ex)})
+                    prog.add(e["size"] - (prog.done - before))
+        if in_place and delete_extra and not damaged:
             self._delete_extra(snap, roots, files, incs, inc_set, dry_run, st)
         if not dry_run:
             for e in reversed(tree):  # mtime thu muc dat sau cung (ghi file lam doi mtime)
                 if e["type"] == "dir":
                     try:
                         os.utime(long_path(dests[e["path"]]), ns=(e["mtime_ns"], e["mtime_ns"]))
-                    except OSError:
+                    except (OSError, OverflowError):
                         pass
         if errors:
             st["errors"], st["errors_count"] = errors[:200], len(errors)
             log.warning("Khôi phục: %d mục lỗi (vd %s: %s)", len(errors), errors[0]["path"], errors[0]["error"])
+        if damaged:
+            for d in damaged[:200]:
+                log.error("Không khôi phục được %s: %s", d["path"], d["error"])
+            raise IntegrityError(
+                f"Kho có dữ liệu hỏng: {len(damaged)} file KHÔNG khôi phục được ("
+                + "; ".join(f"{d['path']}: {d['error']}" for d in damaged[:3]) + (" …" if len(damaged) > 3 else "")
+                + (f"). Đã khôi phục {st['files']} file khác" if not dry_run else ")")
+                + (f", {len(errors)} file không ghi được" if errors else ""))
         st.update(packs_read=cache.packs_read, bytes_downloaded=cache.bytes_read,
                   seconds=round(time.perf_counter() - t0, 3))
         prog.final("xong")
@@ -596,9 +619,12 @@ class Repository:
             st["delete_skipped"] = (f"Không xoá file thừa: lúc sao lưu có {snap['errors_total']} mục không đọc được "
                                     f"(snapshot chỉ ghi {len(errs)}) - không phân biệt được file nào chưa được sao lưu")
             return
-        protected = {os.path.normcase(os.path.abspath(x["path"])) for x in errs if x.get("path")}
+        # Windows: "BaoCao.docx" va "baocao.docx" la mot file (nguoi dung chi doi hoa / thuong sau khi sao luu)
+        norm = str.lower if _WINDOWS else str
+        protected = {path_key(x["path"]) for x in errs if x.get("path")}
         matcher = make_matcher(snap.get("excludes") or ())
-        wanted = {e["path"] for e in files}
+        wanted = {norm(e["path"]) for e in files}
+        inc_set = {norm(p) for p in inc_set}
         tops = {p.split("/")[0] for p in incs}
         failed = []
         for name, source in roots.items():
@@ -607,14 +633,15 @@ class Repository:
             # quet tung goc rieng: scan dat ten goc theo ten thu muc, con snapshot co the la "Data~2" (trung ten)
             for cur in scan([source], matcher):
                 rel = name + cur.path[len(cur.path.split("/")[0]):]
-                if cur.type != "file" or (incs and not _under_any(rel, inc_set)) or rel in wanted:
+                key = norm(rel)
+                if cur.type != "file" or key in wanted or (incs and not _under_any(key, inc_set)):
                     continue
-                if protected and _under_protected(cur.abs, protected):
+                if protected and under_any(cur.abs, protected):
                     st["kept_unreadable"] = st.get("kept_unreadable", 0) + 1
                     continue
                 if not dry_run:
                     try:
-                        _make_writable(cur.abs)
+                        make_writable(cur.abs)
                         os.remove(long_path(cur.abs))
                     except OSError as ex:
                         failed.append({"path": cur.abs, "error": str(ex)})
@@ -624,36 +651,57 @@ class Repository:
             st["delete_errors"] = failed[:200]
 
     # --- khoi phuc thu
+    def _newest(self):
+        """(id, snapshot) kho nhan sau cung. Khac resolve("latest"): chi giai ma vai snapshot moi nhat, khong phai ca kho."""
+        metas, best = sorted(self.backend.list_snapshots(), key=lambda s: s["mtime"], reverse=True), None
+        for i, m in enumerate(metas):
+            if best and m["mtime"] != metas[i - 1]["mtime"]:
+                break  # mtime chi chinh xac toi giay: cac ban cung giay thi so gio ghi ben trong
+            try:
+                snap = self.load_snapshot(m["id"])
+            except (IntegrityError, RepoError, ValueError):
+                continue
+            if best is None or snap["time"] > best[1]["time"]:
+                best = (m["id"], snap)
+        if best is None:
+            raise NotFound("Kho chưa có snapshot nào")
+        return best
+
     def verify_restore(self, snapshot="latest", sample=30, workdir=None, seed=None):
-        """Khoi phuc thu file lon nhat + ngau nhien `sample` file ra thu muc tam, so SHA-256, roi xoa.
-        (Moi lan restore ben trong tu giu khoa dung chung cua kho.)"""
-        import random
-        import shutil
-        import tempfile
+        """Khoi phuc thu file lon nhat + ngau nhien `sample` file ra thu muc tam, so SHA-256, roi xoa."""
         t0 = time.perf_counter()
-        sid = self.resolve(snapshot)
-        snap = self.load_snapshot(sid)
-        files = [e for e in snap["tree"] if e["type"] == "file"]
-        rng = random.Random(seed)
-        picked = sorted(files, key=lambda e: e["size"], reverse=True)[:1]
-        rest = [e for e in files if e not in picked]
-        picked += rng.sample(rest, min(max(sample - 1, 0), len(rest)))
-        tmp = tempfile.mkdtemp(prefix="bks-verify-", dir=workdir)
         ok, failed, nbytes = 0, [], 0
-        try:
-            for e in picked:
-                try:
-                    self.restore(sid, tmp, include=e["path"])
-                    with open(long_path(os.path.join(tmp, *e["path"].split("/"))), "rb") as f:
-                        h = hashlib.sha256(f.read()).hexdigest()
-                    if e.get("sha256") and h != e["sha256"]:
-                        raise IntegrityError("SHA-256 không khớp")
-                    ok += 1
-                    nbytes += e["size"]
-                except (IntegrityError, RepoError, OSError) as ex:
-                    failed.append({"path": e["path"], "error": str(ex)})
-        finally:
-            shutil.rmtree(long_path(tmp), ignore_errors=True)
+        with self.backend.shared_lock():
+            if snapshot in (None, "", "latest"):
+                sid, snap = self._newest()
+            else:
+                sid = self.resolve(snapshot)
+                snap = self.load_snapshot(sid)
+            tmp = tempfile.mkdtemp(prefix="bks-verify-", dir=workdir)
+            try:
+                room = shutil.disk_usage(tmp).free // 2  # khong lam day o dia cua may chi de thu
+                files = [e for e in snap["tree"] if e["type"] == "file" and e["size"] <= room]
+                picked = sorted(files, key=lambda e: e["size"], reverse=True)[:1]
+                rest = [e for e in files if e not in picked]
+                picked += random.Random(seed).sample(rest, min(max(sample - 1, 0), len(rest)))
+                for e in picked:
+                    out = os.path.join(long_path(tmp), *e["path"].split("/"))
+                    try:
+                        st = self._restore(snap, tmp, include=e["path"])
+                        if st.get("errors"):
+                            raise RepoError(st["errors"][0]["error"])
+                        with open(out, "rb") as f:
+                            digest = hashlib.file_digest(f, "sha256").hexdigest()
+                        if e.get("sha256") and digest != e["sha256"]:
+                            raise IntegrityError("SHA-256 không khớp")
+                        ok += 1
+                        nbytes += e["size"]
+                        make_writable(out)
+                        os.remove(out)
+                    except (IntegrityError, RepoError, OSError) as ex:
+                        failed.append({"path": e["path"], "error": str(ex)})
+            finally:
+                shutil.rmtree(long_path(tmp), ignore_errors=True)
         return {"result": "OK" if not failed else "LỖI", "snapshot": sid, "snapshot_time": snap["time"],
                 "host": snap["host"], "checked": len(picked), "ok": ok, "failed": failed, "bytes": nbytes,
                 "seconds": round(time.perf_counter() - t0, 2), "at": now_iso()}
@@ -683,12 +731,17 @@ class Repository:
             ids = sorted(ids)
             packs = sorted({p for i in range(0, len(ids), LOCATE_BATCH)
                             for p in self.backend.locate_chunks(ids[i:i + LOCATE_BATCH]).values()})
+        down = 0  # so pack lien tiep khong tai duoc: kho mat ket noi thi dung han, khong thu tung pack mot
         for n, pid in enumerate(packs, 1):
             try:
-                for e in packer.verify_pack(self.backend.get_pack(pid), pid, self.keys, read_data):
+                data, down = self.backend.get_pack(pid), 0
+                for e in packer.verify_pack(data, pid, self.keys, read_data):
                     index.setdefault(e.id.hex(), pid)
-            except (IntegrityError, RepoError) as ex:
+            except (IntegrityError, RepoError, OSError) as ex:  # OSError: cung tu hong, file bi khoa
                 errors.append(str(ex) if pid[:12] in str(ex) else f"pack {pid[:12]}: {ex}")
+                down = 0 if isinstance(ex, (IntegrityError, NotFound, OSError)) else down + 1
+                if down >= 3:
+                    raise
             if progress:
                 progress(n, len(packs), f"pack {n}/{len(packs)}")
         for s in snaps:
@@ -697,7 +750,7 @@ class Repository:
                 lost = {h for e in snap["tree"] for h in e.get("chunks", ()) if h not in index}
                 if lost:
                     errors.append(f"snapshot {s['id'][:12]}: thiếu {len(lost)} mẩu")
-            except (IntegrityError, RepoError, ValueError) as ex:
+            except (IntegrityError, RepoError, ValueError, OSError) as ex:
                 errors.append(str(ex) if s["id"][:12] in str(ex) else f"snapshot {s['id'][:12]}: {ex}")
         return {"packs": len(packs), "chunks": len(index), "snapshots": len(snaps), "errors": errors}
 
@@ -733,13 +786,12 @@ class SnapshotIndex:
                     if not d:
                         break
                     d = d.rpartition("/")[0]
-        ent = self.entries
-        for kids in self._kids.values():  # thu muc truoc, roi ten A-Z (khong phan biet hoa thuong)
-            kids.sort(key=lambda i: (ent[i][2] != "dir", ent[i][1].casefold(), ent[i][1]))
+        self._sorted = set()  # thu muc da sap xep (sap khi mo toi: ban sao luu trieu file khong phai sap ca cay)
+        self._folded = None  # ten khong dau cua tung muc, lap o lan tim dau tien (app hoi lai sau moi lan go)
 
     def _item(self, i):
         path, name, typ, size, mtime_ns = self.entries[i]
-        d = {"name": name, "path": path, "type": typ, "size": size, "mtime": _iso_ns(mtime_ns)}
+        d = {"name": name, "path": path, "type": typ, "size": size, "mtime": iso_time(mtime_ns)}
         if typ == "dir":
             d["files"], d["size"] = self._dirs.get(path, (0, 0))
         return d
@@ -755,19 +807,60 @@ class SnapshotIndex:
         return {"files": files, "size": size}
 
     def children(self, path="", offset=0, limit=500):
-        """Cac muc ngay trong thu muc `path` ("" = goc)."""
-        path = self._dir(path)
-        kids = self._kids.get(path, [])
+        """Cac muc ngay trong thu muc `path` ("" = goc): thu muc truoc, roi theo ten nhu hop chon thu muc."""
+        path, ent = self._dir(path), self.entries
+        if path not in self._sorted:
+            self._kids[path] = sorted(self._kids.get(path, []),
+                                      key=lambda i: (ent[i][2] != "dir", natural(ent[i][1]), ent[i][1]))
+            self._sorted.add(path)
+        kids = self._kids[path]
         return {"path": path, "entries": [self._item(i) for i in kids[offset:offset + limit]], "total": len(kids),
                 "offset": offset, "limit": limit, **self.stats(path)}
 
     def search(self, text, path="", offset=0, limit=500):
-        """Tim theo ten (khong phan biet hoa thuong) trong ca cay con cua `path`."""
+        """Tim theo ten (khong phan biet hoa thuong, co dau hay khong) trong ca cay con cua `path`."""
         path = self._dir(path)
-        needle, pre = text.casefold(), (path + "/" if path else "")
-        hits = [i for i, e in enumerate(self.entries) if needle in e[1].casefold() and e[0].startswith(pre)]
+        if self._folded is None:
+            self._folded = [fold(e[1]) for e in self.entries]
+        needle, pre = fold(text), (path + "/" if path else "")
+        hits = [i for i, name in enumerate(self._folded) if needle in name and self.entries[i][0].startswith(pre)]
         return {"path": path, "query": text, "entries": [self._item(i) for i in hits[offset:offset + limit]],
                 "total": len(hits), "offset": offset, "limit": limit, **self.stats(path)}
+
+
+def _write_file(dest, e, cache, loc, prog):
+    """Khoi phuc 1 file: ghi ra ten tam, kiem tra kich thuoc + SHA-256, roi moi thay file dich. Tra ve so byte.
+    Loi giua chung thi file dich con nguyen."""
+    tmp = temp_name(dest)
+    size, fh = 0, hashlib.sha256()
+    os.makedirs(long_path(os.path.dirname(dest)), exist_ok=True)
+    try:
+        make_writable(tmp)  # con lai tu lan khoi phuc bi ngat
+        with open(long_path(tmp), "wb") as out:
+            for h in e["chunks"]:
+                data = cache.chunk(h, loc[h])
+                out.write(data)
+                fh.update(data)
+                size += len(data)
+                prog.add(len(data), e["path"])
+        if size != e["size"]:
+            raise IntegrityError(f"kích thước khôi phục {size} != {e['size']}")
+        if e.get("sha256") and fh.hexdigest() != e["sha256"]:
+            raise IntegrityError("SHA-256 sau khôi phục không khớp lúc sao lưu")
+        make_writable(dest)
+        retry_locked(os.replace, long_path(tmp), long_path(dest))
+    except BaseException:
+        try:
+            os.remove(long_path(tmp))
+        except OSError:
+            pass
+        raise
+    try:
+        os.utime(long_path(dest), ns=(e["mtime_ns"], e["mtime_ns"]))
+    except (OSError, OverflowError) as ex:  # noi dung da dung, chi thieu ngay sua (o mang khong cho dat, ngay vo ly)
+        log.debug("Không đặt được ngày sửa của %s: %s", dest, ex)
+    set_attrs(dest, e.get("attrs", 0))
+    return size
 
 
 class _PackCache:
@@ -776,17 +869,27 @@ class _PackCache:
     def __init__(self, repo, size=PACK_CACHE):
         self.repo, self.size = repo, size
         self._lru = OrderedDict()
+        self._bad = {}  # pack hong -> thong bao: khong tai lai cho tung file nam trong no
         self.packs_read = self.bytes_read = 0
 
-    def chunk(self, cid_hex, pack_id):
-        item = self._lru.get(pack_id)
-        if item is None:
+    def _load(self, pack_id):
+        if pack_id in self._bad:
+            raise IntegrityError(self._bad[pack_id])
+        try:
             data = self.repo.backend.get_pack(pack_id)
             self.packs_read += 1
             self.bytes_read += len(data)
             if hashlib.sha256(data).hexdigest() != pack_id:
                 raise IntegrityError(f"pack {pack_id[:12]}: SHA-256 không khớp tên (pack bị sửa/hỏng)")
-            item = (data, {e.id.hex(): e for e in packer.read_index(self.repo.keys, data)})
+            return data, {e.id.hex(): e for e in packer.read_index(self.repo.keys, data)}
+        except (IntegrityError, NotFound) as ex:
+            self._bad[pack_id] = str(ex)
+            raise
+
+    def chunk(self, cid_hex, pack_id):
+        item = self._lru.get(pack_id)
+        if item is None:
+            item = self._load(pack_id)
             self._lru[pack_id] = item
             if len(self._lru) > self.size:
                 self._lru.popitem(last=False)
@@ -800,45 +903,54 @@ class _PackCache:
 
 
 class _RangeFetcher:
-    """Khoi phuc tung file: doc duoi pack (index) roi CHI tai blob can (Range), khong tai ca pack.
+    """Khoi phuc tung file: doc duoi pack (index) roi CHI tai blob can (Range), khong tai ca pack. Cac blob can dung nam
+    lien nhau duoc tai chung mot lan: thu muc nhieu file nho khong phai goi kho moi file mot lan.
     Toan ven: index xac thuc GCM (gom bang ID), moi blob xac thuc GCM + HMAC, file so SHA-256."""
 
-    def __init__(self, repo):
-        self.repo = repo
-        self._index = {}
+    def __init__(self, repo, loc):
+        self.repo, self.loc = repo, loc  # loc: {mau se dung: pack}
+        self._index = {}  # pack -> (cac muc theo vi tri, {mau: thu tu})
+        self._seen = set()  # mau da tai: khong tai kem lan nua, du thu tu file khac thu tu trong pack
+        self._blobs, self._held = OrderedDict(), 0  # mau -> (muc, blob); giu toi da BLOB_CACHE byte, bo cai cu nhat
         self.packs_read = self.bytes_read = 0
 
     def _entries(self, pack_id):
-        ent = self._index.get(pack_id)
-        if ent is None:
+        if pack_id not in self._index:
             b = self.repo.backend
             foot = b.get_pack_tail(pack_id, packer.FOOTER.size)
             index_len, n = packer.parse_footer(foot)
             tail = b.get_pack_tail(pack_id, packer.tail_size(index_len, n))
             self.bytes_read += len(foot) + len(tail)
-            ent = {e.id.hex(): e for e in packer.read_index_from_tail(self.repo.keys, tail)}
-            self._index[pack_id] = ent
+            entries = packer.read_index_from_tail(self.repo.keys, tail)
+            self._index[pack_id] = entries, {e.id.hex(): i for i, e in enumerate(entries)}
             self.packs_read += 1
-        return ent
+        return self._index[pack_id]
+
+    def _load(self, cid_hex, pack_id):
+        """Tai mau nay kem cac mau ngay sau no con can ma chua tai."""
+        entries, order = self._entries(pack_id)
+        if cid_hex not in order:
+            raise IntegrityError(f"pack {pack_id[:12]} không chứa mẩu {cid_hex[:12]}")
+        i = order[cid_hex]
+        start, run = entries[i].offset, [(cid_hex, entries[i])]
+        for e in entries[i + 1:]:
+            h = e.id.hex()
+            if h in self._seen or self.loc.get(h) != pack_id or e.offset + e.length - start > READ_AHEAD:
+                break
+            run.append((h, e))
+        data = self.repo.backend.get_pack(pack_id, start, run[-1][1].offset + run[-1][1].length)
+        self.bytes_read += len(data)
+        for h, e in run:
+            blob = data[e.offset - start:e.offset - start + e.length]
+            self._blobs[h] = e, blob
+            self._held += len(blob)
+            self._seen.add(h)
 
     def chunk(self, cid_hex, pack_id):
-        e = self._entries(pack_id).get(cid_hex)
-        if e is None:
-            raise IntegrityError(f"pack {pack_id[:12]} không chứa mẩu {cid_hex[:12]}")
-        blob = self.repo.backend.get_pack(pack_id, e.offset, e.offset + e.length)
-        self.bytes_read += len(blob)
+        if cid_hex not in self._blobs:
+            self._load(cid_hex, pack_id)
+        self._blobs.move_to_end(cid_hex)
+        e, blob = self._blobs[cid_hex]
+        while self._held > BLOB_CACHE:
+            self._held -= len(self._blobs.popitem(last=False)[1][1])
         return self.repo.keys.decrypt_chunk(e.id, blob, e.raw_length)
-
-
-def _make_writable(path):
-    if os.name == "nt" and os.path.exists(long_path(path)):
-        import ctypes
-        attrs = ctypes.windll.kernel32.GetFileAttributesW(long_path(path))
-        if attrs != -1 and attrs & 0x1:
-            ctypes.windll.kernel32.SetFileAttributesW(long_path(path), attrs & ~0x1)
-
-
-def _set_attrs(path, attrs):
-    if os.name == "nt" and attrs:
-        import ctypes
-        ctypes.windll.kernel32.SetFileAttributesW(long_path(path), (attrs & _ATTR_MASK) or 0x80)

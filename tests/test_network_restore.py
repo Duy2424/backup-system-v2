@@ -1,5 +1,7 @@
 """Ap lai route, SMB share, portproxy = dua ve dung ban sao luu: them muc thieu, go muc co tren may ma ban sao luu
 khong co. Test KHONG chay lenh that: winexec.capture() chi ghi lai lenh, subprocess bi chan."""
+import ctypes
+import os
 import subprocess
 
 import pytest
@@ -68,9 +70,58 @@ def test_nothing_removed_when_current_state_unreadable(monkeypatch):
     assert cmds == ["route add 10.50.0.0 mask 255.255.0.0 10.0.0.1 metric 1 -p"]
 
 
+@pytest.mark.parametrize("value", ['a"b', "a&b", "a|b", "a>b", "a%b", "a\nb", "Ethernet0\n", "Ethernet0\r"])
+def test_safe_arg_refuses_characters_that_change_the_command(value):
+    with pytest.raises(ValueError):
+        winexec.safe_arg(value)
+
+
 def test_unsafe_names_skipped_and_star_listen_address():
     with winexec.capture() as cmds:
         na.remove_extra_shares([], [{"name": 'x" & format c:'}, {"name": "Doi Test"}])
         na.remove_extra_port_proxy([], [{"listen_address": "*", "listen_port": "80"}])
     assert [c for _, c in cmds] == ['net share "Doi Test" /delete /y',
                                     "netsh interface portproxy delete v4tov4 listenport=80"]
+
+
+def argv_of(cmd):
+    """Chuong trinh Windows nhan duoc tham so gi tu dong lenh nay (cung cach tach nhu C runtime)."""
+    n = ctypes.c_int()
+    split = ctypes.windll.shell32.CommandLineToArgvW
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    out = split(cmd, ctypes.byref(n))
+    return [out[i] for i in range(n.value)]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="net share chi co tren Windows")
+def test_share_names_with_spaces_and_drive_roots(monkeypatch, tmp_path):
+    """Ten share co dau cach va share ca o dia ("D:\\"): truoc day khong co dau nhay -> "net share Du /delete" xoa NHAM
+    share ten khac, va dau \\ cuoi nuot mat dau nhay dong."""
+    monkeypatch.setattr(na.os.path, "exists", lambda p: True)
+    with winexec.capture() as cmds:
+        na.restore_network_shares([{"name": "Du Lieu", "path": str(tmp_path), "description": "Kế toán 2024"},
+                                   {"name": "OD", "path": "D:\\", "description": "ca o"}])
+    argv = [argv_of(c) for _, c in cmds]
+    assert ["net", "share", f"Du Lieu={tmp_path}", "/remark:Kế toán 2024"] in argv
+    assert ["net", "share", "OD=D:\\", "/remark:ca o"] in argv
+    assert all(a[2] in ("Du Lieu", "OD") for a in argv if "/delete" in a), argv
+
+
+def test_identical_share_is_left_alone(monkeypatch, tmp_path):
+    """Share da dung nhu ban sao luu: khong xoa roi tao lai (tao lai lam mat quyen truy cap da dat cho share)."""
+    same = {"name": "DuLieu", "path": str(tmp_path), "description": "x"}
+    cur = {"network_shares": [dict(same, name="dulieu", path=str(tmp_path).upper() + "\\")]}
+    cmds, _ = restore(monkeypatch, {"network_shares": [same]}, cur)
+    assert not any("/delete" in c or "=" in c for c in cmds), cmds
+    # chi khac mo ta: doi mo ta, van khong xoa share
+    cur["network_shares"][0]["description"] = "cu"
+    cmds, _ = restore(monkeypatch, {"network_shares": [same]}, cur)
+    assert len(cmds) == 1 and "/remark:" in cmds[0] and "/delete" not in cmds[0], cmds
+
+
+def test_route_with_automatic_metric():
+    """`route print` ghi metric tu dong la chu ("Default"): "metric Default" lam lenh route add bao loi, mat route."""
+    with winexec.capture() as cmds:
+        na.restore_routing_table([dict(ROUTE_CU, metric=m) for m in ("Default", "Mặc định", None, "7")])
+    base = "route add 10.50.0.0 mask 255.255.0.0 10.0.0.1"
+    assert [c for _, c in cmds] == [f"{base} -p", f"{base} -p", f"{base} -p", f"{base} metric 7 -p"]

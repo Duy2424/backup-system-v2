@@ -155,7 +155,7 @@ def _key_doc(data):
             raise ValueError("kích thước salt / nonce / dữ liệu sai")
     except RepoError:
         raise
-    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as e:
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as e:
         raise RepoError(f"Key file hỏng: {e}") from None
     return n, r, p, salt, nonce, wrapped
 
@@ -170,12 +170,13 @@ def open_key_file(data, password, compress=True):
     n, r, p, salt, nonce, wrapped = _key_doc(data)
     kek = _kek(password, salt, n, r, p)
     try:
-        inner = json.loads(AESGCM(kek).decrypt(nonce, wrapped, KEYFILE_AAD))
+        inner = AESGCM(kek).decrypt(nonce, wrapped, KEYFILE_AAD)
     except InvalidTag:
         raise WrongPassword("Sai mật khẩu") from None
     try:
+        inner = json.loads(inner)
         return Keys(_unb64(inner["enc_key"]), _unb64(inner["id_key"]), inner["repo_id"], compress=compress)
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise RepoError(f"Key file hỏng: {e}") from None
 
 

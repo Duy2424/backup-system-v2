@@ -5,7 +5,6 @@ RPO = tuoi cua ban sao luu thanh cong gan nhat. xanh: <= muc tieu; vang: qua muc
 hoac lan gan nhat that bai; do: qua 2 lan muc tieu hoac chua co ban nao.
 """
 import itertools
-import json
 import logging
 import math
 import os
@@ -70,15 +69,8 @@ def rpo_status(last_ok, now=None, target_hours=None, last_failed=False):
 
 
 # --- khu trung lap
-def _json(v, default=None):
-    try:
-        return json.loads(v) if v else (default if default is not None else {})
-    except (TypeError, ValueError):
-        return default if default is not None else {}
-
-
 def _stats(b):
-    v = _json(b.get("stats"))
+    v = database.load_json(b.get("stats"))
     return v if isinstance(v, dict) else {}
 
 
@@ -240,7 +232,7 @@ def _online(agent):
 
 
 def snapshot_out(b):
-    st, ss = _stats(b), _json(b.get("snapshot_summary"))
+    st, ss = _stats(b), database.load_json(b.get("snapshot_summary"))
     ss = ss if isinstance(ss, dict) else {}
     copy = st.get("engine") == "copy"  # chep nguyen file ra noi luu: khong gui gi len kho
     return {"backup_id": b["id"], "snapshot": b["filename"][3:] if b["filename"].startswith("v2-") else None,
@@ -350,9 +342,10 @@ def check_user(u, notifier):
             return rpo["status"]
         database.set_setting(key, rpo["status"])
     if rpo["status"] == "do":
-        notifier("rpo", f"RPO ĐỎ: {u['username']} quá hạn sao lưu", rpo["message"], "err", u["id"], data=rpo)
+        why = "quá hạn sao lưu" if rpo["last_ok"] else "chưa có bản sao lưu nào"
+        notifier("rpo", f"RPO ĐỎ: {u['username']} {why}", rpo["message"], "err", u["id"], data=rpo)
     elif rpo["status"] == "vang":
-        notifier("rpo", f"RPO VÀNG: {u['username']} sắp quá hạn sao lưu", rpo["message"], "warn", u["id"], data=rpo)
+        notifier("rpo", f"RPO VÀNG: sao lưu của {u['username']} trễ hoặc vừa lỗi", rpo["message"], "warn", u["id"], data=rpo)
     elif prev in ("vang", "do"):
         database.auto_ack_rpo(u["id"])
         notifier("rpo", f"RPO trở lại xanh: {u['username']}", rpo["message"], "ok", u["id"], data=rpo, buttons=False)

@@ -8,7 +8,6 @@ import hashlib
 import os
 import secrets
 import threading
-from datetime import datetime
 from pathlib import Path
 
 from core import packer
@@ -16,6 +15,7 @@ from core.backend import Backend
 from core.crypto import check_key_file
 from core.errors import IntegrityError, NotFound, RepoError
 from core.locks import RepoLock
+from shared.fileops import iso_time
 
 SNAP_MAGIC = b"BSV2SN\x01"
 MAX_SNAPSHOT = 256 * 1024 * 1024
@@ -154,6 +154,7 @@ class LocalRepo(Backend):
         return idx
 
     def shared_lock(self):
+        self._index = None  # tien trinh khac co the da don kho tu lan truoc: doc lai danh sach mau cho lan chay nay
         return RepoLock(self.root, best_effort=True)
 
     def missing_chunks(self, ids):
@@ -225,6 +226,5 @@ class LocalRepo(Backend):
         for p in d.iterdir():
             if packer.is_hex_id(p.name):
                 st = p.stat()
-                out.append({"id": p.name, "size": st.st_size,
-                            "mtime": datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")})
+                out.append({"id": p.name, "size": st.st_size, "mtime": iso_time(st.st_mtime_ns) or ""})  # "": cu nhat
         return sorted(out, key=lambda s: s["mtime"])

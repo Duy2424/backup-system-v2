@@ -56,6 +56,23 @@ def test_ransomware_encryption_blocked_before_upload(setup):
     assert repo.backup([str(root)], force=True)["anomaly"]["alarm"]  # --force van chay (co danh dau)
 
 
+def test_renaming_ransomware_is_described_with_real_numbers(tmp_path):
+    """Ma doc ma hoa roi doi ten a.txt -> a.txt.locked: truoc day bao "200% file thay đổi" (dem ca file mat lan moi)."""
+    src = tmp_path / "Data"
+    for i in range(25):
+        write(src / f"f{i}.txt", b"noi dung " * 50)
+    repo = new_repo(tmp_path / "kho")
+    repo.backup([str(src)])
+    for i in range(20):
+        (src / f"f{i}.txt").write_bytes(os.urandom(500))
+        (src / f"f{i}.txt").rename(src / f"f{i}.txt.locked")
+    with pytest.raises(AnomalyDetected) as ex:
+        repo.backup([str(src)])
+    text = str(ex.value)
+    assert "200%" not in text and "20 file mới, 20 file bị xoá hoặc đổi tên (bản trước có 25 file)" in text
+    assert "100% file sửa / mới có dấu hiệu bị mã hoá" in text
+
+
 def test_modified_canary_alarms_immediately(setup):
     repo, root, tmp = setup
     (root / "~bks_canary_dung_sua.txt").write_bytes(b"da bi ma hoa")

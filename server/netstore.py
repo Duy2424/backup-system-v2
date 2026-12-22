@@ -31,13 +31,6 @@ class NameTaken(Exception):
     """Da co profile cung ten (khong phan biet hoa thuong) - server tra 409."""
 
 
-def _loads(v, default=None):
-    try:
-        return json.loads(v) if v else default
-    except (TypeError, ValueError):
-        return default
-
-
 # --- ma hoa mat khau router
 
 def _key(secret):
@@ -77,10 +70,7 @@ def _mask_prefix(v):
     if not s:
         return 24, "255.255.255.0"
     try:
-        if s.isdigit():
-            n = ipaddress.ip_network(f"0.0.0.0/{s}")
-        else:
-            n = ipaddress.ip_network(f"0.0.0.0/{s}")
+        n = ipaddress.ip_network(f"0.0.0.0/{s}")  # ca "24" lan "255.255.255.0"
     except ValueError:
         raise InputError(f"Subnet mask không hợp lệ: {v}") from None
     return n.prefixlen, str(n.netmask)
@@ -98,7 +88,7 @@ def _items(value, what):
 def _metric(v, what):
     try:
         return max(1, min(int(v or 1), 9999))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
         raise InputError(f"{what}: metric phải là số") from None
 
 
@@ -198,9 +188,9 @@ def summarize(state):
 
 
 def profile_out(p, full=False):
-    st = _d(_loads(p.get("state"), {}))
+    st = _d(database.load_json(p.get("state")))
     out = {"id": p["id"], "name": p["name"], "description": p.get("description") or "", "source": p["source"],
-           "host": p.get("host"), "components": _l(_loads(p.get("components"), [])),
+           "host": p.get("host"), "components": _l(database.load_json(p.get("components"))),
            "created_at": p.get("created_at"), "updated_at": p.get("updated_at"), "summary": summarize(st)}
     if full:
         out["state"] = st
@@ -298,7 +288,7 @@ def check_router_input(d, need_password=True):
     user = str(d.get("username") or "").strip()
     try:
         port = int(d.get("port") or 22)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         port = 0
     if not name:
         raise InputError("Hãy đặt tên cho thiết bị (vd R1 phòng lab)")
@@ -318,7 +308,7 @@ def check_router_input(d, need_password=True):
 
 def router_out(r, last=None):
     return {"id": r["id"], "name": r["name"], "vendor": r["vendor"], "host": r["host"], "port": r["port"],
-            "username": r["username"], "host_key": r.get("host_key"), "info": _loads(r.get("info"), {}) or {},
+            "username": r["username"], "host_key": r.get("host_key"), "info": database.load_json(r.get("info")) or {},
             "created_at": r.get("created_at"), "has_password": bool(r.get("password_sealed")),
             "last_backup": router_backup_out(last) if last else None}
 

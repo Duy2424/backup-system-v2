@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout, Q
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import Banner, Card, Pill, Table, ask_text, button, confirm, label, progress, toast
+from desktop.widgets import (Banner, Card, EmptyState, Pill, Table, ask_text, boxed, button, confirm, label, progress,
+                             set_ready, toast)
 
 OPS = {"sync": "Đẩy lên cloud", "verify": "Kiểm tra cloud", "restore": "Dựng lại kho từ cloud"}
 LOCK_HELP = {
@@ -69,15 +70,10 @@ class CloudPage(Page):
         self.sk = QLineEdit()
         self.sk.setEchoMode(QLineEdit.Password)
         f.addRow("Secret key", self.sk)
-        opts = QHBoxLayout()
         self.path_style = QCheckBox("Path-style (MinIO)")
         self.verify_tls = QCheckBox("Kiểm tra chứng chỉ HTTPS")
-        opts.addWidget(self.path_style)
-        opts.addWidget(self.verify_tls)
-        opts.addStretch(1)
-        ow = QWidget()
-        ow.setLayout(opts)
-        f.addRow("", ow)
+        f.addRow("", self.path_style)  # moi o 1 dong: 2 o canh nhau lam trang phai cuon ngang o cua so hep
+        f.addRow("", self.verify_tls)
         self.workers = QSpinBox()
         self.workers.setRange(1, 16)
         self.workers.setSuffix(" luồng song song")
@@ -129,12 +125,8 @@ class CloudPage(Page):
         save_row.addWidget(self.b_save)
         right.addLayout(save_row)
         right.addStretch(1)
-        rw = QWidget()
-        rw.setLayout(right)
-        cols.addWidget(rw, 2)
-        cw = QWidget()
-        cw.setLayout(cols)
-        self.lay.addWidget(cw)
+        cols.addWidget(boxed(right), 2)
+        self.lay.addWidget(boxed(cols))
 
         ops = Card("Thao tác")
         g = QGridLayout()
@@ -149,9 +141,7 @@ class CloudPage(Page):
             b.setMinimumWidth(220)
             g.addWidget(b, i // 2, i % 2)
         g.setColumnStretch(2, 1)
-        gw = QWidget()
-        gw.setLayout(g)
-        ops.add(gw)
+        ops.add(boxed(g))
         self.del_out = label("", wrap=True, select=True)
         ops.add(self.del_out)
         self.lay.addWidget(ops)
@@ -159,11 +149,15 @@ class CloudPage(Page):
         hist = Card("Lịch sử").set_flush()
         self.hist = Table(["Lúc", "Việc", "Kết quả", "Nội dung", "Bởi", "Thời gian"], stretch=3, optional=(4, 5),
                           min_stretch=180)
-        self.hist.setMinimumHeight(220)
         hist.add(self.hist, 1)
+        self.hist_empty = EmptyState("cloud", "Chưa có lần đẩy nào", "Mỗi lần đẩy, kiểm tra hay dựng lại kho hiện ở đây.")
+        hist.add(self.hist_empty)
         self.lay.addWidget(hist)
         self.lay.addStretch(1)
         self._filled = False
+        # form con trong: luu luc nay la xoa cau hinh dang co tren server
+        self.form_btns = (self.b_test, self.b_create, self.b_save)
+        set_ready(self.form_btns, False, "Chưa tải xong cấu hình từ server")
 
     def refresh(self):
         self.load("state", lambda: self.api.get("/api/ui/cloud"), self._loaded)
@@ -187,8 +181,9 @@ class CloudPage(Page):
             hh, mm = (s.get("time") or "02:30").split(":")
             self.time.setTime(QTime(int(hh), int(mm)))
             self._filled = True
+            set_ready(self.form_btns, True)
         self.sk.setPlaceholderText("•••••••• (đã lưu - để trống nếu không đổi)" if s.get("has_secret") else "Secret key")
-        self.next_auto.setText(f"Lần tới: {fmt.fmt_date(d['next_auto'])} ({fmt.fmt_relative(d['next_auto'])})"
+        self.next_auto.setText(f"Lần tới: {fmt.fmt_date(d['next_auto'])} ({fmt.fmt_next(d['next_auto'])})"
                                if d.get("next_auto") else "Đang tắt")
         last = d.get("last_sync")
         if not d.get("configured"):
@@ -222,6 +217,9 @@ class CloudPage(Page):
                              (h.get("message"), "\n".join(h.get("errors") or []) or h.get("message")), h.get("by") or "–",
                              fmt.fmt_duration(h.get("seconds"))]))
         self.hist.fill(rows)
+        self.hist.fit_rows(10)
+        self.hist.setVisible(bool(rows))
+        self.hist_empty.setVisible(not rows)
 
     def _form(self):
         d = {"endpoint": self.endpoint.text().strip(), "region": self.region.text().strip(),

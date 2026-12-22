@@ -72,17 +72,19 @@ class MikroTik:
             c.connect(self.host, port=self.port, username=self.username, password=self.password,
                       timeout=self.timeout, banner_timeout=self.timeout, auth_timeout=self.timeout,
                       look_for_keys=False, allow_agent=False)
-        except paramiko.AuthenticationException:
-            raise RouterError("Sai tên đăng nhập hoặc mật khẩu router") from None
-        except (socket.timeout, TimeoutError):
-            raise RouterError(f"Hết thời gian chờ kết nối {self.host}:{self.port}") from None
-        except (OSError, paramiko.SSHException) as e:
-            raise RouterError(f"Không kết nối được {self.host}:{self.port}: {e}") from None
-        self.host_key = fingerprint(c.get_transport().get_remote_server_key())
-        if self.expected_key and self.host_key != self.expected_key:
-            c.close()
-            raise RouterError(f"Khoá SSH của router đã thay đổi ({self.host_key}, đã lưu {self.expected_key}). "
-                              "Nếu bạn vừa cài lại router, xoá rồi thêm lại thiết bị trên web.")
+            self.host_key = fingerprint(c.get_transport().get_remote_server_key())
+            if self.expected_key and self.host_key != self.expected_key:
+                raise RouterError(f"Khoá SSH của router đã thay đổi ({self.host_key}, đã lưu {self.expected_key}). "
+                                  "Nếu bạn vừa cài lại router, xoá rồi thêm lại thiết bị trong app quản trị.")
+        except Exception as e:
+            c.close()  # router chi cho vai phien SSH cung luc: khong de ket noi hong chiem cho
+            if isinstance(e, paramiko.AuthenticationException):
+                raise RouterError("Sai tên đăng nhập hoặc mật khẩu router") from None
+            if isinstance(e, TimeoutError):
+                raise RouterError(f"Hết thời gian chờ kết nối {self.host}:{self.port}") from None
+            if isinstance(e, (OSError, paramiko.SSHException)):
+                raise RouterError(f"Không kết nối được {self.host}:{self.port}: {e}") from None
+            raise
         self.client = c
         return self
 
@@ -126,26 +128,37 @@ class MikroTik:
     def _sftp(self):
         return self.client.open_sftp()
 
+    def _remove(self, name):
+        """Xoa file tam tren router (co mat khau, khoa trong do). Mat ket noi giua chung thi thoi, giu loi goc."""
+        try:
+            self.run(f'/file remove "{name}"')
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không xoá được %s trên router: %s", name, e)
+
     def binary_backup(self):
         name = f"bks-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
         out, err = self.run(f"/system backup save name={name} dont-encrypt=yes")
         if "fail" in (out + err).lower():
             raise RouterError(f"Router không tạo được bản .backup: {(out + err).strip()[:200]}")
-        data, sftp = None, self._sftp()
+        name += ".backup"
+        data, size, sftp = b"", -1, self._sftp()
         try:
-            for _ in range(10):  # router ghi file bat dong bo, cho toi da ~5 giay
-                try:
-                    buf = io.BytesIO()
-                    sftp.getfo(f"{name}.backup", buf)
-                    data = buf.getvalue()
-                    if data:
-                        break
-                except OSError:
-                    pass
+            for _ in range(40):  # router ghi file bat dong bo: cho kich thuoc dung yen (toi da ~20 giay) roi moi tai
                 time.sleep(0.5)
+                try:
+                    last, size = size, sftp.stat(name).st_size
+                    if not size or size != last:
+                        continue
+                    buf = io.BytesIO()
+                    sftp.getfo(name, buf)
+                    if buf.tell() == sftp.stat(name).st_size:
+                        data = buf.getvalue()
+                        break
+                except OSError:  # chua co file, hoac file dai them giua luc tai
+                    continue
         finally:
             sftp.close()
-            self.run(f'/file remove "{name}.backup"')
+            self._remove(name)
         if not data:
             raise RouterError("Không tải được file .backup từ router qua SFTP (bật dịch vụ SSH/SFTP chưa?)")
         return data
@@ -162,8 +175,10 @@ class MikroTik:
     def import_rsc(self, text):
         """Nhap script .rsc vao cau hinh hien tai (gop, khong xoa cau hinh cu). Tra ve dau ra cua router."""
         self.upload(RESTORE_RSC, text.encode("utf-8"))
-        out, err = self.run(f"/import file-name={RESTORE_RSC} verbose=yes", timeout=300)
-        self.run(f'/file remove "{RESTORE_RSC}"')
+        try:
+            out, err = self.run(f"/import file-name={RESTORE_RSC} verbose=yes", timeout=300)
+        finally:
+            self._remove(RESTORE_RSC)
         return (out + err).strip()
 
     def load_backup(self, data):

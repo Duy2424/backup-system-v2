@@ -4,6 +4,8 @@ import os
 import pytest
 
 from agent import file_copy
+from shared.fileops import COPY_BUF
+from shared.snapshot import long_path
 from tests.core_helpers import file_hashes, write
 
 
@@ -47,7 +49,7 @@ def test_file_vanishing_between_listing_and_copy_is_skipped(tmp_path, monkeypatc
 
 def test_restore_copies_is_atomic_per_file_and_reports_errors(tmp_path):
     src = tmp_path / "Data"
-    good = {i: bytes([65 + i]) * (2 * file_copy.COPY_BUF + 12345) for i in range(6)}  # > 1 copy buffer each
+    good = {i: bytes([65 + i]) * (2 * COPY_BUF + 12345) for i in range(6)}  # > 1 copy buffer each
     for i in range(6):
         write(src / f"f{i}.txt", good[i])
     r = file_copy.copy_to_destination([str(src)], str(tmp_path / "Dest"))
@@ -83,8 +85,8 @@ def test_copy_large_tree_and_restore_roundtrip(tmp_path, rng):
     r = file_copy.copy_to_destination([str(src)], str(tmp_path / "Dest"))
     r2 = file_copy.copy_to_destination([str(src)], str(tmp_path / "Dest"), "new")
     assert r["files"] == r2["files"] == len(want)
-    for p in list(src.rglob("*")):
-        if p.is_file():
-            p.write_bytes(b"encrypted")
+    for d, _, names in os.walk(long_path(str(src))):
+        for n in names:
+            write(os.path.join(d, n), b"encrypted")
     file_copy.restore_copies(r["items"], delete_extra=True)
     assert file_hashes(src) == want

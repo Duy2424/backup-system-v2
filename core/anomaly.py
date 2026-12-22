@@ -11,6 +11,7 @@ from collections import Counter
 
 from core.errors import CoreError
 from shared.snapshot import long_path
+from shared.text import vn_int
 
 CANARY_PATTERNS = ["~bks_canary*"]
 COMPRESSED_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".zip", ".7z", ".rar", ".gz", ".mp4", ".mkv",
@@ -76,7 +77,11 @@ def assess(entries, parent_snap, cache, thresholds=None, canaries=None):
     susp_ratio = len(suspicious) / touched if touched else 0.0
     if prev and len(prev) >= t["min_files"] and change_ratio >= t["max_change_ratio"] \
             and susp_ratio >= t["max_suspicious_ratio"]:
-        reasons.append(f"{change_ratio:.0%} file thay đổi và {susp_ratio:.0%} trong số đó có dấu hiệu bị mã hoá")
+        # so file, khong phai phan tram: ma doc doi ten "a.docx" -> "a.docx.locked" tinh ca file mat lan file moi (200%)
+        what = ", ".join(f"{vn_int(len(x))} file {w}" for x, w in (
+            (changed, "bị sửa"), (added, "mới"), (removed, "bị xoá hoặc đổi tên")) if x)
+        reasons.append(f"{what} (bản trước có {vn_int(len(prev))} file), {susp_ratio:.0%} file sửa / mới có dấu hiệu "
+                       "bị mã hoá")
     return {"alarm": bool(reasons), "reasons": reasons, "files": len(files), "changed": len(changed),
             "added": len(added), "removed": len(removed), "change_ratio": round(change_ratio, 4),
             "suspicious": len(suspicious), "suspicious_ratio": round(susp_ratio, 4), "sampled": sampled,
