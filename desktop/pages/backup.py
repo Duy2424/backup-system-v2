@@ -123,7 +123,7 @@ class BackupPage(Page):
         self.c3.add(self.copy_box)
         self.lay.addWidget(self.c3)
 
-        c4 = Card("4. Xác nhận")
+        self.c4 = c4 = Card("4. Xác nhận")
         self.summary = label("", wrap=True, rich=True)
         c4.add(self.summary)
         r4 = QHBoxLayout()
@@ -245,6 +245,7 @@ class BackupPage(Page):
         comps = self._comps()
         files = "files" in comps
         self.c3.setVisible(files)
+        self.c4.title_label.setText(f"{4 if files else 3}. Xác nhận")
         copy = self.st_copy.isChecked()
         self.copy_box.setVisible(copy)
         a = self._agent()

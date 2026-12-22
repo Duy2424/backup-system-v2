@@ -55,16 +55,6 @@ class Step:
     run: object = None  # ham chay that, chi goi khi apply
 
 
-def _diff_family(fam, b, c):
-    out = []
-    bv, cv = b.get(fam) or {}, (c.get(fam) or {}) if c else {}
-    for k, label in (("dhcp", "DHCP"), ("ip", "địa chỉ"), ("subnet_mask", "subnet mask"), ("prefix", "prefix"),
-                     ("gateway", "gateway"), ("dns", "DNS")):
-        if k in bv and bv.get(k) != cv.get(k):
-            out.append(f"{fam.upper()} {label}: {cv.get(k)} -> {bv.get(k)}")
-    return out
-
-
 def _preview(fn, *args):
     with winexec.capture() as cmds:
         fn(*args)
@@ -87,21 +77,19 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
             if "ipv4" not in comps:
                 for k in ("ip", "prefix", "subnet_mask", "gateway", "dns", "dhcp"):
                     target.pop(k, None)
-            changes = [x for fam in ("ipv4", "ipv6") if fam in comps for x in _diff_family(fam, target, c)]
+            changes = system_state.card_changes(target, c, [fam for fam in ("ipv4", "ipv6") if fam in comps])
             if not changes:
                 continue
             title = f"Card '{b['name']}' -> '{c['name']}' (ghép theo {how})"
             try:
-                cmds = _preview(system_state.restore_network_adapter, target)
+                cmds = _preview(system_state.restore_network_adapter, target, c)
             except ValueError as e:  # gia tri hong hoac doc hai trong ban sao luu, safe_arg chan lai
                 warnings.append(f"Bỏ qua {title}: {e}")
                 continue
             steps.append(Step("adapter", title, changes, cmds,
-                              (lambda t=target: system_state.restore_network_adapter(t))))
+                              (lambda t=target, now=c: system_state.restore_network_adapter(t, now))))
     if "firewall" in comps and backup_state.get("firewall"):
-        diffs = [f"{p}: bật={current_state.get('firewall', {}).get(p, {}).get('enabled')} -> {s.get('enabled')}"
-                 for p, s in backup_state["firewall"].items()
-                 if s != current_state.get("firewall", {}).get(p)]
+        diffs = system_state.firewall_changes(backup_state["firewall"], current_state.get("firewall", {}))
         if diffs:
             fw = backup_state["firewall"]
             steps.append(Step("firewall", "Tường lửa (3 profile)", diffs,

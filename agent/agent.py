@@ -359,9 +359,8 @@ def handle_restore(api, job):
             return (f"Tải về xong: {vn_int(r['files'])} file ({vn_bytes(r['bytes'])}) từ {vn_int(r['selected'])} mục "
                     f"đã chọn, vào {r['target']}")
         head = "Chạy thử" if r["dry_run"] else "Khôi phục v2 xong"
-        return (f"{head}: ghi {vn_int(r['to_add_or_overwrite'])}, giữ nguyên {vn_int(r['unchanged'])}, "
-                f"xoá {vn_int(r['deleted'])}" + ("; đã áp cấu hình hệ thống" if r["system_applied"] else "")
-                + _restore_notes(r))
+        return _restore_done(f"{head}: ghi {vn_int(r['to_add_or_overwrite'])}, giữ nguyên {vn_int(r['unchanged'])}, "
+                             f"xoá {vn_int(r['deleted'])}", r)
 
     def progress(p, m):
         rep(p, m)
@@ -380,9 +379,7 @@ def handle_restore(api, job):
     msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
            f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, "
            f"giữ nguyên {s['unchanged']}")
-    if res["system_diffs"]:
-        msg += f"; cấu hình hệ thống khác {len(res['system_diffs'])} mục"
-    return msg + _restore_notes(res)
+    return _restore_done(msg, res)
 
 
 def _raise_file_errors(r, done):
@@ -393,8 +390,31 @@ def _raise_file_errors(r, done):
         raise RuntimeError(f"Đã khôi phục {vn_int(done)} mục nhưng {vn_int(r['errors_count'])} file lỗi - {sample}")
 
 
+def _first(items, limit=3):
+    return "; ".join(items[:limit]) + ("…" if len(items) > limit else "")
+
+
+def _refused():
+    """Thieu quyen quan tri thi Windows tu choi moi lenh doi cau hinh, nen ly do nay phai dung dau thong bao loi."""
+    from shared.fsacl import is_elevated
+    return "" if is_elevated() else "Agent không có quyền quản trị nên Windows từ chối đổi cấu hình. "
+
+
+def _restore_done(msg, r):
+    msg += _restore_notes(r)
+    if r.get("system_left") and _refused():
+        raise RuntimeError(_refused() + msg)
+    return msg
+
+
 def _restore_notes(r):
     notes = ""
+    if r.get("dry_run") and r.get("system_diffs"):
+        notes += f"; cấu hình hệ thống khác {len(r['system_diffs'])} mục: {_first(r['system_diffs'])}"
+    if r.get("system_left"):
+        notes += f"; cấu hình hệ thống còn {len(r['system_left'])} mục khác bản sao lưu: {_first(r['system_left'])}"
+    elif r.get("system_applied"):
+        notes += "; đã áp cấu hình hệ thống"
     if r.get("delete_errors"):
         notes += f"; {vn_int(len(r['delete_errors']))} file thừa không xoá được (đang mở?)"
     if r.get("kept_unreadable"):
@@ -471,12 +491,15 @@ def handle_net_apply(api, job):
     else:
         rep(50, f"Đang áp {len(steps)} bước…", force=True)
     netplan.apply(steps, log=logs.append)
-    errors = [l for l in logs if "LỖI" in l]
+    # Netsh bi tu choi thi khong nem loi: doc lai may, buoc nao con trong ke hoach la chua ap duoc
+    current = system_state.capture_system_state(only, firewall_rule_limit=None)
+    left = [st.title for st in netplan.build_plan(state, current, params.get("map") or {}, only)[0]]
+    logs += [f"CHƯA ÁP ĐƯỢC: {title}" for title in left]
     final = plan_text + "\n\n--- Kết quả ---\n" + "\n".join(logs)
     # Job da ket thuc (early) thi phai kem status server moi nhan ket qua. Chua ket thuc thi chi gui ket qua.
     api.update(job["id"], **({"status": "completed"} if early else {}), result=final)
-    if errors:
-        raise RuntimeError(f"{len(errors)} bước lỗi: " + "; ".join(errors[:3]))
+    if left:
+        raise RuntimeError(f"{_refused()}{len(left)} bước chưa áp được: {_first(left)}")
     return head
 
 
