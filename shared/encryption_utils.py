@@ -210,17 +210,3 @@ def decrypt_file(in_path, out_path, key_str):
         r = open_decrypt_stream(fin, key_str)
         for block in iter(lambda: r.read(SEG_SIZE), b""):
             fout.write(block)
-
-
-def encrypt_file_legacy(in_path, out_path, key_str):
-    """Ghi theo dinh dang BKUP cu, de thu lai viec doc ban sao luu cu."""
-    iv = os.urandom(16)
-    enc = Cipher(algorithms.AES(_key_v1(key_str)), modes.CBC(iv)).encryptor()
-    size = os.path.getsize(in_path)
-    with open(in_path, "rb") as fin, open(out_path, "wb") as fout:
-        fout.write(MAGIC_V1 + struct.pack("<Q", size) + iv)
-        for chunk in iter(lambda: fin.read(SEG_SIZE), b""):
-            if len(chunk) % 16:
-                chunk += b"\x00" * (16 - len(chunk) % 16)
-            fout.write(enc.update(chunk))
-        fout.write(enc.finalize())

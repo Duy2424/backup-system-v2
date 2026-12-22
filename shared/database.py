@@ -851,7 +851,9 @@ class AgentConflict(ValueError):
 
 
 def _enroll_in(conn, user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None, token_id=None):
-    """Phan chung cua viec dang ky may, chay trong giao dich cua noi goi. Tra ve (agent_id, agent_key)."""
+    """Ghi ban ghi may khi dang ky, chay trong giao dich cua noi goi. Tra ve (agent_id, agent_key).
+
+    Khoa chi tra ve mot lan, CSDL chi giu SHA-256. May dang bi khoa thi dang ky lai van bi khoa."""
     key = secrets.token_urlsafe(32)
     t = now_iso()
     info_s = json.dumps(info, ensure_ascii=False) if info is not None else None
@@ -874,16 +876,6 @@ def _enroll_in(conn, user_id, agent_uid, hostname, platform=None, version=None, 
         "last_seen, enroll_token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (user_id, agent_uid, hostname, ip, version, platform, hash_agent_key(key), t, info_s, t, token_id))
     return cur.lastrowid, key
-
-
-def enroll_agent(user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None):
-    """Dang ky (hoac dang ky lai) may cho tai khoan `user_id` ma khong can ma. API thi dung enroll_with_code.
-
-    Tra ve (agent_id, agent_key). Khoa chi tra ve mot lan, CSDL chi giu SHA-256. May dang bi khoa thi dang ky lai van bi
-    khoa."""
-    with get_db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        return _enroll_in(conn, user_id, agent_uid, hostname, platform, version, ip, info)
 
 
 # --- ma dang ky may tram

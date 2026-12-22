@@ -72,9 +72,3 @@ def iter_chunks(f, params=ChunkerParams(), read_size=None, size_hint=None):
         del buf[:consumed]
         if eof and not buf:
             return
-
-
-def chunk_bytes(data, params=ChunkerParams()):
-    """Cat mot bo dem nam san trong RAM, khong stream."""
-    return [bytes(memoryview(data)[c.offset:c.offset + c.length])
-            for c in _fastcdc(memoryview(data), params.min_size, params.avg_size, params.max_size)]
