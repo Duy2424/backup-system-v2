@@ -1,12 +1,12 @@
 """
-Danh tinh cua may agent: agent_uid (ngau nhien, sinh 1 lan) + agent_key (server cap khi dang ky).
+Danh tinh cua may agent: agent_uid (ngau nhien, sinh mot lan) va agent_key (server cap khi dang ky).
 
-  Lan dau: agent goi POST /api/agents/enroll bang MA DANG KY (dong AGENT_TOKEN trong agent_config.txt - tao o app quan
-  tri: May tram > Them may; dung 1 lan, co han) -> nhan khoa rieng cua may, roi tu xoa ma khoi agent_config.txt.
-  Tu do moi request dung X-Agent-Id + X-Agent-Key. May tram khong bao gio giu token tai khoan.
-  Go may tren app = khoa het hieu luc; agent KHONG tu dang ky lai bang ma cu (identity nho dau van tay ma da dung) -
-  muon them lai may can ma dang ky moi.
-File danh tinh nam o INSTANCE_DIR\\agent_identity.json, Windows: chi Administrators + SYSTEM doc duoc.
+Lan dau, agent goi POST /api/agents/enroll bang ma dang ky o dong AGENT_TOKEN trong agent_config.txt. Ma do quan tri tao
+trong app (May tram > Them may), dung mot lan va co han. Agent nhan khoa rieng cua may roi xoa ma khoi agent_config.txt,
+tu do moi yeu cau dung X-Agent-Id va X-Agent-Key. May tram khong bao gio giu token tai khoan.
+Go may tren app la khoa het hieu luc. File danh tinh nho dau van tay ma da dung nen agent khong tu dang ky lai bang ma
+cu, muon them lai may phai co ma moi.
+File danh tinh nam o INSTANCE_DIR\\agent_identity.json. Tren Windows chi Administrators va SYSTEM doc duoc.
 """
 import hashlib
 import json
@@ -19,16 +19,19 @@ import uuid
 import requests
 
 from shared import config
+from shared.fileops import write_json
 from shared.fsacl import is_elevated, restrict_to_owner
+from shared.text import os_name
 
 log = logging.getLogger("agent.identity")
 ENV_CODE = "BACKUP_AGENT_TOKEN"
-# dong AGENT_TOKEN=... (khong dong # comment). BOM (Notepad luu "UTF-8 with BOM") chi o dau file: giu trong nhom 1
+# Dong AGENT_TOKEN=..., khong tinh dong # chu thich. BOM (Notepad luu "UTF-8 with BOM") chi o dau file, giu trong nhom
+# 1.
 _CODE_LINE = re.compile(rb"^((?:\xef\xbb\xbf)?[ \t]*AGENT_TOKEN[ \t]*=)[^\r\n]*", re.MULTILINE | re.IGNORECASE)
 
 
 class EnrollError(RuntimeError):
-    """retry=True: loi tam thoi (mat mang, server ban / loi) - thu lai cung ma. False: ma bi tu choi."""
+    """retry=True la loi tam thoi (mat mang, server ban), thu lai cung ma duoc. False la ma bi tu choi."""
 
     def __init__(self, message, retry=False):
         super().__init__(message)
@@ -36,13 +39,13 @@ class EnrollError(RuntimeError):
 
 
 def code_fingerprint(code):
-    """Dau van tay cua ma dang ky (khong luu ma): nho ma da dung de khong bao gio dang ky lai bang ma do."""
+    """Dau van tay cua ma dang ky. Chi luu cai nay de nho ma da dung, khong luu ma."""
     return hashlib.sha256(str(code).strip().encode("utf-8")).hexdigest()[:16]
 
 
 def current_enroll_code():
-    """Ma dang ky hien tai: bien moi truong BACKUP_AGENT_TOKEN > agent_config.txt (doc lai moi lan - quan tri dan ma
-    moi vao la dung duoc, khong can khoi dong lai agent) > gia tri luc khoi dong."""
+    """Ma dang ky hien tai. Uu tien bien moi truong BACKUP_AGENT_TOKEN, roi agent_config.txt, cuoi cung la gia tri luc
+    khoi dong. File duoc doc lai moi lan nen quan tri dan ma moi vao la dung duoc, khong can khoi dong lai agent."""
     env = os.environ.get(ENV_CODE, "").strip()
     if env:
         return env
@@ -50,9 +53,9 @@ def current_enroll_code():
 
 
 def scrub_enroll_code(identity):
-    """Luc khoi dong: xoa khoi agent_config.txt cac gia tri AGENT_TOKEN se khong bao gio dung nua - token tai khoan cua
-    ban cu (khong phai ma dk_...) va ma da dung de dang ky chinh may nay. Ma dk_ khac (quan tri vua dan de dang ky lai
-    may da bi go) thi giu nguyen."""
+    """Luc khoi dong, xoa khoi agent_config.txt cac gia tri AGENT_TOKEN khong dung duoc nua: token tai khoan cua ban cu
+    (khong co dang dk_...) va ma da dung de dang ky chinh may nay. Ma dk_ khac thi giu, co the quan tri vua dan vao de
+    dang ky lai may da bi go."""
     code = current_enroll_code()
     if not code:
         return
@@ -67,8 +70,8 @@ def scrub_enroll_code(identity):
 
 
 def forget_enroll_code():
-    """Dang ky xong: xoa ma khoi agent_config.txt. Ghi de TAI CHO (khong tao file moi) de giu nguyen quyen NTFS cua
-    file (chi SYSTEM + Administrators); chi doi dong AGENT_TOKEN, moi dong khac giu nguyen tung byte."""
+    """Dang ky xong thi xoa ma khoi agent_config.txt. Ghi de tai cho chu khong tao file moi, de giu quyen NTFS cua file
+    (chi SYSTEM va Administrators). Chi doi dong AGENT_TOKEN, cac dong khac giu nguyen tung byte."""
     config.AGENT_TOKEN = ""
     if os.environ.get(ENV_CODE, "").strip():
         log.warning("Mã đăng ký đặt trong biến môi trường %s - hãy xoá biến này (agent không dùng lại mã đã dùng)",
@@ -95,13 +98,6 @@ def identity_path():
     return config.AGENT_IDENTITY_FILE or os.path.join(config.INSTANCE_DIR, "agent_identity.json")
 
 
-def os_name():
-    try:
-        return f"{platform.system()} {platform.release()} ({platform.version()})"[:120]
-    except Exception:  # noqa: BLE001
-        return platform.platform()[:120]
-
-
 class Identity:
     def __init__(self, path=None):
         self.path = path or identity_path()
@@ -109,14 +105,16 @@ class Identity:
         self.agent_key = None
         self.agent_id = None
         self.server = None
-        self.enrolled_with = None  # dau van tay ma dang ky da dung (khong luu ma): khong bao gio dang ky lai bang ma do
+        self.enrolled_with = None  # dau van tay ma da dung de dang ky, khong bao gio dang ky lai bang ma do
         self.load()
 
     def load(self):
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
-            self.agent_uid = d.get("agent_uid")
+            if not isinstance(d, dict) or not isinstance(d.get("agent_uid"), str):
+                raise ValueError("không phải danh tính của agent")
+            self.agent_uid = d["agent_uid"]
             self.agent_key = d.get("agent_key")
             self.agent_id = d.get("agent_id")
             self.server = d.get("server_url")
@@ -124,7 +122,7 @@ class Identity:
         except FileNotFoundError:
             pass
         except PermissionError:
-            # KHONG tu sinh danh tinh moi: se thanh 1 may "ma" tren server va mat lien ket voi lich su sao luu
+            # Khong tu sinh danh tinh moi, vi se thanh mot may thua tren server va mat lien ket voi lich su sao luu
             raise EnrollError(f"Không đọc được {self.path} - chạy agent bằng tài khoản SYSTEM/Administrator "
                               f"(cài dịch vụ bằng deploy\\agent\\cai_dat_agent.ps1)") from None
         except (OSError, ValueError) as e:
@@ -134,13 +132,9 @@ class Identity:
             self.save()
 
     def save(self):
-        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"agent_uid": self.agent_uid, "agent_key": self.agent_key, "agent_id": self.agent_id,
-                       "server_url": self.server, "enrolled_with": self.enrolled_with, "hostname": platform.node()},
-                      f, indent=2)
-        os.replace(tmp, self.path)
+        write_json(self.path, {"agent_uid": self.agent_uid, "agent_key": self.agent_key, "agent_id": self.agent_id,
+                               "server_url": self.server, "enrolled_with": self.enrolled_with,
+                               "hostname": platform.node()}, indent=2)
         restrict_to_owner(self.path)
 
     @property
@@ -148,14 +142,14 @@ class Identity:
         return bool(self.agent_key)
 
     def headers(self):
-        """Header xac thuc cho moi request toi server (va proxy kho). Chua dang ky: khong co gi."""
+        """Header xac thuc cho moi yeu cau toi server va proxy kho. Chua dang ky thi rong."""
         if self.enrolled:
             return {"X-Agent-Id": self.agent_uid, "X-Agent-Key": self.agent_key}
         return {}
 
     def enroll(self, server_url, code, session=None, verify=True):
-        """Dang ky may voi server bang ma dang ky. Loi -> EnrollError (thong bao tieng Viet; .retry=True: loi tam
-        thoi - mat mang, server ban/loi - thu lai cung ma duoc)."""
+        """Dang ky may voi server bang ma dang ky. Loi thi nem EnrollError voi thong bao tieng Viet, .retry=True neu la
+        loi tam thoi (mat mang, server ban) va thu lai cung ma duoc."""
         code = str(code or "").strip()
         if not code:
             raise EnrollError("Chưa có mã đăng ký - tạo ở app quản trị: Máy trạm > Thêm máy")

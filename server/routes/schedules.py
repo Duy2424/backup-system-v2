@@ -1,4 +1,4 @@
-"""Lich sao luu tu dong: danh sach, tao, bat / tat, chay ngay, xoa."""
+"""Lich sao luu tu dong: danh sach, tao, bat, tat, chay ngay, xoa."""
 import re
 
 from flask import Blueprint, g, jsonify
@@ -20,7 +20,7 @@ def _own_schedule(sid):
 
 
 def _machine_ok(s):
-    """Bat lai / chay ngay lich cua may da go / dang khoa: bao ro thay vi tao job khong may nao nhan."""
+    """Lich cua may da go hoac dang khoa ma bat lai / chay ngay thi bao ro, dung tao job khong may nao nhan."""
     problem = scheduler.machine_problem(s)
     if problem == "gone":
         raise ApiError(409, "Máy của lịch này đã bị gỡ khỏi hệ thống - xoá lịch hoặc tạo lịch mới cho máy khác",
@@ -65,7 +65,7 @@ def ui_schedule_create():
 @ui_auth()
 def ui_schedule_toggle(sid):
     s = _own_schedule(sid)
-    if not s.get("enabled"):  # tat thi luc nao cung duoc; bat lai can may con dung duoc
+    if not s.get("enabled"):  # tat thi luc nao cung duoc, bat lai thi may phai con dung duoc
         _machine_ok(s)
     scheduler.toggle_schedule(sid)
     return jsonify({"schedule": schedule_out(scheduler.get_schedule(sid), _agent_names(g.user["id"]))})

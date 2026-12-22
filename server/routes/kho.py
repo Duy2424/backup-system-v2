@@ -1,4 +1,4 @@
-"""Kho v2 tren trang web: so lieu kho (dung luong, khu trung lap, RPO) va giao viec kiem tra kho cho agent."""
+"""Kho v2 tren app quan tri: so lieu kho (dung luong, khu trung lap, RPO) va giao viec kiem tra kho cho agent."""
 from flask import Blueprint, g, jsonify, request
 
 from shared import config, database

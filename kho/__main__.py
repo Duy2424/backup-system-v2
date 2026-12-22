@@ -1,8 +1,8 @@
 """
 Chay API kho v2:  python -m kho --kho D:\\kho-v2 [--host 127.0.0.1] [--port 8080]
 
-Mac dinh chi nghe 127.0.0.1: Caddy (deploy/kho/Caddyfile) dung truoc, lo TLS + mTLS, roi chuyen vao day.
-Bien moi truong thay cho tham so: KHO_DIR, KHO_HOST, KHO_PORT.
+Mac dinh chi nghe 127.0.0.1. Caddy (deploy/kho/Caddyfile) dung truoc, lo TLS va mTLS roi chuyen yeu cau vao day.
+Thay cho tham so co the dat bien moi truong KHO_DIR, KHO_HOST, KHO_PORT.
 """
 import argparse
 import logging
@@ -18,10 +18,18 @@ from kho.app import VERSION, create_app  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 
 log = logging.getLogger("kho")
+THREADS = 8
+
+
+def web_server(app, host, port, threads=THREADS):
+    """Tao server waitress voi cau hinh dung khi chay that."""
+    from waitress import create_server
+    return create_server(app, host=host, port=port, threads=threads,
+                         max_request_body_size=MAX_SNAPSHOT + 2 * 1024 * 1024, channel_timeout=300, ident="backup-kho")
 
 
 def main(argv=None):
-    for s in (sys.stdout, sys.stderr):  # --help / loi tieng Viet khi output bi chuyen huong (cp1252)
+    for s in (sys.stdout, sys.stderr):  # --help va thong bao loi tieng Viet khi output bi chuyen huong (cp1252)
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="python -m kho", description="API kho v2 - chỉ thêm, không xoá (chạy sau Caddy mTLS)")
@@ -30,7 +38,7 @@ def main(argv=None):
                     help="mặc định 127.0.0.1: chỉ Caddy cùng máy gọi vào được")
     ap.add_argument("--port", type=int, default=int(os.environ.get("KHO_PORT", "8080")))
     ap.add_argument("--log-dir", default=None, help="mặc định <kho>\\logs")
-    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--threads", type=int, default=THREADS)
     args = ap.parse_args(argv)
     if not args.kho:
         ap.error("cần --kho <thư mục> hoặc biến môi trường KHO_DIR")
@@ -44,7 +52,7 @@ def main(argv=None):
         log.error("%s", e)
         return 2
     repo = app.config["kho_repo"]
-    idx = repo._load_index()  # dung lai index tu footer + bang ID (pack ghi xong luc sap)
+    idx = repo._load_index()  # dung lai index tu footer va bang ID, tinh ca pack ghi xong dung luc sap
     log.info("KHO v2 %s - thư mục %s: %d pack, %s mẩu, %d snapshot, %s",
              VERSION, kho, len(repo.list_packs()), f"{len(idx):,}", len(repo.list_snapshots()),
              "đã init" if repo.exists() else "CHƯA init (chạy: python -m core init --repo http://...)")
@@ -53,13 +61,13 @@ def main(argv=None):
         log.warning("Đang nghe %s (không chỉ loopback): chỉ làm vậy khi mạng đã được bảo vệ (Tailscale/firewall)", args.host)
     try:
         try:
-            from waitress import serve
+            srv = web_server(app, args.host, args.port, args.threads)
         except ImportError:
             log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
             app.run(host=args.host, port=args.port, threaded=True)
             return 0
-        serve(app, host=args.host, port=args.port, threads=args.threads,
-              max_request_body_size=MAX_SNAPSHOT + 2 * 1024 * 1024, channel_timeout=300, ident="backup-kho")
+        srv.print_listen("Serving on http://{}:{}")
+        srv.run()
         return 0
     finally:
         app.config["kho_lock"].release()

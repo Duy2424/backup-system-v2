@@ -1,6 +1,6 @@
--- Cap quyen toi thieu cho tai khoan NT AUTHORITY\SYSTEM (Scheduled Task chay duoi tai khoan nay).
--- Khong cho sysadmin: chi sao luu CSDL $(DB), doc lich su sao luu trong msdb, va RESTORE VERIFYONLY
--- (can quyen CREATE DATABASE theo tai lieu SQL Server). Bien sqlcmd: DB
+-- Cap quyen toi thieu cho NT AUTHORITY\SYSTEM, tai khoan chay cac Scheduled Task sao luu SQL.
+-- Khong cho sysadmin. SYSTEM chi sao luu duoc CSDL $(DB), doc lich su sao luu trong msdb va chay RESTORE VERIFYONLY.
+-- Theo tai lieu SQL Server, RESTORE VERIFYONLY can quyen CREATE DATABASE. Bien sqlcmd: DB
 SET NOCOUNT ON;
 IF SUSER_ID(N'NT AUTHORITY\SYSTEM') IS NULL
     CREATE LOGIN [NT AUTHORITY\SYSTEM] FROM WINDOWS;

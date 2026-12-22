@@ -1,4 +1,4 @@
-"""Loi cua loi v2."""
+"""Cac loai loi cua core."""
 
 
 class CoreError(Exception):
@@ -6,7 +6,7 @@ class CoreError(Exception):
 
 
 class IntegrityError(CoreError):
-    """Du lieu khong xac thuc duoc: bi sua, bi hong, bi cat, hoac sai khoa. KHONG duoc dung du lieu."""
+    """Du lieu khong xac thuc duoc (bi sua, hong, cat bot) hoac sai khoa. Khong duoc dung du lieu nay."""
 
 
 class WrongPassword(CoreError):
@@ -14,11 +14,11 @@ class WrongPassword(CoreError):
 
 
 class RepoError(CoreError):
-    """Kho khong hop le / sai phien ban / thao tac khong cho phep."""
+    """Kho khong hop le, sai phien ban, hoac thao tac khong duoc phep."""
 
 
 class NotFound(RepoError):
-    """Khong co doi tuong (pack, snapshot, key, config)."""
+    """Khong co pack, snapshot, key hoac config can tim."""
 
 
 class Cancelled(CoreError):

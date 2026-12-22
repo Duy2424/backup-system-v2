@@ -1,9 +1,9 @@
 """
 python -m core <lenh> --repo <thu muc kho> ...
 
-  init, backup, restore, snapshots, check
+  init, backup, verify, restore, ls, snapshots, prune, check
 
-Mat khau: --password-file FILE, bien BACKUP_V2_PASSWORD, hoac nhap tay.
+Mat khau lay tu --password-file, bien BACKUP_V2_PASSWORD, hoac go tay.
 """
 import argparse
 import getpass
@@ -57,7 +57,7 @@ def _logging(args):
     import logging
     handlers = [logging.StreamHandler(sys.stderr)]
     if getattr(args, "log_file", None):
-        handlers.append(logging.FileHandler(args.log_file, encoding="utf-8"))
+        handlers.append(logging.FileHandler(args.log_file, encoding="utf-8", errors="backslashreplace"))
     logging.basicConfig(level=logging.INFO if args.verbose or args.log_file else logging.WARNING,
                         format="%(asctime)s %(levelname)-7s %(message)s", handlers=handlers)
 
@@ -100,6 +100,8 @@ def cmd_backup(args):
     print(f"  mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])} ({vn_mb(s['bytes_new'])} dữ liệu gốc), "
           f"pack mới {s['packs_new']}, gửi {vn_mb(s['bytes_uploaded'])}")
     print(f"  {vn_num(s['seconds'], 2)} giây")
+    for p in res["kho_skipped"]:
+        print(f"  ! bỏ qua kho v2 {p}")
     for e in res["errors"][:10]:
         print(f"  ! bỏ qua {e['path']}: {e['error']}")
 
@@ -122,7 +124,7 @@ def cmd_restore(args):
 
 
 def _notify(args, payload):
-    """Gui bao cao JSON toi webhook (vd /api/notify cua server). Loi mang khong lam hong lenh chinh."""
+    """Gui bao cao JSON toi webhook, vd /api/notify cua server. Loi mang o day khong lam hong lenh chinh."""
     url = getattr(args, "notify_url", None)
     if not url:
         return

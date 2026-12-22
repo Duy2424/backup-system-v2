@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-    Tuong lua Windows cho PC giu kho: mac dinh chan moi ket noi vao,
-    chi mo cong kho (Caddy mTLS, 8443) va web dieu khien (5000) tren card Tailscale.
+    Tuong lua Windows cho PC giu kho: chan moi ket noi vao, chi mo cong kho (Caddy mTLS, 8443) va cong API cua server
+    (5000) tren card Tailscale.
 
 .DESCRIPTION
-    - Set-NetFirewallProfile: 3 profile deu bat, inbound mac dinh Block, outbound Allow.
-    - 2 rule Allow gan voi InterfaceAlias cua card Tailscale (mac dinh ten "Tailscale").
-    - API kho tho (8080) chi nghe 127.0.0.1 nen khong can rule; them 1 rule Block 8080 tu ngoai cho chac.
-    -Undo     : xoa cac rule do script tao (khong doi lai mac dinh profile).
-    -PrintOnly: chi in lenh (khong can quyen admin) - dung cho test.
+    Script bat tuong lua cho ca 3 profile, mac dinh chan chieu vao va cho chieu ra (Set-NetFirewallProfile). Sau do no
+    tao 2 rule Allow gan voi card Tailscale (InterfaceAlias, mac dinh ten "Tailscale").
+    API kho tho (8080) chi nghe 127.0.0.1 nen von khong can rule, them 1 rule chan 8080 tu ngoai cho chac.
+    -Undo: xoa cac rule do script tao, khong doi lai mac dinh cua profile.
+    -PrintOnly: chi in lenh, khong can quyen Administrator.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\kho\tuong_lua.ps1
     powershell -ExecutionPolicy Bypass -File deploy\kho\tuong_lua.ps1 -InterfaceAlias "Tailscale" -KhoPort 8443 -WebPort 5000

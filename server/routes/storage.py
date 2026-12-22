@@ -1,20 +1,21 @@
-"""Kho file .bkup (chi them, khong xoa): agent gui len / tai ve / liet ke file cua tai khoan; va proxy kho v2 cho agent
-o may khac (chi 1 cong la server, xac thuc bang khoa may; kho v2 van chi nghe 127.0.0.1)."""
+"""Kho file .bkup, chi them, khong xoa: agent gui len, tai ve, liet ke file cua tai khoan. Kem proxy kho v2 cho agent o
+may khac."""
 import hashlib
 import logging
 import os
 import re
 import secrets
-from datetime import datetime
 from urllib.parse import quote
 
 import requests
 from flask import Blueprint, Response, g, jsonify, request, send_file, stream_with_context
 
+from core.packer import MAX_PACK_SIZE
+from core.repo_local import MAX_SNAPSHOT
 from shared import config, database
+from shared.fileops import iso_time
 from server import monitor
 from server.routes.common import FILENAME_RE, ApiError, _touch_agent, agent_auth, rt, user_dir
-from server.routes.serializers import ts
 
 STREAM_BUF = 1024 * 1024
 
@@ -22,7 +23,7 @@ log = logging.getLogger("server")
 bp = Blueprint("storage", __name__)
 
 
-# --- kho (chi them, khong xoa)
+# --- file .bkup (chi them, khong xoa)
 
 @bp.put("/api/storage/backups/<filename>")
 @agent_auth
@@ -52,11 +53,11 @@ def api_storage_put(filename):
         if request.content_length is not None and size != request.content_length:
             raise ApiError(400, "Nhận thiếu dữ liệu", "incomplete")
         try:
-            os.link(tmp, dest)  # loi neu dich da co -> khong bao gio ghi de
+            os.link(tmp, dest)  # dich da co thi loi, nen khong bao gio ghi de
         except FileExistsError:
             raise
-        except OSError:  # o dia khong ho tro hard link (FAT/exFAT...)
-            os.rename(tmp, dest)  # Windows: van loi neu dich da co
+        except OSError:  # o dia khong co hard link (FAT, exFAT...)
+            os.rename(tmp, dest)  # tren Windows dich da co thi van loi
         else:
             os.remove(tmp)
     except BaseException as e:
@@ -87,13 +88,12 @@ def api_storage_get(filename):
 @agent_auth
 def api_storage_list():
     d = user_dir(g.agent_user["id"])
-    files = [{"filename": n, "size": os.path.getsize(os.path.join(d, n)),
-              "modified": ts(datetime.fromtimestamp(os.path.getmtime(os.path.join(d, n))).isoformat())}
+    files = [{"filename": n, "size": (st := os.stat(os.path.join(d, n))).st_size, "modified": iso_time(st.st_mtime_ns)}
              for n in sorted(os.listdir(d)) if FILENAME_RE.match(n)]
     return jsonify({"files": files})
 
 
-# --- proxy kho v2 cho agent o may khac: chi 1 cong (server), xac thuc bang khoa may, kho van chi nghe 127.0.0.1
+# --- proxy kho v2: agent o may khac chi can cong cua server, xac thuc bang khoa may, con kho van chi nghe 127.0.0.1
 
 KHO_PATHS = re.compile(r"^(chunks/(missing|locate)|packs/[0-9a-f]{64}|packs|snapshots(/[0-9a-f]{64})?|config|"
                        r"keys(/[0-9a-f]{64})?|health|stats)$")
@@ -111,7 +111,7 @@ def api_kho_proxy(sub):
     if request.method in ("PUT", "POST"):
         if n is None:
             raise ApiError(411, "Cần Content-Length", "length_required")
-        if n > 64 * 1024 * 1024 + 1024 * 1024:
+        if n > (MAX_SNAPSHOT if sub.startswith("snapshots") else MAX_PACK_SIZE) + 1024 * 1024:
             raise ApiError(413, "Quá lớn", "too_large")
     body = request.get_data() if request.method in ("PUT", "POST") else None
     headers = {k: request.headers[k] for k in ("Content-Type", "Range") if k in request.headers}

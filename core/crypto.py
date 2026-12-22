@@ -2,9 +2,9 @@
 Khoa va ma hoa.
 
   chunk_id  = HMAC-SHA256(id_key, plaintext)
-  payload   = type (0x00 raw | 0x01 zstd) || data        zstd chi khi lam nho hon
+  payload   = type (0x00 raw | 0x01 zstd) || data        chi dung zstd khi nen xong nho hon
   blob      = nonce(12) || AES-256-GCM(enc_key, nonce, payload, AAD = chunk_id) || tag(16)
-  key file  = JSON: scrypt(mat khau) -> KEK, KEK boc {"repo_id","enc_key","id_key"} bang AES-GCM
+  key file  = JSON; scrypt(mat khau) ra KEK, KEK boc {"repo_id","enc_key","id_key"} bang AES-GCM
 """
 import base64
 import getpass
@@ -42,7 +42,7 @@ def sha256_hex(data):
 
 
 class Keys:
-    """Khoa chu cua kho + cac thao tac ma hoa. Khong dung chung giua cac thread."""
+    """Khoa chu cua kho va cac thao tac ma hoa. Moi thread phai dung mot Keys rieng."""
 
     def __init__(self, enc_key, id_key, repo_id, compress=True, zstd_level=ZSTD_LEVEL):
         if len(enc_key) != 32 or len(id_key) != 32:
@@ -54,7 +54,7 @@ class Keys:
         self._zd = zstandard.ZstdDecompressor()
 
     def set_compression(self, level):
-        """level 0 = khong nen; 1..22 = muc zstd (theo config cua kho)."""
+        """0 la khong nen, 1 den 22 la muc zstd (lay theo config cua kho)."""
         self.compress = level > 0
         self._zc = zstandard.ZstdCompressor(level=max(int(level), 1))
 
@@ -115,7 +115,7 @@ def _kek(password, salt, n, r, p):
 
 
 def make_key_file(keys, password, scrypt=None, host=None, user=None):
-    """Bytes cua key file (JSON) boc khoa chu bang mat khau."""
+    """Noi dung key file (JSON): khoa chu duoc boc bang mat khau."""
     if not password:
         raise ValueError("Mật khẩu không được rỗng")
     params = dict(SCRYPT_DEFAULT, **(scrypt or {}))
@@ -134,13 +134,14 @@ def make_key_file(keys, password, scrypt=None, host=None, user=None):
     return json.dumps(doc, indent=1).encode("utf-8")
 
 
-# gioi han tham so scrypt doc tu key file: key file la du lieu nam trong kho (ai ghi duoc kho deu them duoc) - khong
-# de mot file dat n = 2^30 bat moi may mo kho cap phat hang tram GB / chay hang gio
+# Gioi han tham so scrypt doc tu key file. Key file nam trong kho, ai ghi duoc kho deu them duoc. Mot file dat n = 2^30
+# se bat moi may mo kho cap phat hang tram GB va chay hang gio.
 SCRYPT_MAX = {"n": 2 ** 20, "r": 32, "p": 16}
 
 
 def _key_doc(data):
-    """Kiem tra khung key file (khong can mat khau). -> (n, r, p, salt, nonce, wrapped). Hong -> RepoError."""
+    """Kiem tra khung key file, chua can mat khau. Tra ve (n, r, p, salt, nonce, wrapped), file hong thi nem
+    RepoError."""
     try:
         doc = json.loads(data.decode("utf-8"))
         kdf, wrap = doc["kdf"], doc["wrap"]
@@ -155,27 +156,28 @@ def _key_doc(data):
             raise ValueError("kích thước salt / nonce / dữ liệu sai")
     except RepoError:
         raise
-    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as e:
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as e:
         raise RepoError(f"Key file hỏng: {e}") from None
     return n, r, p, salt, nonce, wrapped
 
 
 def check_key_file(data):
-    """Dich vu kho goi truoc khi luu: tu choi file khong phai key file (RepoError)."""
+    """Dich vu kho goi truoc khi luu, de khong nhan file khong phai key file (nem RepoError)."""
     _key_doc(data)
 
 
 def open_key_file(data, password, compress=True):
-    """Mo key file. Sai mat khau -> WrongPassword. Hong file -> RepoError."""
+    """Mo key file. Sai mat khau nem WrongPassword, file hong nem RepoError."""
     n, r, p, salt, nonce, wrapped = _key_doc(data)
     kek = _kek(password, salt, n, r, p)
     try:
-        inner = json.loads(AESGCM(kek).decrypt(nonce, wrapped, KEYFILE_AAD))
+        inner = AESGCM(kek).decrypt(nonce, wrapped, KEYFILE_AAD)
     except InvalidTag:
         raise WrongPassword("Sai mật khẩu") from None
     try:
+        inner = json.loads(inner)
         return Keys(_unb64(inner["enc_key"]), _unb64(inner["id_key"]), inner["repo_id"], compress=compress)
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise RepoError(f"Key file hỏng: {e}") from None
 
 

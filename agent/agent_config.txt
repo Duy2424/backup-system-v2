@@ -1,44 +1,45 @@
-# ============================================================
-#  CAU HINH AGENT (may tram)
-# ============================================================
-#  Cach nhanh nhat: app quan tri (Backup Console) > May tram > "Them may" > "Chep cau hinh"
-#  roi dan de len cac dong duoi day. Hoac de script cai dat tu dien:
-#    deploy\agent\cai_dat_agent.ps1 -ServerUrl http://<ten/IP Tailscale cua server>:5000 -Token <ma dang ky>
+# Cau hinh agent tren may tram.
 #
-#  SERVER_URL  : dia chi server MA MAY TRAM NAY TOI DUOC.
-#                Khac mang / khac chi nhanh: ten MagicDNS hoac IP 100.x cua Tailscale, vd
-#                  http://may-chu.tailnet-abc.ts.net:5000   hoac   http://100.101.102.103:5000
-#                Cung mang LAN: http://192.168.1.10:5000
-#                Chi dung http://127.0.0.1:5000 khi agent chay CUNG may voi server.
-#  AGENT_TOKEN : MA DANG KY may (dk_...) - tao o app quan tri: May tram > Them may. Co han (mac dinh 24 gio),
-#                dung cho so may dinh truoc (mac dinh 1). KHONG phai token tai khoan (agent tu choi token tai khoan).
-#                Dang ky xong agent nhan khoa rieng cua may (instance\agent_identity.json, chi SYSTEM/Administrators
-#                doc duoc) va TU XOA ma khoi dong nay. Quan tri khoa / go tung may trong app; go may = thu hoi khoa
-#                ngay, agent KHONG tu dang ky lai - muon them lai may can ma moi (agent tu doc lai file nay moi phut).
+# Cach nhanh nhat: trong app quan tri (Backup Console) mo May tram > "Them may" > "Chep cau hinh", roi dan de len cac
+# dong ben duoi. Hoac de script cai dat tu dien:
+#   deploy\agent\cai_dat_agent.ps1 -ServerUrl http://<ten/IP Tailscale cua server>:5000 -Token <ma dang ky>
 #
-#  Tuy chon:
-#  AGENT_NAME   : ten hien trong app (mac dinh = ten may Windows), vd "Ke toan 01"
-#  SERVER_CA    : file chung chi CA (.pem) khi server dung HTTPS voi chung chi tu ky cua cong ty
-#  LONG_POLL    : so giay giu ket noi cho viec moi (mac dinh 20) - viec giao xuong may gan nhu tuc thi
-#  POLL_INTERVAL: so giay nghi giua 2 lan hoi khi long-poll loi (mac dinh 3)
-#  IDENTITY_FILE: doi noi luu khoa rieng cua may (mac dinh instance\agent_identity.json)
-# ============================================================
+# SERVER_URL: dia chi server ma may nay toi duoc.
+#   Khac mang hoac khac chi nhanh thi dung ten MagicDNS hay IP 100.x cua Tailscale, vd
+#     http://may-chu.tailnet-abc.ts.net:5000   hoac   http://100.101.102.103:5000
+#   Cung mang LAN: http://192.168.1.10:5000
+#   http://127.0.0.1:5000 chi dung khi agent chay cung may voi server.
+#
+# AGENT_TOKEN: ma dang ky may (dk_...), tao trong app quan tri, May tram > Them may. Ma co han (mac dinh 24 gio) va chi
+#   dung cho so may dinh truoc (mac dinh 1). Day khong phai token tai khoan, agent tu choi token tai khoan.
+#   Dang ky xong, agent nhan khoa rieng cua may (instance\agent_identity.json, chi SYSTEM va Administrators doc duoc)
+#   roi tu xoa ma khoi dong nay. Quan tri khoa hoac go tung may trong app. Go may la thu hoi khoa ngay, agent khong tu
+#   dang ky lai, muon them lai thi can ma moi. Agent tu doc lai file nay moi phut.
+#
+# Khong bat buoc:
+#   AGENT_NAME: ten hien trong app, mac dinh la ten may Windows, vd "Ke toan 01"
+#   SERVER_CA: file chung chi CA (.pem), can khi server dung HTTPS voi chung chi tu ky cua cong ty
+#   LONG_POLL: so giay giu ket noi de cho viec moi (mac dinh 20), nho vay viec giao xuong may gan nhu tuc thi
+#   POLL_INTERVAL: so giay nghi giua 2 lan hoi khi long-poll loi (mac dinh 3)
+#   IDENTITY_FILE: doi noi luu khoa rieng cua may (mac dinh instance\agent_identity.json)
 
 SERVER_URL=http://127.0.0.1:5000
 AGENT_TOKEN=
 AGENT_NAME=
 
-# ----- Dong co sao luu -----
-# ENGINE=v2 : (khuyen dung) chia mau + khu trung lap + ma hoa AES-256-GCM, chi gui phan thay doi.
-#             v1 = cach cu (nen ca thu muc thanh .bkup).
-# V2_REPO   : noi dat kho
-#               server                       -> gui qua server (khuyen dung: chi can mo 1 cong 5000, dung khoa rieng cua may)
-#               D:\kho-v2                    -> thu muc kho (agent cung may voi kho)
-#               https://<IP Tailscale>:8443  -> API kho truc tiep (mTLS: V2_CERT / V2_KEY / V2_CA)
-# V2_PASSWORD_FILE : file chua mat khau kho (KHONG dua len git), vd C:\backup-secrets\kho.txt
-#                    script cai dat tu khoa quyen file nay chi SYSTEM + Administrators doc duoc.
-# V2_LIMIT_SCHEDULE : file JSON lich gioi han toc do, vd config\gioi_han_toc_do.json
-# Mac dinh giu v1 de may cu chay nhu truoc; cau hinh sinh tu app (Them may) da dat san ENGINE=v2 + V2_REPO=server.
+# Dong co sao luu
+#
+# ENGINE=v2 (nen dung): chia mau, khu trung lap, ma hoa AES-256-GCM, chi gui phan thay doi.
+# ENGINE=v1: cach cu, nen ca thu muc thanh .bkup.
+# V2_REPO: noi dat kho.
+#   server                        gui qua server, nen dung vi chi can mo cong 5000 va dung khoa rieng cua may
+#   D:\kho-v2                     thu muc kho, khi agent chay cung may voi kho
+#   https://<IP Tailscale>:8443   goi thang API kho qua mTLS, khai them V2_CERT, V2_KEY, V2_CA
+# V2_PASSWORD_FILE: file chua mat khau kho, vd C:\backup-secrets\kho.txt. Dung dua file nay len git. Script cai dat tu
+#   khoa quyen de chi SYSTEM va Administrators doc duoc.
+# V2_LIMIT_SCHEDULE: file JSON lich gioi han toc do, vd config\gioi_han_toc_do.json
+#
+# File nay de san v1 cho may cu van chay nhu cu. Cau hinh chep tu app (Them may) da co ENGINE=v2 va V2_REPO=server.
 ENGINE=v1
 V2_REPO=
 V2_PASSWORD_FILE=

@@ -1,5 +1,5 @@
 """
-Ap cau hinh mang da sao luu len may khac (ten card va MAC co the khac).
+Ap cau hinh mang da sao luu len may khac, noi ten card va MAC co the khong con nhu cu.
 
   python -m agent.netplan export --out may_cu.json
   python -m agent.netplan plan  --state may_cu.json --map "Ethernet0=Ethernet 2"
@@ -19,26 +19,31 @@ def _mac(m):
     return (m or "").replace("-", "").replace(":", "").upper()
 
 
+def _match_rank(b, c, mapping):
+    """Card cu `b` ghep voi card `c` cua may nay chac toi dau: 0 la chi dinh tay, 1 trung ca MAC va ten, 2 trung MAC, 3
+    trung ten, None la khong ghep. Xet ca ten vi card ao Hyper-V dung chung MAC voi card that."""
+    name = b["name"].lower()
+    if name in mapping:
+        return 0 if mapping[name].lower() == c["name"].lower() else None
+    if _mac(b.get("mac")) and _mac(b.get("mac")) == _mac(c.get("mac")):
+        return 1 if name == c["name"].lower() else 2
+    return 3 if name == c["name"].lower() else None
+
+
 def match_adapters(backup, current, mapping=None):
-    """[(card_cu, card_moi | None, cach_ghep)] - uu tien: chi dinh tay > MAC > ten."""
-    mapping = mapping or {}
-    by_name = {a["name"]: a for a in current}
-    by_mac = {_mac(a.get("mac")): a for a in current if _mac(a.get("mac"))}
-    used, out = set(), []
-    for b in backup:
-        c, how = None, None
-        if b["name"] in mapping:
-            c, how = by_name.get(mapping[b["name"]]), "chỉ định"
-        elif _mac(b.get("mac")) in by_mac:
-            c, how = by_mac[_mac(b.get("mac"))], "MAC"
-        elif b["name"] in by_name:
-            c, how = by_name[b["name"]], "tên"
-        if c is not None and c["name"] in used:
-            c, how = None, "trùng"
-        if c is not None:
-            used.add(c["name"])
-        out.append((b, c, how))
-    return out
+    """Tra ve [(card_cu, card_moi | None, cach_ghep)]. Cap chac chan nhat duoc ghep truoc, thu tu card trong ban sao luu
+    khong anh huong.
+    mapping: {ten card cu: ten card moi} do nguoi dung chi dinh, khong phan biet hoa thuong."""
+    mapping = {k.lower(): v for k, v in (mapping or {}).items()}
+    pairs = sorted((rank, i, j) for i, b in enumerate(backup) for j, c in enumerate(current)
+                   if (rank := _match_rank(b, c, mapping)) is not None)
+    found, taken = {}, set()
+    for rank, i, j in pairs:
+        if i not in found and j not in taken:
+            found[i] = current[j], ("chỉ định", "MAC", "MAC", "tên")[rank]
+            taken.add(j)
+    wanted = {i for _, i, _ in pairs}  # co card ung nhung card do da ghep voi card khac chac hon
+    return [(b, *found.get(i, (None, "trùng" if i in wanted else None))) for i, b in enumerate(backup)]
 
 
 @dataclass
@@ -47,7 +52,7 @@ class Step:
     title: str
     changes: list = field(default_factory=list)
     commands: list = field(default_factory=list)
-    run: object = None  # callable thuc thi that (chi goi khi apply)
+    run: object = None  # ham chay that, chi goi khi apply
 
 
 def _diff_family(fam, b, c):
@@ -69,9 +74,9 @@ def _preview(fn, *args):
 def build_plan(backup_state, current_state, mapping=None, only=None):
     comps = set(only or NET_COMPONENTS)
     steps, warnings = [], []
+    matched = match_adapters(backup_state.get("adapters", []), current_state.get("adapters", []), mapping)
     if comps & {"ipv4", "ipv6"}:
-        cur = current_state.get("adapters", [])
-        for b, c, how in match_adapters(backup_state.get("adapters", []), cur, mapping):
+        for b, c, how in matched:
             if c is None:
                 warnings.append(f"Card '{b['name']}' (MAC {b.get('mac')}) không ghép được với card nào trên máy này"
                                 + (" (trùng card đã ghép)" if how == "trùng" else "") + " - dùng --map")
@@ -88,7 +93,7 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
             title = f"Card '{b['name']}' -> '{c['name']}' (ghép theo {how})"
             try:
                 cmds = _preview(system_state.restore_network_adapter, target)
-            except ValueError as e:  # gia tri doc hai/hong trong ban sao luu (safe_arg chan)
+            except ValueError as e:  # gia tri hong hoac doc hai trong ban sao luu, safe_arg chan lai
                 warnings.append(f"Bỏ qua {title}: {e}")
                 continue
             steps.append(Step("adapter", title, changes, cmds,
@@ -115,8 +120,10 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         steps.append(Step("hosts", "Ghi lại file hosts (bản cũ giữ ở hosts.bak)",
                           [f"{len(na_b['hosts_file'].splitlines())} dòng"], [network_advanced.HOSTS_PATH],
                           (lambda h=na_b["hosts_file"]: network_advanced.restore_hosts_file(h))))
-    for key, comp, label, fn in (("network_shares", "shares", "SMB share", network_advanced.restore_network_shares),
-                                 ("port_proxy", "portproxy", "portproxy", network_advanced.restore_port_proxy)):
+    for key, comp, label, fn in (
+            ("network_shares", "shares", "SMB share",
+             lambda v: network_advanced.restore_network_shares(v, na_c.get("network_shares"))),
+            ("port_proxy", "portproxy", "portproxy", network_advanced.restore_port_proxy)):
         items = na_b.get(key) or []
         if comp in comps and items:
             have = {json.dumps(x, sort_keys=True) for x in na_c.get(key, [])}
@@ -126,8 +133,8 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
                                   _preview(fn, add), (lambda f=fn, a=add: f(a))))
     rules = na_b.get("firewall_rules") or []
     if "firewall" in comps and rules:
-        # Theo nhom ten (netsh xoa theo ten): nhom giong het hien tai bo qua, nhom khong tao lai dung pham vi
-        # duoc thi canh bao va khong dong toi
+        # netsh xoa rule theo ten nen phai xet ca nhom cung ten. Nhom giong het hien tai thi bo qua, nhom khong tao lai
+        # dung pham vi duoc thi canh bao va de yen.
         cur = na_c.get("firewall_rules", [])
         todo, skipped, _ = network_advanced.plan_firewall_rules(rules, cur)
         warnings += [f"Bỏ qua rule tường lửa {s}" for s in skipped]
@@ -142,22 +149,24 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         if d.get("realtime_enabled") != current_state.get("defender", {}).get("realtime_enabled"):
             steps.append(Step("defender", "Windows Defender", [f"realtime -> {d.get('realtime_enabled')}"],
                               ["Set-MpPreference ..."], (lambda: system_state.restore_defender_state(d))))
-    steps += _router_steps(backup_state, current_state, comps, mapping or {})
+    names = {k.lower(): v for k, v in (mapping or {}).items()}
+    names.update((old["name"].lower(), new["name"]) for old, new, _ in matched if new)
+    steps += _router_steps(backup_state, current_state, comps, names)
     return steps, warnings
 
 
-def _rename_alias(items, mapping):
-    """Doi ten card trong forwarding/ARP/route theo --map (card cu -> card moi)."""
-    return [dict(x, alias=mapping.get(x.get("alias"), x.get("alias"))) for x in items or []]
+def _rename_alias(items, names):
+    """Doi ten card trong forwarding/ARP/route sang ten card moi da ghep."""
+    return [dict(x, alias=names.get(str(x.get("alias")).lower(), x.get("alias"))) for x in items or []]
 
 
-def _router_steps(b, c, comps, mapping):
-    """Buoc ap cho router (forwarding/NAT/ARP/route IPv4+IPv6), Wi-Fi, proxy - chi phan KHAC hien tai."""
+def _router_steps(b, c, comps, names):
+    """Buoc ap cho router (forwarding, NAT, ARP, route IPv4 va IPv6), Wi-Fi, proxy. Chi lay phan khac hien tai."""
     steps = []
     if "router" in comps and b.get("router"):
         br, cr = dict(b["router"]), c.get("router") or {}
         for k in ("forwarding", "arp_static", "routes"):
-            br[k] = _rename_alias(br.get(k), mapping)
+            br[k] = _rename_alias(br.get(k), names)
         cur_f = {(f.get("alias"), f.get("family")): str(f.get("forwarding", "")).lower() for f in cr.get("forwarding") or []}
         fwd = [f for f in br.get("forwarding") or []
                if cur_f.get((f.get("alias"), f.get("family"))) not in (None, str(f.get("forwarding", "")).lower())]

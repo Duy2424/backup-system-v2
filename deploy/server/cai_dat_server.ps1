@@ -1,17 +1,18 @@
 <#
 .SYNOPSIS
-    Cai server sao luu chay nen tren may chu (Scheduled Task \BackupSystem\BackupServer) + mo tuong lua dung pham vi.
+    Cai server sao luu chay nen tren may chu (Scheduled Task \BackupSystem\BackupServer) va mo tuong lua dung pham vi.
 
 .DESCRIPTION
-    1. Task chay bang SYSTEM khi may khoi dong (khong can ai dang nhap), tu chay lai khi loi.
-    2. Tuong lua: chi cho phep TCP <Port> tu dai dia chi Tailscale 100.64.0.0/10
-       (them -AllowLan de cho ca mang LAN cung subnet; -NoFirewall de bo qua).
-    3. -PublicUrl: dia chi may tram dung de toi server (ten MagicDNS hoac IP 100.x cua Tailscale) -
-       duoc dua vao cau hinh agent khi Them may trong app quan tri. KHONG dung localhost / 127.0.0.1.
-    4. Bao mat: task chay bang SYSTEM nap ma tu thu muc chuong trinh -> KHOA quyen thu muc (chi SYSTEM +
-       Administrators sua duoc; nguoi dung chi doc ma nguon; CSDL, instance\, storage\, work\ chi admin) va kiem tra
-       Python goc ma .venv dung (deploy\common\khoa_thu_muc.ps1).
-    -Uninstall: go task + rule tuong lua.   -PrintOnly: chi in ke hoach (khong can admin).
+    1. Task chay bang SYSTEM khi may khoi dong, khong can ai dang nhap, loi thi tu chay lai.
+    2. Tuong lua chi cho TCP <Port> tu dai dia chi Tailscale 100.64.0.0/10. Them -AllowLan de cho ca mang LAN cung
+       subnet, hoac -NoFirewall de bo qua buoc nay.
+    3. -PublicUrl la dia chi may tram dung de toi server: ten MagicDNS hoac IP 100.x cua Tailscale. App quan tri dua dia
+       chi nay vao cau hinh agent khi them may, nen khong dung localhost hay 127.0.0.1.
+    4. Task SYSTEM nap ma tu thu muc chuong trinh, nen script khoa quyen thu muc do: chi SYSTEM va Administrators sua
+       duoc, nguoi dung chi doc ma nguon, con CSDL, instance\, storage\ va work\ chi quan tri vao duoc. Python goc cung
+       duoc kiem tra (deploy\common\khoa_thu_muc.ps1).
+    -Uninstall: go task va rule tuong lua.
+    -PrintOnly: chi in nhung viec se lam, khong can quyen Administrator.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://may-chu.tailnet-abc.ts.net:5000
 .EXAMPLE
@@ -62,10 +63,10 @@ if ($PublicUrl -match '^(https?://)?(127\.|localhost|\[?::1\]?)') {
     throw "PublicUrl '$PublicUrl' la dia chi loopback - may tram khac khong toi duoc. Dung ten/IP Tailscale cua may nay."
 }
 
-# ---- 0. khoa quyen thu muc chuong trinh: task chay bang SYSTEM nap ma tu day (CSDL, instance\ cung o day)
+# --- 0. khoa quyen thu muc chuong trinh: task SYSTEM nap ma tu day, CSDL va instance\ cung o day
 Lock-InstallDir -Dir $RepoDir -PrintOnly:$PrintOnly
 
-# ---- 1. tuong lua: chi Tailscale (+ LAN neu chon)
+# --- 1. tuong lua: mo cho Tailscale, them LAN neu chon
 $remote = @($AllowFrom)
 if ($AllowLan) { $remote += 'LocalSubnet' }
 $desc = "RULE '$ruleName': inbound TCP $Port Allow tu $($remote -join ', ')"
@@ -81,7 +82,7 @@ else {
     }
 }
 
-# ---- 2. dia chi cho may tram
+# --- 2. dia chi cho may tram
 if ($PublicUrl) {
     if ($PrintOnly) { Write-Host "PUBLIC_URL $PublicUrl" }
     else {
@@ -91,7 +92,7 @@ if ($PublicUrl) {
     }
 }
 
-# ---- 3. scheduled task SYSTEM luc khoi dong (Python: duong dan tuyet doi da kiem tra, khong tim theo PATH luc chay)
+# --- 3. scheduled task SYSTEM luc khoi dong, goi Python bang duong dan tuyet doi da kiem tra chu khong tim theo PATH
 $PythonExe = Get-ServicePython -PythonExe $PythonExe -InstallDir $RepoDir -Account 'SYSTEM' -PrintOnly:$PrintOnly
 $arg = "-B -m server --port $Port"
 if ($PrintOnly) {

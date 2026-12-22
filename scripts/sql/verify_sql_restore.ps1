@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Khoi phuc thu CSDL hang tuan: khoi phuc ban moi nhat (Full + Diff + Log) ra CSDL tam <DB>_kiemtra,
-    chay DBCC CHECKDB, ghi bao cao JSON, roi xoa CSDL tam. Ma thoat 1 neu loi.
-    -PrintOnly: chi in cac buoc (khong can SQL Server) - dung cho test.
-    Chay tay tren PC (hoac dat Scheduled Task hang tuan).
+    Khoi phuc thu CSDL hang tuan: dung ban moi nhat (Full, Diff, Log) khoi phuc ra CSDL tam <DB>_kiemtra, chay DBCC
+    CHECKDB, ghi bao cao JSON roi xoa CSDL tam. Ma thoat la 1 neu loi.
+    -PrintOnly: chi in cac buoc, khong can SQL Server.
+    Chay tay tren PC hoac dat Scheduled Task hang tuan.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\sql\verify_sql_restore.ps1 -Database ShopDB -Report D:\SQLBackup\kiemtra.json
 #>
@@ -48,7 +48,8 @@ $rep = [ordered]@{ type = 'verify_sql'; result = $(if ($ok) { 'OK' } else { 'LOI
 $json = $rep | ConvertTo-Json
 if ($Report) { Set-Content -LiteralPath $Report -Value $json -Encoding UTF8 }
 Write-Host $json
-# bao ket qua len web (Thong bao + Telegram): -NotifyUrl "http://127.0.0.1:5000/api/notify?token=<token webhook - app quan tri: Cai dat>"
+# Bao ket qua len app (Su kien va Telegram): -NotifyUrl "http://127.0.0.1:5000/api/notify?token=<token webhook>". Token
+# webhook lay trong app quan tri, trang Cai dat.
 if ($NotifyUrl) {
     try { Invoke-RestMethod -Method Post -Uri $NotifyUrl -Body ([Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json; charset=utf-8' -TimeoutSec 15 | Out-Null }
     catch { Write-Host "Khong gui duoc thong bao toi $NotifyUrl : $_" }

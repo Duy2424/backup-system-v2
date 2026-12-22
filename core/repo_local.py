@@ -1,14 +1,13 @@
 """
 Kho tren thu muc: config, keys/, packs/<ab>/<pack_id>, snapshots/, tmp/.
 
-Ghi vao tmp/ -> fsync -> hard link sang ten that (da co thi loi, khong ghi de). Index chunk -> pack
-dung lai tu footer cua tung pack, khong can khoa.
+File ghi vao tmp/, fsync, roi hard link sang ten that; ten da co thi giu file cu, khong ghi de. Bang tra mau nam trong
+pack nao dung lai duoc tu footer cua tung pack nen khong can khoa.
 """
 import hashlib
 import os
 import secrets
 import threading
-from datetime import datetime
 from pathlib import Path
 
 from core import packer
@@ -16,6 +15,7 @@ from core.backend import Backend
 from core.crypto import check_key_file
 from core.errors import IntegrityError, NotFound, RepoError
 from core.locks import RepoLock
+from shared.fileops import iso_time
 
 SNAP_MAGIC = b"BSV2SN\x01"
 MAX_SNAPSHOT = 256 * 1024 * 1024
@@ -31,8 +31,8 @@ def _check_id(i, what="id"):
 class LocalRepo(Backend):
     def __init__(self, root):
         self.root = Path(root)
-        self._index = None  # chunk_id hex -> pack_id hex
-        self._index_lock = threading.Lock()  # first build happens once even when many requests arrive together
+        self._index = None  # {chunk_id: pack_id}, deu la hex
+        self._index_lock = threading.Lock()  # nhieu yeu cau den cung luc cung chi dung index mot lan
 
     def describe(self):
         return str(self.root)
@@ -47,7 +47,7 @@ class LocalRepo(Backend):
         return d / f"{secrets.token_hex(8)}.tmp"
 
     def _write_once(self, dest, data):
-        """True neu tao moi, False neu dich da co (khong ghi de)."""
+        """Tra ve True neu vua tao, False neu dich da co. Khong bao gio ghi de."""
         dest = Path(dest)
         if dest.exists():
             return False
@@ -85,7 +85,7 @@ class LocalRepo(Backend):
     def put_config(self, data):
         from core.repoconfig import parse_config
         try:
-            parse_config(data, allow_newer=True)  # khong luu rac lam config (config ghi mot lan, khong sua duoc)
+            parse_config(data, allow_newer=True)  # config chi ghi duoc mot lan, dung luu nham rac
         except RepoError as e:
             raise IntegrityError(str(e)) from None
         p = self.root / "config"
@@ -115,7 +115,7 @@ class LocalRepo(Backend):
             raise IntegrityError(str(e)) from None
         path = self.root / "keys" / key_id
         if not path.exists() and len(self.list_keys()) >= MAX_KEYS:
-            # moi lan mo kho thu tung key file (scrypt): khong de ai them hang nghin file lam cham moi may
+            # Moi lan mo kho phai thu tung key file ma scrypt thi cham, nen khong de ai them hang nghin file.
             raise RepoError(f"Kho đã có {MAX_KEYS} key file - xoá bớt mật khẩu cũ trước khi thêm")
         return "created" if self._write_once(path, data) else "exists"
 
@@ -128,7 +128,7 @@ class LocalRepo(Backend):
                       if packer.is_hex_id(p.name))
 
     def _ids_of_pack(self, path):
-        """Doc footer + bang ID (khong doc du lieu)."""
+        """Doc footer va bang ID, khong doc du lieu."""
         size = path.stat().st_size
         with open(path, "rb") as f:
             f.seek(size - packer.FOOTER.size)
@@ -149,11 +149,12 @@ class LocalRepo(Backend):
                             for cid in self._ids_of_pack(self._pack_path(pid)):
                                 idx.setdefault(cid, pid)
                         except (OSError, IntegrityError):
-                            continue  # pack hong: check se bao, khong tinh mau cua no
+                            continue  # pack hong thi khong tinh mau cua no, check se bao
                     self._index = idx
         return idx
 
     def shared_lock(self):
+        self._index = None  # tien trinh khac co the vua don kho: doc lai danh sach mau
         return RepoLock(self.root, best_effort=True)
 
     def missing_chunks(self, ids):
@@ -225,6 +226,5 @@ class LocalRepo(Backend):
         for p in d.iterdir():
             if packer.is_hex_id(p.name):
                 st = p.stat()
-                out.append({"id": p.name, "size": st.st_size,
-                            "mtime": datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")})
+                out.append({"id": p.name, "size": st.st_size, "mtime": iso_time(st.st_mtime_ns) or ""})  # "" la cu nhat
         return sorted(out, key=lambda s: s["mtime"])

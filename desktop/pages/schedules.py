@@ -1,22 +1,22 @@
-"""Lich tu dong: sao luu / khoi phuc thu dinh ky, gan voi tung may."""
+"""Lich tu dong: sao luu hoac khoi phuc thu dinh ky, gan voi tung may."""
 from PySide6.QtCore import QTime
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout,
-                               QLineEdit, QListWidget, QRadioButton, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit,
+                               QListWidget, QRadioButton, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 
-from desktop import fmt, tasks
-from desktop.pages.base import Page
+from desktop import fmt
+from desktop.pages.base import FormDialog, Page
 from desktop.picker import pick_remote
-from desktop.widgets import (Card, EmptyState, Pill, Table, ask_text, button, confirm, fit_to_screen, label, set_busy,
-                             toast)
+from desktop.widgets import (Card, EmptyState, Pill, Table, ask_text, boxed, button, confirm, first_online,
+                             fit_to_screen, label, toast)
 
 
-class ScheduleDialog(QDialog):
+class ScheduleDialog(FormDialog):
     def __init__(self, parent, api, agents):
         super().__init__(parent)
         self.api, self.agents = api, [a for a in agents if not a.get("disabled")]
-        self.created = None
+        self.schedule = None
         self.setWindowTitle("Tạo lịch tự động")
-        fit_to_screen(self, 720, 720)  # 720 dong cao hon ca vung lam viec cua laptop zoom 150% (672)
+        fit_to_screen(self, 720, 720)  # 720 dong van cao hon vung lam viec cua laptop zoom 150% (672)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.addWidget(label("Lịch tự động", "h1"))
@@ -30,8 +30,7 @@ class ScheduleDialog(QDialog):
             self.agent.addItem("Máy bất kỳ (máy nào nhận trước)", None)
         for a in self.agents:
             self.agent.addItem(a["name"], a["id"])
-        if len(self.agents) > 1:
-            self.agent.setCurrentIndex(1)
+        self.agent.setCurrentIndex(max(self.agent.findData(first_online(self.agents)), 0))
         f.addRow("Máy", self.agent)
         self.jt = QComboBox()
         self.jt.addItem("Sao lưu", "backup")
@@ -52,12 +51,11 @@ class ScheduleDialog(QDialog):
         freq.addWidget(self.dow)
         self.tod = QTimeEdit(QTime(2, 0))
         self.tod.setDisplayFormat("HH:mm")
-        freq.addWidget(label("lúc", "muted"))
+        self.at = label("lúc", "muted")
+        freq.addWidget(self.at)
         freq.addWidget(self.tod)
         freq.addStretch(1)
-        fw = QWidget()
-        fw.setLayout(freq)
-        f.addRow("Tần suất", fw)
+        f.addRow("Tần suất", boxed(freq))
         v.addLayout(f)
 
         self.backup_box = QWidget()
@@ -86,7 +84,7 @@ class ScheduleDialog(QDialog):
         for b in (self.st_kho, self.st_copy):
             b.toggled.connect(self._update)
             fl.addWidget(b)
-        fl.addWidget(label("Thư mục nguồn trên máy đã chọn", "muted"))  # truoc day: o trang khong ghi gi
+        fl.addWidget(label("Thư mục nguồn trên máy đã chọn", "muted"))
         sr = QHBoxLayout()
         self.sources = QListWidget()
         self.sources.setObjectName("plainList")
@@ -112,14 +110,8 @@ class ScheduleDialog(QDialog):
         fl.addWidget(self.copy_box)
         bl.addWidget(self.files_box)
         v.addWidget(self.backup_box)
-        v.addStretch(1)
-
-        foot = QHBoxLayout()
-        foot.addStretch(1)
-        foot.addWidget(button("Huỷ", on_click=self.reject))
         self.ok = button("Tạo lịch", "check", "primary", on_click=self._save)
-        foot.addWidget(self.ok)
-        v.addLayout(foot)
+        self.add_foot(v, self.ok)
         for w in (self.stype, self.jt):
             w.currentIndexChanged.connect(self._update)
         self._update()
@@ -131,7 +123,8 @@ class ScheduleDialog(QDialog):
         st = self.stype.currentData()
         self.hours.setVisible(st == "hourly")
         self.dow.setVisible(st == "weekly")
-        self.tod.setVisible(st != "hourly")
+        for w in (self.at, self.tod):
+            w.setVisible(st != "hourly")
         backup = self.jt.currentData() == "backup"
         self.backup_box.setVisible(backup)
         self.files_box.setVisible(backup and self.checks["files"].isChecked())
@@ -166,16 +159,7 @@ class ScheduleDialog(QDialog):
                     body.update(dest=self.dest.text().strip(), copy_mode=self.mode.currentData())
                 else:
                     body["storage"] = "kho"
-        set_busy(self.ok, True, "Đang lưu…")
-
-        def ok(d):
-            self.created = d.get("schedule")
-            self.accept()
-
-        def err(e):
-            set_busy(self.ok, False)
-            toast(str(e), "err")
-        tasks.run(lambda: self.api.post("/api/ui/schedules", body), ok, err, owner=self)
+        self.submit(self.ok, lambda: self.api.post("/api/ui/schedules", body), "schedule", "Đang lưu…")
 
 
 class SchedulesPage(Page):
@@ -193,7 +177,7 @@ class SchedulesPage(Page):
         self.items, self.agents = [], []
         c = Card(None).set_flush()
         self.table = Table(["Tên", "Máy", "Việc", "Tần suất", "Thành phần / nơi lưu", "Lần tới", "Lần trước", "Trạng thái"],
-                           stretch=4, optional=(6, 2), min_stretch=140)
+                           stretch=4, optional=(6, 2), whole=(3,), min_stretch=180)
         c.add(self.table, 1)
         self.empty = EmptyState("calendar", "Chưa có lịch nào", "Lịch giúp sao lưu đều đặn mà không cần nhớ bấm.",
                                 button("Tạo lịch", "plus", "primary", on_click=self.create))
@@ -224,11 +208,12 @@ class SchedulesPage(Page):
                     detail = fmt.comp_summary(x.get("components"))
                     if "files" in (x.get("components") or []):
                         detail += f" → {x['dest']}" if x.get("dest") else " → kho"
-                # lich cua may da go: server khong con ten may -> noi ro thay vi "May bat ky" (sai: lich khong chay)
+                # Lich cua may da go thi server khong con ten may. Phai noi ro, neu ghi "May bat ky" la sai vi lich
+                # khong chay nua.
                 machine = x.get("agent_name") or (f"Máy đã gỡ (#{x['agent_id']})" if x.get("agent_id") else "Máy bất kỳ")
                 rows.append((x["id"], [x["name"], machine, what, fmt.schedule_text(x),
                                        (detail, "\n".join(x.get("paths") or [])),
-                                       (fmt.fmt_relative(x.get("next_run")), fmt.fmt_date(x.get("next_run"))) if x.get("enabled") else "–",
+                                       (fmt.fmt_next(x.get("next_run")), fmt.fmt_date(x.get("next_run"))) if x.get("enabled") else "–",
                                        fmt.fmt_relative(x.get("last_run")) if x.get("last_run") else "Chưa chạy",
                                        Pill("Đang bật", "ok") if x.get("enabled") else Pill("Đã tắt", "")]))
             self.table.fill(rows)
@@ -250,8 +235,8 @@ class SchedulesPage(Page):
 
     def create(self):
         dlg = ScheduleDialog(self, self.api, self.agents)
-        if dlg.exec() and dlg.created:
-            toast(f"Đã tạo lịch “{dlg.created['name']}” - lần tới {fmt.fmt_relative(dlg.created.get('next_run'))}")
+        if dlg.exec() and dlg.schedule:
+            toast(f"Đã tạo lịch “{dlg.schedule['name']}” - lần tới {fmt.fmt_next(dlg.schedule.get('next_run'))}")
             self.refresh()
 
     def run_now(self):

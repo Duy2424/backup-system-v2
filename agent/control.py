@@ -1,11 +1,10 @@
 """
-Kenh dieu khien cua agent: tra loi yeu cau cua app quan tri (duyet thu muc, thong tin may, xem danh sach file trong
-ban sao luu kho v2).
-Ket noi do agent mo ra -> khong can mo cong nao tren may agent.
+Kenh dieu khien cua agent: tra loi yeu cau cua app quan tri nhu duyet thu muc, xem thong tin may, xem danh sach file
+trong ban sao luu kho v2. Ket noi do agent mo ra nen may tram khong phai mo cong nao.
 
-Server moi (tra "rpc": true): luc may RANH, long-poll nhan viec mang luon yeu cau dieu khien -> moi may chi giu
-1 ket noi cho (server phuc vu duoc gap doi so may). Luc dang CHAY VIEC, kenh nay tu giu long-poll GET /api/agent/rpc
-nen van duyet thu muc duoc khi may dang sao luu. Server cu: kenh nay luon giu long-poll rieng nhu truoc.
+Server moi tra "rpc": true. Khi do luc ranh, long-poll nhan viec mang luon yeu cau dieu khien, moi may chi giu mot ket
+noi cho nen server phuc vu duoc gap doi so may. Luc dang chay viec, kenh nay tu giu long-poll GET /api/agent/rpc, nho
+vay dang sao luu van duyet thu muc duoc. Voi server cu thi kenh nay luon giu long-poll rieng.
 """
 import ctypes
 import logging
@@ -21,9 +20,10 @@ import time
 import requests
 
 from shared import config
+from shared.text import os_name
 
 log = logging.getLogger("agent.control")
-PRESSURE_POLL = 5.0  # giay: hoi yeu cau dieu khien khi server dong may va may dang chay viec (+ ngau nhien 0-1 s)
+PRESSURE_POLL = 5.0  # giay (cong ngau nhien 0-1), nhip hoi khi server dong va may dang chay viec
 
 
 def _memory():
@@ -69,7 +69,6 @@ def _ips():
 
 def sysinfo():
     from agent import folder_browser
-    from agent.identity import os_name
     from shared.fsacl import is_elevated
     disks = []
     for d in folder_browser.get_drives():
@@ -87,7 +86,7 @@ def sysinfo():
 
 
 def retry_after(r, default=5):
-    """So giay server xin cho (503 + Retry-After) - chi khi server bao 'busy', None neu la loi khac."""
+    """So giay server xin cho (503 + Retry-After). Chi tinh khi server bao 'busy', loi khac thi tra None."""
     try:
         d = r.json()
     except ValueError:
@@ -120,7 +119,7 @@ def handle(method, params):
     if method == "sysinfo":
         return sysinfo()
     if method == "v2.ls":
-        # xem trong ban sao luu kho v2 co file gi: chi giai ma danh sach ten, khong doc noi dung file
+        # Xem trong ban sao luu kho v2 co file gi. Chi giai ma danh sach ten, khong doc noi dung file.
         from agent.agent import v2_engine
         return v2_engine().browse(params)
     raise ValueError(f"Không hỗ trợ yêu cầu {method}")
@@ -133,7 +132,7 @@ class ControlChannel(threading.Thread):
         self._halt = threading.Event()
 
     def start(self):
-        # long-poll nhan viec (agent.ServerApi.poll) giao yeu cau dieu khien nhan duoc cho kenh nay xu ly
+        # Long-poll nhan viec (agent.ServerApi.poll) nhan duoc yeu cau dieu khien thi giao cho kenh nay xu ly
         if hasattr(self.api, "on_call"):
             self.api.on_call = self.dispatch
         super().start()
@@ -144,7 +143,7 @@ class ControlChannel(threading.Thread):
             self.api.on_call = None
 
     def dispatch(self, call):
-        """Yeu cau den qua long-poll nhan viec: tra loi o luong rieng, vong nhan viec hoi tiep ngay."""
+        """Yeu cau den qua long-poll nhan viec: tra loi o luong rieng de vong nhan viec hoi tiep ngay."""
         threading.Thread(target=self._reply, args=(call,), daemon=True, name="agent-rpc").start()
 
     def _reply(self, call, s=None):
@@ -159,7 +158,7 @@ class ControlChannel(threading.Thread):
             log.debug("Gửi kết quả %s lỗi: %s", call.get("method"), e)
 
     def _idle_covered(self):
-        """Luc ranh, server moi: long-poll nhan viec da mang yeu cau dieu khien -> khong can giu them ket noi."""
+        """Luc ranh, server moi cho long-poll nhan viec mang luon yeu cau dieu khien nen khong can giu them ket noi."""
         busy = getattr(self.api, "busy", None)
         return bool(getattr(self.api, "rpc_in_poll", False)) and busy is not None and not busy.is_set()
 
@@ -168,23 +167,23 @@ class ControlChannel(threading.Thread):
         s = requests.Session()
         known = getattr(self.api, "rpc_known", None)
         if getattr(self.api, "polling_jobs", False) and known is not None:
-            known.wait(30)  # khoi dong: khong mo 2 ket noi cung luc khi server ho tro 1 long-poll chung
+            known.wait(30)  # vua khoi dong: cho xem server co ho tro long-poll chung khong
         while not self._halt.is_set():
             if self._idle_covered():
-                s.close()  # khong giu ket noi ranh: luc ranh moi may chi 1 ket noi (long-poll nhan viec)
-                self.api.busy.wait(5)  # cho toi khi may bat dau chay viec (hoac xem lai sau 5 giay)
+                s.close()  # luc ranh moi may chi giu mot ket noi, la long-poll nhan viec
+                self.api.busy.wait(5)  # cho may bat dau chay viec, toi da 5 giay roi xem lai
                 continue
             try:
                 s.headers.clear()
                 s.headers.update(self.api.s.headers)  # cung header xac thuc voi vong nhan viec (co the vua dang ky lai)
                 s.verify = self.api.s.verify
-                # server dong may (bao qua tien do): dang chay viec thi hoi nhanh moi PRESSURE_POLL giay, khong giu
-                # ket noi -> may dang chay viec khong chiem them socket nao cua server
+                # Server dong may (biet qua lan bao tien do) thi hoi nhanh moi PRESSURE_POLL giay, khong giu ket noi.
+                # Nhu vay may dang chay viec khong chiem them socket nao cua server.
                 pressured = bool(getattr(self.api, "pressure", False))
                 r = s.get(f"{self.api.url}/api/agent/rpc", params={"wait": 0 if pressured else self.wait},
                           timeout=self.wait + 15, headers={"Connection": "close"} if pressured else None)
                 if r.status_code in (401, 403, 404):
-                    # chua dang ky xong / may bi khoa / server ban cu -> doi, vong nhan viec se bao loi ro hon
+                    # Chua dang ky xong, may bi khoa hoac server ban cu: doi, vong nhan viec se bao loi ro hon
                     self._halt.wait(15)
                     continue
                 ra = retry_after(r)

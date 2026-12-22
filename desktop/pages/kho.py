@@ -1,17 +1,18 @@
 """
-Kho du lieu (v2): dung luong, khu trung lap, snapshot gan day; kiem chung bang khoi phuc thu va kiem tra toan ven
-(chay tren mot may tram co khoa kho).
+Kho du lieu v2: dung luong, khu trung lap, snapshot gan day. Kiem chung bang khoi phuc thu va kiem tra toan ven, chay
+tren mot may tram co khoa kho.
 """
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QSpinBox, QWidget
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QSpinBox
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import Card, Pill, StatTile, Table, button, kv_grid, label, plain_tip, progress
+from desktop.widgets import (Card, EmptyState, Pill, StatTile, Table, boxed, button, clear_layout, disk_kind, fill_combo,
+                             kv_grid, label, plain_tip, progress, set_progress, set_ready)
 
 
 def ttl_note(seconds):
-    """Truoc day ghi cung "30 giay" trong khi server luu dem 20 giay: lay con so tu server (server cu: 20)."""
+    """So giay luu dem lay tu server, server cu khong gui thi la 20."""
     return f"Số liệu kho được server lưu đệm {fmt.fmt_int(seconds or 20)} giây, bấm Làm mới để đọc ngay."
 
 
@@ -36,9 +37,7 @@ class KhoPage(Page):
         self.t_snap = StatTile("Snapshot", "clock")
         for i, t in enumerate((self.t_state, self.t_size, self.t_dedup, self.t_snap)):
             g.addWidget(t, 0, i)
-        w = QWidget()
-        w.setLayout(g)
-        self.lay.addWidget(w)
+        self.lay.addWidget(boxed(g))
 
         self.info = Card("Chi tiết kho")
         self.info_body = QHBoxLayout()
@@ -63,7 +62,7 @@ class KhoPage(Page):
         self.sample.setRange(1, 500)
         self.sample.setValue(20)
         self.sample.setSuffix(" file")
-        # theme dat min-width 56px cho moi spinbox (ghi de setMinimumWidth): noi rieng o nay de "500 file" hien du
+        # theme dat min-width 56px cho moi spinbox va ghi de setMinimumWidth, nen noi rieng o nay de "500 file" hien du
         self.sample.setStyleSheet("QSpinBox { min-width: 84px; }")
         r1.addWidget(self.sample)
         self.b_verify = button("Khôi phục thử", "restore", "primary", on_click=self.verify)
@@ -80,8 +79,9 @@ class KhoPage(Page):
         snaps = Card("Snapshot gần đây").set_flush()
         self.snaps = Table(["Thời gian", "Máy", "Thành phần", "Số file", "Dữ liệu", "Đã gửi", "Mẩu mới", "Ghi chú"],
                            stretch=2, optional=(6, 3, 5), min_stretch=130)
-        self.snaps.setMinimumHeight(280)
         snaps.add(self.snaps, 1)
+        self.snaps_empty = EmptyState("clock", "Chưa có snapshot nào", "Mỗi lần sao lưu vào kho v2 tạo một snapshot.")
+        snaps.add(self.snaps_empty)
         self.lay.addWidget(snaps)
         self.lay.addStretch(1)
 
@@ -97,21 +97,18 @@ class KhoPage(Page):
     def _loaded(self, res):
         d, ag = res
         k, dd = d.get("kho"), d.get("dedup") or {}
-        cur = self.agent.currentData()
-        self.agent.clear()
-        agents = [a for a in ag.get("agents") or [] if not a.get("disabled")]
-        if len(agents) != 1:
-            self.agent.addItem("Máy bất kỳ", None)
-        for a in sorted(agents, key=lambda a: (a.get("engine") != "v2", not a.get("online"))):
-            self.agent.addItem(f"{a['name']} · {(a.get('engine') or '?').upper()} · "
-                               f"{'trực tuyến' if a.get('online') else 'ngoại tuyến'}", a["id"])
-        i = self.agent.findData(cur)
-        self.agent.setCurrentIndex(i if i >= 0 else (1 if self.agent.count() > 1 and len(agents) > 1 else 0))
+        agents = sorted((a for a in ag.get("agents") or [] if not a.get("disabled")),
+                        key=lambda a: (a.get("engine") != "v2", not a.get("online")))
+        fill_combo(self.agent, [("Máy bất kỳ" if agents else "Chưa có máy trạm nào", None)] * (len(agents) != 1)
+                   + [(f"{a['name']} · {(a.get('engine') or '?').upper()} · "
+                       f"{'trực tuyến' if a.get('online') else 'ngoại tuyến'}", a["id"]) for a in agents],
+                   agents[0]["id"] if agents and not self.agent.count() else ...)
+        set_ready((self.b_verify, self.b_check, self.b_full), bool(agents), "Chưa có máy trạm nào để chạy")
 
-        self.t_state.setToolTip("")  # truoc day kho tot lai ma re chuot van hien loi cu
+        self.t_state.setToolTip("")  # kho tot lai thi re chuot khong con hien loi cu
         if not k:
             self.t_state.set("Chưa cấu hình", "Đặt BACKUP_KHO_DIR hoặc BACKUP_KHO_URL cho server", "Tắt", "")
-        elif k.get("checking"):  # server dang doc kho o nen (vua bat / vua doi kho): hoi lai sau 1,5 giay, khong doi 30
+        elif k.get("checking"):  # server dang doc kho o nen: 1,5 giay sau hoi lai, khong doi 30 giay
             self.t_state.set("Đang kiểm tra", ("Thư mục " if k.get("source") == "dir" else "Dịch vụ ")
                              + (k.get("where") or ""))
             self._recheck.start()
@@ -130,10 +127,7 @@ class KhoPage(Page):
                          f"tiết kiệm {fmt.fmt_bytes(dd.get('saved'))}")
         self.t_snap.set(fmt.fmt_int(k.get("snapshots")), f"{fmt.fmt_int(dd.get('snapshots'))} bản của tài khoản này")
 
-        while self.info_body.count():
-            it = self.info_body.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
+        clear_layout(self.info_body)
         pairs = [("Vị trí", k.get("where")), ("Kiểu", "Thư mục trên server" if k.get("source") == "dir" else "Dịch vụ kho (HTTP)"),
                  ("Mục tiêu RPO", fmt.fmt_hours(d.get("rpo_hours")))]
         if k.get("source") == "url":
@@ -143,7 +137,7 @@ class KhoPage(Page):
         disk = k.get("disk") or {}
         if disk.get("total"):
             used = 100 * (disk["total"] - disk["free"]) / disk["total"]
-            self.disk_bar.setValue(int(used))
+            set_progress(self.disk_bar, used, disk_kind(used))
             self.disk_bar.show()
             self.disk_text.setText(f"Ổ chứa kho: còn trống {fmt.fmt_bytes(disk['free'])} / {fmt.fmt_bytes(disk['total'])} "
                                    f"({used:.0f}% đã dùng). {ttl_note(d.get('cache_seconds'))}")
@@ -161,9 +155,13 @@ class KhoPage(Page):
             rows.append((s.get("backup_id"), [fmt.fmt_relative(s.get("created_at")), s.get("host") or "–",
                                                fmt.comp_summary(s.get("components")), fmt.fmt_int(s.get("files")),
                                                fmt.fmt_bytes(s.get("bytes")), fmt.fmt_bytes(s.get("uploaded")),
-                                               f"{fmt.fmt_int(s.get('chunks_new'))}/{fmt.fmt_int(s.get('chunks'))}",
+                                               f"{fmt.fmt_int(s.get('chunks_new'))}/{fmt.fmt_int(s['chunks'])}"
+                                               if s.get("chunks") is not None else "–",
                                                Pill(", ".join(note), "warn") if note else "–"]))
         self.snaps.fill(rows)
+        self.snaps.fit_rows(8)
+        self.snaps.setVisible(bool(rows))
+        self.snaps_empty.setVisible(not rows)
 
     def verify(self):
         self.act(lambda: self.api.post("/api/ui/kho/verify", {"sample": self.sample.value(), "agent_id": self.agent.currentData()}),

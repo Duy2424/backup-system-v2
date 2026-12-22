@@ -1,5 +1,5 @@
-"""Tai khoan: phien dang nhap cua web / app quan tri (session, login, logout), tai khoan cua toi (doi mat khau, token
-webhook) va quan tri nguoi dung (chi admin)."""
+"""Tai khoan: phien dang nhap cua app quan tri, tai khoan cua toi (doi mat khau, token webhook) va quan tri nguoi dung
+(chi admin)."""
 import logging
 import platform
 import re
@@ -90,7 +90,7 @@ def ui_me_token():
     return jsonify({"token": database.rotate_token(g.user["id"])})
 
 
-# --- quan tri user
+# --- quan tri nguoi dung
 
 @bp.get("/api/ui/users")
 @ui_auth(admin=True)
@@ -113,7 +113,7 @@ def ui_user_create():
         raise ApiError(409, f"Tên '{username}' đã tồn tại", "exists")
     try:
         uid = database.create_user(username, password, role)
-    except sqlite3.IntegrityError:  # 2 yeu cau cung ten cung luc: ca 2 deu qua buoc kiem tra o tren
+    except sqlite3.IntegrityError:  # hai yeu cau cung ten cung luc deu qua buoc kiem tra o tren
         raise ApiError(409, f"Tên '{username}' đã tồn tại", "exists") from None
     return jsonify({"user": user_out(database.get_user_by_id(uid), with_token=True)}), 201
 
@@ -133,7 +133,7 @@ def ui_user_update(uid):
         raise ApiError(409, "Phải còn ít nhất một quản trị viên", "last_admin")
     try:
         database.update_user(uid, password=password or None, role=role)
-    except database.LastAdmin:  # 2 admin ha quyen nhau cung luc
+    except database.LastAdmin:  # hai admin ha quyen nhau cung luc
         raise ApiError(409, "Phải còn ít nhất một quản trị viên", "last_admin") from None
     return jsonify({"user": user_out(database.get_user_by_id(uid), with_token=True)})
 
@@ -154,7 +154,7 @@ def ui_user_delete(uid):
     if not database.get_user_by_id(uid):
         raise ApiError(404, "Không tìm thấy người dùng", "not_found")
     try:
-        database.delete_user(uid)  # file backup trong kho khong bi xoa
-    except database.LastAdmin:  # 2 admin xoa nhau cung luc
+        database.delete_user(uid)  # file sao luu trong kho khong bi xoa
+    except database.LastAdmin:  # hai admin xoa nhau cung luc
         raise ApiError(409, "Phải còn ít nhất một quản trị viên", "last_admin") from None
     return jsonify({"ok": True})

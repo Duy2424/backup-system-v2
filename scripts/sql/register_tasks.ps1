@@ -1,17 +1,15 @@
 <#
 .SYNOPSIS
-    Tao 3 Scheduled Task sao luu SQL Server (chay bang tai khoan SYSTEM):
+    Tao 3 Scheduled Task sao luu SQL Server, chay bang tai khoan SYSTEM:
       \BackupSystem\BackupSQL-Full   Chu Nhat 01:00
-      \BackupSystem\BackupSQL-Diff   Thu Hai..Thu Bay 01:30
-      \BackupSQL-Log                 moi 15 phut
+      \BackupSystem\BackupSQL-Diff   Thu Hai den Thu Bay 01:30
+      \BackupSystem\BackupSQL-Log    moi 15 phut
 .DESCRIPTION
-    Truoc khi tao task (chay bang tai khoan admin dang cai SQL Server):
+    Chay tay tren PC, trong PowerShell quyen Administrator, bang tai khoan quan tri da cai SQL Server. Script lan luot:
       1. ensure_full_recovery.sql: dat recovery model FULL
-      2. grant_system.sql: cap quyen toi thieu cho NT AUTHORITY\SYSTEM (khong phai sysadmin)
-      3. sau khi tao task: chay ngay BackupSQL-Full mot lan de bat dau chuoi log
-    -PrintOnly: chi in ke hoach (khong can quyen admin, khong can SQL Server) - dung cho test.
-
-    Chay tay tren PC, PowerShell quyen Administrator.
+      2. grant_system.sql: cap quyen toi thieu cho NT AUTHORITY\SYSTEM, khong phai sysadmin
+      3. tao task, roi chay ngay BackupSQL-Full mot lan de bat dau chuoi log
+    -PrintOnly: chi in nhung viec se lam, khong can quyen Administrator hay SQL Server.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\sql\register_tasks.ps1 -Database ShopDB -OutDir D:\SQLBackup
 #>
@@ -52,7 +50,7 @@ function New-Trigger([string]$mode) {
     }
 }
 
-# --- 1-2. Recovery FULL + quyen cho SYSTEM
+# --- 1-2. recovery FULL va quyen cho SYSTEM
 if (-not $SkipGrant) {
     foreach ($db in $Database) {
         foreach ($f in 'ensure_full_recovery.sql', 'grant_system.sql') {
@@ -64,7 +62,7 @@ if (-not $SkipGrant) {
     }
 }
 
-# --- 3. Tao task
+# --- 3. tao task
 foreach ($t in $tasks) {
     $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`" -Mode $($t.Mode) " +
            "-Database $dbArg -Instance `"$Instance`" -OutDir `"$OutDir`""

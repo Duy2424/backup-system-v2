@@ -1,3 +1,0 @@
-Server Configuration
-Role: Domain Controller
-DNS: 192.168.10.2

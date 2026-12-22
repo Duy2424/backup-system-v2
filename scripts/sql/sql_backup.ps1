@@ -1,15 +1,15 @@
 <#
 .SYNOPSIS
-    Sao luu SQL Server bang sqlcmd: Full (hang tuan) / Diff (hang ngay) / Log (moi 15 phut).
+    Sao luu SQL Server bang sqlcmd: Full hang tuan, Diff hang ngay, Log moi 15 phut.
 
 .DESCRIPTION
-    - Kiem tra recovery model FULL (ensure_full_recovery.sql).
-    - Diff/Log ma CSDL chua co ban Full nao -> tu sao luu Full truoc (chuoi log can 1 ban Full).
-    - Moi ban sao luu: WITH CHECKSUM + RESTORE VERIFYONLY; ten file kem thoi gian:
+    - Kiem tra recovery model FULL truoc (ensure_full_recovery.sql).
+    - Goi Diff hoac Log ma CSDL chua co ban Full nao thi sao luu Full truoc, vi chuoi log phai bat dau tu mot ban Full.
+    - Moi ban sao luu deu WITH CHECKSUM va RESTORE VERIFYONLY. Ten file kem thoi gian:
         <OutDir>\<DB>\<DB>_FULL_20261014_010000.bak  /  _DIFF_ .bak  /  _LOG_ .trn
-    - Thu muc OutDir la noi agent v2 sao luu tiep (dua len kho, khu trung lap, ma hoa).
-    - Ghi log vao <OutDir>\sql_backup.log. Ma thoat 1 neu co CSDL loi.
-    -PrintOnly: chi in lenh se chay (khong can SQL Server) - dung cho test.
+    - OutDir la thu muc de agent v2 sao luu tiep: dua len kho, khu trung lap, ma hoa.
+    - Log ghi vao <OutDir>\sql_backup.log. Ma thoat la 1 neu co CSDL loi.
+    -PrintOnly: chi in lenh se chay, khong can SQL Server.
 
     Chay tay tren PC co SQL Server.
 
@@ -29,7 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $stamp = if ($Now) { ([datetime]$Now).ToString('yyyyMMdd_HHmmss') } else { (Get-Date).ToString('yyyyMMdd_HHmmss') }
-$Database = @($Database | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # -File truyen "A,B" la 1 chuoi
+$Database = @($Database | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # -File truyen "A,B" thanh 1 chuoi
 $logFile = Join-Path $OutDir 'sql_backup.log'
 $plan = @{
     Full = @{ Sql = 'backup_full.sql'; Ext = 'bak'; Tag = 'FULL' }

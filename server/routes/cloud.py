@@ -1,5 +1,5 @@
-"""Cloud S3 (Object Lock), chi quan tri: cai dat, thu ket noi, tao bucket, day kho len / kiem tra / thu xoa, tai kho tu
-cloud ve (dung lai kho khi mat server)."""
+"""Cloud S3 (Object Lock), chi danh cho quan tri: cai dat, thu ket noi, tao bucket, day kho len, kiem tra, thu xoa, va
+tai kho tu cloud ve de dung lai khi mat server."""
 from flask import Blueprint, current_app, g, jsonify
 
 from server import cloud

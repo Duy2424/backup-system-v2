@@ -1,19 +1,19 @@
 <#
 .SYNOPSIS
-    Cap / thu hoi chung chi cho mTLS cua kho - dung openssl (co san trong Git for Windows).
+    Cap va thu hoi chung chi mTLS cua kho bang openssl (co san trong Git for Windows).
 
 .DESCRIPTION
     Mot CA noi bo ky tat ca:
-      -InitCA                 tao certs\ca.key + certs\ca.crt (10 nam) - lam mot lan
+      -InitCA                 tao certs\ca.key va certs\ca.crt (10 nam), chi lam mot lan
       -Server -San "IP:100.x.y.z,DNS:pc-kho"
-                              chung chi cho Caddy (certs\server.crt/.key, 825 ngay). SAN = IP Tailscale cua PC
-      -Client <ten-may>       chung chi cho mot may agent/laptop (certs\clients\<ten>.crt/.key, 825 ngay)
-                              -> chep 3 file <ten>.crt, <ten>.key, ca.crt sang may do
+                              chung chi cho Caddy (certs\server.crt/.key, 825 ngay), SAN la IP Tailscale cua PC
+      -Client <ten-may>       chung chi cho mot may agent/laptop (certs\clients\<ten>.crt/.key, 825 ngay),
+                              chep 3 file <ten>.crt, <ten>.key, ca.crt sang may do
       -Revoke <ten-may>       thu hoi: chuyen chung chi vao certs\revoked\, bo khoi danh sach cho phep
-    Sau moi lenh, file clients.caddy (allow-list cua Caddy) duoc sinh lai tu certs\clients\*.crt.
-    Caddy doc allow-list luc khoi dong -> sau khi them/thu hoi: khoi dong lai Caddy (hoac caddy reload).
+    Sau moi lenh, clients.caddy (danh sach may Caddy cho vao) duoc sinh lai tu certs\clients\*.crt.
+    Caddy chi doc danh sach nay luc khoi dong, nen them hay thu hoi xong phai khoi dong lai Caddy (hoac caddy reload).
 
-    -PrintOnly: chi in cac lenh openssl (khong can openssl) - dung cho test.
+    -PrintOnly: chi in cac lenh openssl, may khong can co openssl.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\kho\make_certs.ps1 -InitCA
@@ -28,8 +28,8 @@ param(
     [string]$San = 'IP:127.0.0.1,DNS:localhost',
     [string]$Client = '',
     [string]$Revoke = '',
-    [string]$CaddyDir = '',          # thu muc chua Caddyfile + clients.caddy (mac dinh: thu muc script)
-    [string]$OutDir = '',            # thu muc chung chi (mac dinh: <CaddyDir>\certs)
+    [string]$CaddyDir = '',          # noi de Caddyfile va clients.caddy, mac dinh la thu muc script
+    [string]$OutDir = '',            # noi de chung chi, mac dinh la <CaddyDir>\certs
     [int]$Days = 825,
     [switch]$Force,
     [switch]$PrintOnly
@@ -66,7 +66,7 @@ function Write-Text([string]$path, [string]$text) {
 function New-Dir([string]$p) { if (-not $PrintOnly) { New-Item -ItemType Directory -Force -Path $p | Out-Null } }
 
 function Sign-Cert([string]$name, [string]$keyPath, [string]$crtPath, [string]$ext) {
-    # khoa EC P-256 + CSR, roi CA ky kem extension (SAN / clientAuth / serverAuth)
+    # tao khoa EC P-256 va CSR, roi CA ky kem extension (SAN, clientAuth hoac serverAuth)
     $csr = Join-Path $OutDir "$name.csr"
     $extFile = Join-Path $OutDir "$name.ext.cnf"
     Write-Text $extFile $ext

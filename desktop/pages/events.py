@@ -1,11 +1,11 @@
-"""Canh bao & su kien: sao luu xong / loi, bat thuong, RPO doi mau, cloud... xac nhan Binh thuong / Su co."""
+"""Canh bao va su kien: sao luu xong hay loi, bat thuong, RPO doi mau, cloud... Xac nhan Binh thuong / Su co tai day."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QSplitter, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout
 
 from desktop import fmt
 from desktop.pages.base import Page
-from desktop.widgets import (Card, EmptyState, Pill, Table, button, clear_layout, hline, kv_grid, label, pill_cell,
-                             scroll)
+from desktop.widgets import (Card, EmptyState, ListDetail, Pill, Table, button, clear_layout, hline, kv_grid, label,
+                             pill_cell)
 
 
 class EventsPage(Page):
@@ -28,8 +28,6 @@ class EventsPage(Page):
         self.count = label("", "subtle")
         bar.addWidget(self.count)
         self.lay.addLayout(bar)
-        split = QSplitter()
-        split.setChildrenCollapsible(False)
         c = Card(None).set_flush()
         self.table = Table(["Thời gian", "Mức", "Loại", "Nội dung", "Xác nhận"], stretch=3, optional=(2,), min_stretch=200)
         self.table.itemSelectionChanged.connect(self._detail)
@@ -37,23 +35,15 @@ class EventsPage(Page):
         self.empty = EmptyState("bell", "Không có sự kiện nào")
         self.empty.hide()
         c.add(self.empty)
-        split.addWidget(c)
-        self.detail = QFrame()
-        self.detail.setObjectName("card")
-        self.detail.setMinimumWidth(340)
-        self.detail.setMaximumWidth(460)
-        self.dl = QVBoxLayout(self.detail)
-        self.dl.setContentsMargins(18, 16, 18, 16)
-        split.addWidget(scroll(self.detail))
-        split.setStretchFactor(0, 1)
-        split.setSizes([880, 400])
+        split = ListDetail(c)
+        self.detail, self.dl = split.card, split.body
         self.lay.addWidget(split, 1)
         self._detail()
 
     def open_with(self, select=None, **_):
         self._want = select
         if select is not None:
-            self.only_open.setChecked(False)  # su kien da xac nhan cung phai hien de chon duoc
+            self.only_open.setChecked(False)  # su kien da xac nhan cung phai hien thi moi chon duoc
 
     def refresh(self):
         params = {"limit": 200}
@@ -74,7 +64,9 @@ class EventsPage(Page):
         self.table.fill(rows)
         self.count.setText(f"{d.get('alerts_open') or 0} cảnh báo chưa xác nhận")
         self.table.setVisible(bool(rows))
-        self.empty.setVisible(not rows)
+        self.empty.hide()
+        if not rows:
+            self.empty.show_for(filtered=self.only_open.isChecked())
         self.select_wanted(self.table)
         self._detail()
 

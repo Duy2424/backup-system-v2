@@ -1,7 +1,7 @@
 """
-Ghi nhan / khoi phuc cau hinh Windows: card mang, tuong lua, Defender, route, hosts, SMB share, portproxy.
+Chup va khoi phuc cau hinh Windows: card mang, tuong lua, Defender, route, hosts, SMB share, portproxy.
 
-Ghi nhan bang mot tien trinh PowerShell, xuat JSON UTF-8. Khoi phuc bang netsh, dau vao duoc kiem tra chong chen lenh.
+Chup bang mot tien trinh PowerShell xuat JSON UTF-8. Khoi phuc bang netsh, dau vao deu qua buoc chan chen lenh.
 """
 import json
 import logging
@@ -11,13 +11,12 @@ from agent import network_advanced, router_win
 from agent.winexec import IS_WINDOWS, run_cmd, run_ps, safe_arg
 
 log = logging.getLogger("agent.system")
-HOSTS_PATH = r"C:\Windows\System32\drivers\etc\hosts"
 
 NETWORK_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "portproxy", "defender",
                       "router", "wifi", "proxy"]
 
 
-# --- ghi nhan
+# --- chup cau hinh
 
 _PS_CAPTURE = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -160,7 +159,7 @@ def prefix_to_mask(prefix):
 
 
 def detect_network_mode(ip):
-    """Heuristic theo dai IP cua lab VMware (giu tu v1)."""
+    """Doan che do mang theo dai IP cua lab VMware."""
     if not ip or ip.count(".") != 3:
         return "Unknown"
     if ip.startswith(("192.168.10.", "192.168.146.", "192.168.137.")):
@@ -188,7 +187,7 @@ def _adapters(raw, want_v4, want_v6):
                 "index": a.get("index"), "mode": detect_network_mode(v4["ip"])}
         if want_v4:
             item["ipv4"] = v4
-            # tuong thich code restore/compare cu doc IPv4 o cap goc
+            # Ghi them IPv4 o cap goc cho phan khoi phuc / so sanh van doc theo dinh dang cu
             item.update({k: v4[k] for k in ("ip", "prefix", "subnet_mask", "gateway", "dns", "dhcp")})
         if want_v6:
             item["ipv6"] = v6
@@ -231,7 +230,7 @@ def _read_hosts():
     if not IS_WINDOWS:
         return ""
     try:
-        with open(HOSTS_PATH, encoding="utf-8", errors="ignore") as f:
+        with open(network_advanced.HOSTS_PATH, encoding="utf-8", errors="ignore") as f:
             return f.read()
     except OSError as e:
         log.warning("Khong doc duoc hosts: %s", e)
@@ -239,8 +238,10 @@ def _read_hosts():
 
 
 def _firewall_rule(r):
-    """Rule tu PowerShell -> dang luu. Giu du pham vi (chuong trinh, dich vu, dia chi, profile, ICMP...) de ap lai
-    khong tao rule rong hon ban goc; 'fmt' danh dau ban chup co pham vi (ban cu khong co -> khong ap lai)."""
+    """Doi rule PowerShell tra ve sang dang luu.
+
+    Giu du pham vi (chuong trinh, dich vu, dia chi, profile, ICMP...) de luc ap lai khong ra rule rong hon ban goc.
+    'fmt' danh dau ban chup co pham vi, ban cu khong co thi khong ap lai."""
     def s(key, default=""):
         v = r.get(key)
         return default if v is None or v == "" else str(v)
@@ -253,12 +254,11 @@ def _firewall_rule(r):
 
 def capture_system_state(components=None, firewall_rule_limit=100):
     """
-    Ghi nhan cau hinh cho cac thanh phan duoc chon (None = tat ca).
-    Ket qua co cung cau truc voi ban cu, da loc theo thanh phan
-    (khoa nao khong co nghia la thanh phan do khong duoc backup).
+    Chup cau hinh cua cac thanh phan duoc chon, None la tat ca. Khoa nao khong co trong ket qua nghia la thanh phan do
+    khong duoc sao luu.
 
-    firewall_rule_limit: so TEN rule tuong lua toi da (lay tron nhom cung ten); None = tat ca. Khi so voi ban
-    sao luu de ap lai can tat ca, de khong xoa nham rule nam ngoai danh sach so sanh.
+    firewall_rule_limit la so ten rule tuong lua toi da, moi ten lay tron nhom, None la lay het. So voi ban sao luu de
+    ap lai thi phai lay het, khong thi xoa nham rule nam ngoai danh sach so sanh.
     """
     comps = [c for c in (components or NETWORK_COMPONENTS)]
     state = {"platform": platform.platform(), "hostname": platform.node(), "components": list(comps)}
@@ -300,12 +300,12 @@ def capture_system_state(components=None, firewall_rule_limit=100):
         na["port_proxy"] = network_advanced.parse_portproxy(data.get("portproxy_text") or "")
     if na:
         state["network_advanced"] = na
-    # router / wifi / proxy: 1 tien trinh PowerShell rieng, chi khi duoc chon
+    # router, wifi, proxy dung mot tien trinh PowerShell rieng, chi chay khi duoc chon
     state.update(router_win.capture(comps))
     return state
 
 
-# --- khoi phuc (lenh giu tu v1)
+# --- khoi phuc
 
 def restore_network_adapter(a):
     if not IS_WINDOWS:
@@ -396,8 +396,8 @@ def restore_defender_state(d):
 
 
 def _restore_network_advanced(na):
-    """Doc cau hinh dang co (cung dinh dang ban chup) de so voi ban sao luu: nhom rule tuong lua khong doi thi khong
-    xoa / tao lai; route, share, portproxy co tren may ma ban sao luu khong co thi go."""
+    """Doc cau hinh dang co, cung dinh dang ban chup, de so voi ban sao luu. Nhom rule tuong lua khong doi thi khong xoa
+    roi tao lai; route, share, portproxy ma ban sao luu khong co thi go."""
     comps = [c for c, key in (("route", "routing_table"), ("shares", "network_shares"), ("portproxy", "port_proxy"))
              if key in na]
     if na.get("firewall_rules"):
@@ -409,7 +409,7 @@ def _restore_network_advanced(na):
 
 
 def restore_system_state(state):
-    """Chi khoi phuc thanh phan CO trong ban backup."""
+    """Chi khoi phuc thanh phan co trong ban sao luu."""
     steps = []
     if "adapters" in state:
         steps += [(f"card {a.get('name')}", restore_network_adapter, a) for a in state["adapters"]]
@@ -429,7 +429,7 @@ def restore_system_state(state):
 
 
 def compare_system_state(backup_state, current_state):
-    """Danh sach khac biet (chuoi) giua luc backup va hien tai."""
+    """Danh sach khac biet (chuoi) giua luc sao luu va hien tai."""
     diffs = []
     cur = {a["name"]: a for a in current_state.get("adapters", [])}
     for b in backup_state.get("adapters", []):

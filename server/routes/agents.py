@@ -1,5 +1,5 @@
-"""May tram: danh sach, doi ten / khoa / go may, duyet thu muc va thong tin may qua kenh dieu khien, ma dang ky may
-moi va dia chi server ghi vao cau hinh may tram."""
+"""May tram: danh sach, doi ten, khoa, go may, duyet thu muc va xem thong tin may qua kenh dieu khien, ma dang ky may
+moi, dia chi server ghi vao cau hinh may tram."""
 import logging
 import re
 
@@ -90,7 +90,8 @@ def ui_agent_sysinfo(aid):
 
 
 def _agent_server_url():
-    """Dia chi server cho may tram (Tailscale/LAN, khong phai 127.0.0.1): (url, public_url, cac dia chi tim thay)."""
+    """Dia chi server cho may tram (Tailscale hoac LAN, khong phai 127.0.0.1). Tra ve (url, public_url, cac dia chi tim
+    thay)."""
     addrs = netinfo.server_addresses(request.host.rsplit(":", 1)[-1] if ":" in request.host else config.SERVER_PORT)
     public = database.get_setting("public_url") or None
     url = public or (request.host_url.rstrip("/") if not netinfo.is_loopback_url(request.host_url)
@@ -101,7 +102,7 @@ def _agent_server_url():
 @bp.get("/api/ui/enroll")
 @ui_auth()
 def ui_enroll_info():
-    """Dia chi server de them may moi. Ma dang ky tao rieng: POST /api/ui/enroll-tokens (khong con token tai khoan)."""
+    """Dia chi server de them may moi. Ma dang ky thi tao rieng qua POST /api/ui/enroll-tokens."""
     url, public, addrs = _agent_server_url()
     return jsonify({"server_url": url, "public_url": public, "addresses": addrs})
 
@@ -115,8 +116,10 @@ def ui_enroll_tokens():
 @bp.post("/api/ui/enroll-tokens")
 @ui_auth()
 def ui_enroll_token_create():
-    """Tao ma dang ky may cho tai khoan dang dang nhap. hours: hieu luc (1..720, mac dinh 24); uses: so may dung
-    duoc (1..1000, mac dinh 1); server_url: dia chi ghi vao cau hinh mau. Ma chi tra ve MOT lan."""
+    """Tao ma dang ky may cho tai khoan dang dang nhap. Ma chi tra ve mot lan.
+
+    hours la so gio hieu luc (1..720, mac dinh 24), uses la so may dung duoc (1..1000, mac dinh 1), server_url la dia
+    chi ghi vao cau hinh mau."""
     d = _json_obj()
     hours = _int(d.get("hours"), 24, 1, database.ENROLL_MAX_HOURS)
     uses = _int(d.get("uses"), 1, 1, database.ENROLL_MAX_USES)

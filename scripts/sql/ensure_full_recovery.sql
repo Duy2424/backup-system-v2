@@ -1,4 +1,4 @@
--- Kiem tra / dat recovery model FULL (can de sao luu LOG va khoi phuc ve tung thoi diem).
+-- Dat recovery model FULL neu CSDL chua dat. Thieu no thi khong sao luu LOG va khoi phuc ve tung thoi diem duoc.
 -- Bien sqlcmd: DB
 SET NOCOUNT ON;
 IF DB_ID(N'$(DB)') IS NULL

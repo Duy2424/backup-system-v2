@@ -1,4 +1,4 @@
-"""/api/ping de kiem tra server con song."""
+"""/api/ping de biet server con song."""
 from flask import Blueprint, jsonify
 
 from shared import config, database

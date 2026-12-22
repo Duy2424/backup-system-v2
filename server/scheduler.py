@@ -1,4 +1,5 @@
-"""Lich sao luu: moi 30 giay tao job cho lich den han (hourly / daily / weekly). Job truoc chua xong thi bo qua lan nay."""
+"""Lich sao luu: moi 30 giay tao job cho cac lich toi han (hourly, daily, weekly). Job truoc chua xong thi bo qua lan
+nay."""
 import json
 import logging
 import threading
@@ -9,7 +10,7 @@ from shared import database
 
 log = logging.getLogger("server.scheduler")
 TYPES = ("hourly", "daily", "weekly")
-JOB_TYPES = ("backup", "verify")  # verify = khoi phuc thu: agent khoi phuc vai file, so SHA-256
+JOB_TYPES = ("backup", "verify")  # verify la khoi phuc thu: agent khoi phuc vai file roi so SHA-256
 
 
 def _parse_hhmm(value):
@@ -38,7 +39,7 @@ def compute_next_run(schedule_type, interval_hours, time_of_day, day_of_week, fr
 
 def create_schedule(user_id, name, schedule_type, interval_hours, time_of_day, day_of_week,
                     backup_paths, components=None, job_type="backup", options=None, agent_id=None):
-    """agent_id: may chay lich nay (None = may nao cua tai khoan nhan truoc)."""
+    """agent_id la may chay lich nay, None thi may nao cua tai khoan nhan truoc cung duoc."""
     if job_type not in JOB_TYPES:
         raise ValueError(f"job_type khong hop le: {job_type}")
     nxt = compute_next_run(schedule_type, interval_hours, time_of_day, day_of_week).isoformat(timespec="seconds")
@@ -76,7 +77,7 @@ def toggle_schedule(sched_id):
         return None
     new = 0 if s["enabled"] else 1
     with database.get_db() as conn:
-        if new:  # bat lai -> tinh moc ke tiep tu bay gio, khong chay bu
+        if new:  # bat lai thi tinh moc ke tiep tu bay gio, khong chay bu
             nxt = compute_next_run(s["schedule_type"], s["interval_hours"], s["time_of_day"],
                                    s["day_of_week"]).isoformat(timespec="seconds")
             conn.execute("UPDATE schedules SET enabled=1, next_run=? WHERE id=?", (nxt, sched_id))
@@ -91,24 +92,20 @@ def delete_schedule(sched_id):
 
 
 def job_params(s):
-    def _load(v):
-        try:
-            return json.loads(v) if v else None
-        except ValueError:
-            return None
     if (s.get("job_type") or "backup") == "verify":
         return {"sample": 20, "schedule_id": s["id"]}
-    p = {"paths": _load(s.get("backup_paths")), "components": _load(s.get("components")),
+    p = {"paths": database.load_json(s.get("backup_paths")), "components": database.load_json(s.get("components")),
          "schedule_id": s["id"]}
-    opts = _load(s.get("options")) or {}  # sao luu file kieu sao chep: noi luu + che do
+    opts = database.load_json(s.get("options")) or {}  # kieu chep file: noi luu va che do
     if opts.get("dest"):
         p.update(dest=opts["dest"], copy_mode=opts.get("copy_mode") or "replace")
     return p
 
 
 def machine_problem(s):
-    """Lich gan voi 1 may: may da bi go -> "gone", dang bi khoa -> "locked", con lai None. Job cho may do khong ai
-    nhan: nam "Dang cho" mai va chan luon cac lan sau cua lich (lan truoc "chua xong")."""
+    """May cua lich da bi go thi tra "gone", dang bi khoa thi "locked", con lai None.
+
+    Job cho may nhu vay khong ai nhan, nam "Dang cho" mai va chan luon cac lan sau cua lich vi lan truoc chua xong."""
     if not s.get("agent_id"):
         return None
     a = database.get_agent(s["agent_id"])
@@ -118,8 +115,10 @@ def machine_problem(s):
 
 
 def _next_after_due(s, now):
-    """Lich "moi N gio": moc ke tiep tinh tu moc DA HEN (khong tu luc vong quet 30 giay chay toi) - neu khong moi lan
-    tre them toi 30 giay, lich moi gio troi ~6 phut/ngay. Server tat lau (qua nhieu moc) -> tinh lai tu bay gio."""
+    """Moc ke tiep cua lich "moi N gio", tinh tu moc da hen chu khong tu luc vong quet chay toi. Vong quet 30 giay mot
+    lan, neu tinh tu do thi moi lan tre them mot it, lich moi gio troi khoang 6 phut mot ngay.
+
+    Tra ve None neu khong phai lich theo gio, hoac server tat lau da qua nhieu moc; khi do tinh lai tu bay gio."""
     if (s.get("schedule_type") or "").lower() != "hourly" or not s.get("next_run"):
         return None
     try:
@@ -132,62 +131,85 @@ def _next_after_due(s, now):
     return due + step
 
 
-def _mark_run(s, now):
-    nxt = _next_after_due(s, now) or compute_next_run(s["schedule_type"], s["interval_hours"], s["time_of_day"],
-                                                      s["day_of_week"], frm=now)
+def _mark_run(s, now, nxt):
     with database.get_db() as conn:
         conn.execute("UPDATE schedules SET last_run=?, next_run=? WHERE id=?",
                      (now.isoformat(timespec="seconds"), nxt.isoformat(timespec="seconds"), s["id"]))
 
 
+def _turn_off(s, reason):
+    """Lich khong chay duoc nua: tat di va bao mot lan, dung thu lai moi 30 giay."""
+    with database.get_db() as conn:
+        conn.execute("UPDATE schedules SET enabled=0 WHERE id=?", (s["id"],))
+    database.add_event("agent", f"Đã tắt lịch '{s['name']}'", reason, "warn", s["user_id"])
+    log.warning("Tắt lịch '%s': %s", s["name"], reason)
+
+
+def _is_due(s, now):
+    """Toi gio chua. Moc da luu ma xa hon moc tinh tu bay gio qua 1 gio thi dong ho server tung chay truoc roi duoc
+    chinh lai: chay luon, khong thi lich im lang toi tan ngay do."""
+    try:
+        due = datetime.fromisoformat(s["next_run"]).replace(tzinfo=None)
+        return now >= due or due - timedelta(hours=1) > compute_next_run(s["schedule_type"], s["interval_hours"],
+                                                                         s["time_of_day"], s["day_of_week"], frm=now)
+    except (TypeError, ValueError, OverflowError):  # chua co moc hoac du lieu sai, de _run_due xet
+        return True
+
+
+def _run_due(s, now):
+    """Xu ly mot lich toi han. Tra ve True neu da tao job."""
+    problem = machine_problem(s)
+    if problem == "gone":  # vd lich duoc bat lai tu du lieu cu
+        _turn_off(s, "Máy của lịch này đã bị gỡ khỏi hệ thống - tạo lịch mới cho máy khác nếu vẫn cần.")
+        return False
+    try:  # tinh moc sau truoc khi tao job, khong tinh duoc ma van tao thi cu 30 giay lai them mot job
+        nxt = _next_after_due(s, now) or compute_next_run(s["schedule_type"], s["interval_hours"], s["time_of_day"],
+                                                          s["day_of_week"], frm=now)
+    except (TypeError, ValueError, OverflowError) as e:
+        _turn_off(s, f"Giờ chạy của lịch không hợp lệ ({e}) - tạo lại lịch này.")
+        return False
+    if problem == "locked":
+        log.info("Lịch '%s' đến hạn nhưng máy #%s đang bị khoá - bỏ qua lần này", s["name"], s["agent_id"])
+        _mark_run(s, now, nxt)
+        return False
+    # Xet moi job dang cho hoac dang chay cua tai khoan, vi nhieu may chay song song
+    busy = any((database.load_json(j.get("params")) or {}).get("schedule_id") == s["id"]
+               for j in database.list_active_jobs(s["user_id"]))
+    if busy:
+        log.info("Lịch '%s' đến hạn nhưng lần trước chưa xong - bỏ qua lần này", s["name"])
+    else:
+        jt = s.get("job_type") or "backup"
+        database.create_job(s["user_id"], jt, params=job_params(s), agent_id=s.get("agent_id"))
+        log.info("Tạo job %s theo lịch '%s' (user %s, máy %s)", jt, s["name"], s["user_id"],
+                 s.get("agent_id") or "bất kỳ")
+    _mark_run(s, now, nxt)
+    return not busy
+
+
 def check_due(now=None):
-    """Quet 1 luot. Tra ve so job da tao."""
+    """Quet mot luot. Tra ve so job da tao. Mot lich loi khong chan cac lich khac."""
     now = now or datetime.now()
     created = 0
     for s in list_schedules():
-        if not s.get("enabled"):
+        if not s.get("enabled") or not _is_due(s, now):
             continue
         try:
-            due = now >= datetime.fromisoformat(s["next_run"]).replace(tzinfo=None) if s.get("next_run") else True
-        except ValueError:
-            due = True
-        if not due:
-            continue
-        problem = machine_problem(s)
-        if problem == "gone":  # may da go (lich duoc bat lai tu du lieu cu...): tat lich, bao 1 lan
-            with database.get_db() as conn:
-                conn.execute("UPDATE schedules SET enabled=0 WHERE id=?", (s["id"],))
-            database.add_event("agent", f"Đã tắt lịch '{s['name']}'", "Máy của lịch này đã bị gỡ khỏi hệ thống - "
-                               "tạo lịch mới cho máy khác nếu vẫn cần.", "warn", s["user_id"])
-            log.warning("Lịch '%s': máy #%s đã bị gỡ - tắt lịch", s["name"], s["agent_id"])
-            continue
-        if problem == "locked":
-            log.info("Lịch '%s' đến hạn nhưng máy #%s đang bị khoá - bỏ qua lần này", s["name"], s["agent_id"])
-            _mark_run(s, now)
-            continue
-        # moi job dang cho/chay cua tai khoan (nhieu may chay song song), khong chi job dau tien
-        busy = any((json.loads(j.get("params") or "{}") or {}).get("schedule_id") == s["id"]
-                   for j in database.list_active_jobs(s["user_id"]))
-        if busy:
-            log.info("Lịch '%s' đến hạn nhưng lần trước chưa xong - bỏ qua lần này", s["name"])
-        else:
-            jt = s.get("job_type") or "backup"
-            database.create_job(s["user_id"], jt, params=job_params(s), agent_id=s.get("agent_id"))
-            created += 1
-            log.info("Tạo job %s theo lịch '%s' (user %s, máy %s)", jt, s["name"], s["user_id"],
-                     s.get("agent_id") or "bất kỳ")
-        _mark_run(s, now)
+            created += _run_due(s, now)
+        except Exception:  # noqa: BLE001
+            log.exception("Lỗi khi chạy lịch '%s'", s["name"])
     return created
 
 
 def fail_stale():
-    """Job 'running' ma may chay no mat lien lac qua lau -> that bai (tranh treo vinh vien, chan lich sau)."""
+    """Job 'running' ma may chay no mat lien lac qua lau thi danh dau that bai, de khong treo mai va chan lich sau."""
     ids = database.fail_stale_jobs()
     for jid in ids:
         log.warning("Job #%s: mất liên lạc với máy đang chạy - chuyển sang thất bại", jid)
         try:
             from server import notify
-            notify.job_finished(database.get_job(jid), host=None, user_id=database.get_job(jid)["user_id"])
+            job = database.get_job(jid)
+            notify.job_finished(job, host=database.agent_label(database.get_agent(job["claimed_by"])),
+                                user_id=job["user_id"])
         except Exception:  # noqa: BLE001
             log.exception("Không báo được job #%s", jid)
     return ids

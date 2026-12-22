@@ -1,7 +1,4 @@
-"""
-SQL Server (.bak) va Windows Registry (.reg) cho ban backup "toan bo".
-Giu logic v1; them: kiem tra ten CSDL, dung -EncodedCommand cho PowerShell, logging.
-"""
+"""SQL Server (.bak) va Windows Registry (.reg) cho ban sao luu toan bo."""
 import logging
 import os
 import re
@@ -10,7 +7,7 @@ from shared import config
 from agent.winexec import IS_WINDOWS, run_cmd, run_ps, safe_arg
 
 log = logging.getLogger("agent.sql")
-_DB_NAME = re.compile(r"^[\w\- ]{1,128}$")
+_DB_NAME = re.compile(r"[\w\- ]{1,128}\Z")
 
 
 def _db_ok(name):
@@ -21,7 +18,8 @@ def _db_ok(name):
 
 
 def _sql_str(s):
-    """Gia tri dat trong chuoi SQL N'...': chan ky tu chen lenh, nhan doi dau nhay (thu muc cua tai khoan O'Brien)."""
+    """Gia tri dat trong chuoi SQL N'...'. Chan ky tu chen lenh va nhan doi dau nhay, vd thu muc cua tai khoan
+    O'Brien."""
     return safe_arg(s).replace("'", "''")
 
 
@@ -46,7 +44,7 @@ def list_sql_databases():
 
 
 def backup_sql_database(db_name, out_dir):
-    """BACKUP DATABASE ... WITH CHECKSUM ra out_dir/<db>.bak. Tra ve duong dan hoac None."""
+    """BACKUP DATABASE ... WITH CHECKSUM ra out_dir/<db>.bak. Tra ve duong dan, None neu loi."""
     if not IS_WINDOWS or not _db_ok(db_name):
         return None
     os.makedirs(out_dir, exist_ok=True)

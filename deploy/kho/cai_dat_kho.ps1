@@ -1,23 +1,23 @@
 <#
 .SYNOPSIS
-    Cai API kho v2 thanh dich vu nen tren PC + cam xoa file kho bang NTFS.
+    Cai API kho v2 thanh dich vu nen tren PC va cam xoa file kho bang quyen NTFS.
 
 .DESCRIPTION
-    Hai lop chong xoa:
+    Kho chong xoa o hai lop:
       1. API khong co lenh xoa (kho/app.py).
       2. Windows khong cho tai khoan chay kho xoa file: icacls deny (DE,DC) tren packs\, snapshots\, keys\ va file config.
-         Tai khoan do la NT AUTHORITY\LOCAL SERVICE (co san, quyen thap, khong can mat khau) - chi duoc them file.
-         Don kho (prune) chay bang tai khoan quan tri khac nen van xoa duoc khi can.
-    Dich vu nen: Scheduled Task \BackupSystem\BackupKho chay luc khoi dong, tu khoi dong lai khi loi (khong can NSSM).
+         Tai khoan do la NT AUTHORITY\LOCAL SERVICE, co san trong Windows, quyen thap, khong can mat khau, chi them
+         duoc file. Don kho (prune) chay bang tai khoan quan tri nen van xoa duoc khi can.
+    Dich vu nen la Scheduled Task \BackupSystem\BackupKho, chay luc khoi dong va tu chay lai khi loi, khong can NSSM.
     Co nssm.exe thi them -UseNssm de cai thanh Windows Service that.
-    Tuy chon -CaddyExe <duong dan caddy.exe>: cai them task \BackupSystem\BackupKhoCaddy (mTLS, cong 8443).
+    Them -CaddyExe <duong dan caddy.exe> neu muon cai luon task \BackupSystem\BackupKhoCaddy (mTLS, cong 8443).
 
-    Bao mat: tai khoan dich vu chay ma Python tu thu muc chuong trinh -> script KHOA quyen thu muc do (chi SYSTEM +
-    Administrators sua duoc; Users + tai khoan dich vu chi doc ma nguon - KHONG doc duoc CSDL / instance\ cua server) va
-    kiem tra Python goc (deploy\common\khoa_thu_muc.ps1). Kho phai nam NGOAI thu muc chuong trinh.
+    Tai khoan dich vu chay ma Python tu thu muc chuong trinh, nen script khoa quyen thu muc do: chi SYSTEM va
+    Administrators sua duoc. Users va tai khoan dich vu chi doc ma nguon, khong doc duoc CSDL hay instance\ cua server.
+    Python goc cung duoc kiem tra (deploy\common\khoa_thu_muc.ps1). Kho phai nam ngoai thu muc chuong trinh.
 
-    -PrintOnly : chi in lenh (khong can quyen admin) - dung cho test.
-    -Uninstall : go task/dich vu (khong dong vao du lieu kho, khong bo icacls).
+    -PrintOnly: chi in lenh, khong can quyen Administrator.
+    -Uninstall: go task hoac dich vu, khong dong vao du lieu kho va khong bo icacls.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\kho\cai_dat_kho.ps1 -KhoDir D:\kho-v2
@@ -63,7 +63,7 @@ if (-not $PrintOnly) {
     if (-not $isAdmin) { throw 'Can PowerShell quyen Administrator (icacls + Scheduled Task).' }
 }
 
-# SID cua tai khoan (dung cho icacls de khong phu thuoc ngon ngu Windows): LOCAL SERVICE = S-1-5-19
+# icacls dung SID thay cho ten tai khoan de khong phu thuoc ngon ngu cua Windows. LOCAL SERVICE la S-1-5-19.
 try { $sid = (New-Object Security.Principal.NTAccount($Account)).Translate([Security.Principal.SecurityIdentifier]).Value }
 catch { $sid = 'S-1-5-19' }
 
@@ -88,23 +88,23 @@ foreach ($d in '', 'packs', 'snapshots', 'keys', 'tmp', 'logs') {
 
 # --- 2. quyen NTFS: chi duoc them
 Say "== 2. NTFS: $Account ($sid) duoc ghi them, KHONG duoc xoa trong packs\ snapshots\ keys\ va config"
-# doc + tao file/thu muc moi tren ca kho
+# ca kho: doc, tao file va thu muc moi
 Run 'icacls.exe' @($KhoDir, '/grant', "*${sid}:(OI)(CI)(RX,W)")
-# tmp\ va logs\: duoc xoa (file tam sau khi doi ten, xoay log)
+# rieng tmp\ va logs\ duoc xoa, vi con phai don file tam va xoay log
 Run 'icacls.exe' @((Join-Path $KhoDir 'tmp'), '/grant', "*${sid}:(OI)(CI)(M)")
 Run 'icacls.exe' @((Join-Path $KhoDir 'logs'), '/grant', "*${sid}:(OI)(CI)(M)")
-# cam xoa: DE = delete, DC = delete child. Deny thang grant.
+# cam xoa: DE la delete, DC la delete child, deny thang grant
 foreach ($d in 'packs', 'snapshots', 'keys') {
     Run 'icacls.exe' @((Join-Path $KhoDir $d), '/deny', "*${sid}:(OI)(CI)(DE,DC)")
 }
-# file ngay trong thu muc goc (config) khong xoa duoc; khong xoa duoc cac thu muc con cua goc
+# o thu muc goc, khong xoa duoc file nam ngay trong do (config) va cac thu muc con
 Run 'icacls.exe' @($KhoDir, '/deny', "*${sid}:(OI)(NP)(IO)(DE)")
 Run 'icacls.exe' @($KhoDir, '/deny', "*${sid}:(DC)")
-# tai khoan dich vu can doc ma nguon + .venv de chay python - CHI phan ma nguon: khoa ca thu muc chuong trinh (khong
-# ai ngoai SYSTEM / Administrators sua duoc ma; tai khoan dich vu khong doc duoc CSDL / instance\ cua server)
+# Tai khoan dich vu can doc ma nguon va .venv de chay python, chi vay thoi. Khoa ca thu muc chuong trinh de ngoai SYSTEM
+# va Administrators khong ai sua duoc ma, va tai khoan dich vu khong doc duoc CSDL hay instance\ cua server.
 Lock-InstallDir -Dir $RepoDir -ServiceSids @($sid) -KhoDirs @($KhoDir) -PrintOnly:$PrintOnly
 
-# --- 3. dich vu nen (Python: duong dan tuyet doi da kiem tra, khong tim theo PATH luc chay)
+# --- 3. dich vu nen, goi Python bang duong dan tuyet doi da kiem tra chu khong tim theo PATH
 $PythonExe = Get-ServicePython -PythonExe $PythonExe -InstallDir $RepoDir -Account $Account -PrintOnly:$PrintOnly
 $khoArgs = "-B -m kho --kho `"$KhoDir`" --host 127.0.0.1 --port $Port"
 if ($UseNssm) {
@@ -133,7 +133,7 @@ if ($UseNssm) {
     }
 }
 
-# --- 4. Caddy (mTLS) - tuy chon
+# --- 4. Caddy (mTLS), khong bat buoc
 if ($CaddyExe) {
     Say "== 4. Caddy mTLS: task $taskPath${TaskName}Caddy chay '$CaddyExe run --config Caddyfile' trong $here"
     foreach ($f in 'certs\server.crt', 'certs\server.key', 'certs\ca.crt') {
@@ -142,7 +142,7 @@ if ($CaddyExe) {
     if ($PrintOnly) {
         Say "TASK $taskPath${TaskName}Caddy [AtStartup] ${Account}: $CaddyExe run --config Caddyfile  (cwd $here)"
     } else {
-        # doc deploy\kho + certs\: da cap o Lock-InstallDir (certs\ chi admin + tai khoan dich vu, ca.key chi admin)
+        # quyen doc deploy\kho va certs\ da cap trong Lock-InstallDir, o day chi con logs\
         New-Item -ItemType Directory -Force -Path (Join-Path $here 'logs') | Out-Null
         & icacls.exe (Join-Path $here 'logs') /grant "*${sid}:(OI)(CI)(M)" | Out-Null
         $action = New-ScheduledTaskAction -Execute $CaddyExe -Argument 'run --config Caddyfile' -WorkingDirectory $here

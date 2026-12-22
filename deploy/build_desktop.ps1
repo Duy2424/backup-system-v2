@@ -1,14 +1,17 @@
 <#
 .SYNOPSIS
-    Dong goi app quan tri (BackupConsole.exe) va tuy chon agent (BackupAgent.exe) bang PyInstaller.
+    Dong goi app quan tri (BackupConsole.exe) bang PyInstaller, them -Agent de dong goi ca agent (BackupAgent.exe).
 
 .DESCRIPTION
-    Ket qua: dist\BackupConsole\BackupConsole.exe  (chep ca thu muc sang may quan tri, khong can cai Python)
-             dist\BackupAgent\BackupAgent.exe      (-Agent; chep CA thu muc sang may tram - gom ca deploy\agent va
-                 deploy\common (thu vien khoa quyen thu muc) - roi chay trong thu muc do (Administrator):
-                 deploy\agent\cai_dat_agent.ps1 -Exe .\BackupAgent.exe -ServerUrl <dia chi server> -Token <ma dang ky>)
+    App quan tri nam o dist\BackupConsole\BackupConsole.exe. Chep ca thu muc BackupConsole sang may quan tri la chay
+    duoc, may do khong can cai Python.
+
+    Agent nam o dist\BackupAgent\BackupAgent.exe. Thu muc nay co san deploy\agent va deploy\common (thu vien khoa quyen
+    thu muc), nen chep nguyen ca thu muc sang may tram, mo PowerShell quyen Administrator trong do roi chay:
+      deploy\agent\cai_dat_agent.ps1 -Exe .\BackupAgent.exe -ServerUrl <dia chi server> -Token <ma dang ky>
+
     Can PyInstaller trong .venv:  .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-    -PrintOnly: chi in lenh (khong build) - dung cho test.
+    -PrintOnly: chi in lenh, khong dong goi.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\build_desktop.ps1 -Agent
 #>
@@ -43,7 +46,7 @@ if ($Agent) {
     }
 }
 
-# ban dong goi agent tu du: script cai dich vu + thu vien khoa quyen (cai_dat_agent.ps1 nap ..\common\khoa_thu_muc.ps1)
+# phai chep kem ca common, vi cai_dat_agent.ps1 nap ..\common\khoa_thu_muc.ps1
 $agentScripts = @('agent', 'common')
 
 if ($PrintOnly) {
@@ -55,7 +58,7 @@ if ($PrintOnly) {
 & $PythonExe -c "import PyInstaller" 2>$null
 if ($LASTEXITCODE) { throw "Chua co PyInstaller: $PythonExe -m pip install -r requirements-dev.txt" }
 
-# icon .ico ve tu icon cua app (Qt ghi duoc ICO)
+# file .ico duoc ve tu icon cua app, Qt ghi duoc dinh dang nay
 New-Item -ItemType Directory -Force $build | Out-Null
 $env:QT_QPA_PLATFORM = 'offscreen'
 & $PythonExe -c "import sys; sys.path.insert(0, r'$root'); from PySide6.QtWidgets import QApplication; app = QApplication([]); from desktop import icons; assert icons.app_icon().pixmap(256, 256).save(r'$ico', 'ICO')"
@@ -68,7 +71,7 @@ foreach ($j in $jobs) {
     if ($LASTEXITCODE) { throw "PyInstaller loi khi dong goi $($j.Name)" }
 }
 if ($Agent) {
-    # cau hinh mau canh exe (BASE_DIR cua ban dong goi = thu muc chua exe)
+    # dat file cau hinh mau canh exe, vi BASE_DIR cua ban dong goi la thu muc chua exe
     $cfgDir = Join-Path $dist 'BackupAgent\agent'
     New-Item -ItemType Directory -Force $cfgDir | Out-Null
     if (-not (Test-Path (Join-Path $cfgDir 'agent_config.txt'))) {
