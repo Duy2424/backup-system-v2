@@ -17,6 +17,8 @@ ENV/
 # Backup system runtime data
 backup_system.db
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 storage/
