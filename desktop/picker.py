@@ -10,13 +10,13 @@ import re
 
 from PySide6.QtCore import QEvent, QRect, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut, QTextLayout, QTextOption
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu,
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate,
                                QStyleOptionViewItem, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from desktop import fmt, icons, tasks, theme
-from desktop.widgets import button, copy_text, fit_to_screen, hline, label, plain_tip, tool_button
+from desktop.widgets import Dialog, button, copy_text, fit_to_screen, hline, label, plain_tip, tool_button
 from shared.text import fold, natural
 
 VIEW_KEY = "picker/view"  # "icons" | "details" - nho cach xem lan truoc
@@ -350,7 +350,7 @@ class SearchEdit(QLineEdit):
 
 
 # --- hop chon
-class RemoteFolderDialog(QDialog):
+class RemoteFolderDialog(Dialog):
     def __init__(self, parent, api, agent_id, agent_name, title="Chọn thư mục", initial="", allow_files=False,
                  pick=True):
         """pick=False: chi xem (trang May tram) - khong co gi de "Chọn", nhan dup vao file khong dong hop."""

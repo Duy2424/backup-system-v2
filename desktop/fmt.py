@@ -1,7 +1,7 @@
 """Dinh dang + nhan tieng Viet dung chung."""
 import errno
-import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 COMPONENTS = {
     "files": ("Thư mục dữ liệu", "File trong các thư mục bạn chọn", "data"),
@@ -66,7 +66,7 @@ def _num(n, digits=0):
 def _ok(n):
     """So hien duoc: so huu han, khong phai true/false. Ban ghi cu / agent loi co the gui chuoi, vo cuc - hien "–"
     thay vi lam hong ca trang."""
-    return isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+    return isinstance(n, (int, float)) and not isinstance(n, bool) and -1e300 < n < 1e300  # nan: so sanh nao cung sai
 
 
 def fmt_int(n):
@@ -87,30 +87,44 @@ def fmt_bytes(n):
 
 
 def parse_iso(iso):
+    """-> datetime gio dia phuong; None neu khong co, sai dang, hoac Windows khong doi duoc (truoc 1970, sau nam 3000)."""
     if not iso:
         return None
     try:
         d = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-    except ValueError:
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone()
+    except (ValueError, OSError, OverflowError):
         return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc).astimezone()
 
 
 def fmt_date(iso):
     d = parse_iso(iso)
-    return d.astimezone().strftime("%d/%m/%Y %H:%M") if d else (iso or "–")
+    return d.strftime("%d/%m/%Y %H:%M") if d else (iso or "–")
 
 
 def fmt_time(iso):
     d = parse_iso(iso)
-    return d.astimezone().strftime("%H:%M:%S") if d else "–"
+    return d.strftime("%H:%M:%S") if d else "–"
+
+
+_skew = timedelta()  # gio server - gio may nay
+
+
+def sync_clock(http_date, sent):
+    """Nho do lech dong ho voi server: dau Date cua cau tra loi so voi `sent` (luc gui yeu cau, gio may nay). Moi moc gio
+    tren man hinh la gio server: hai may lech gio thi ban sao luu vua xong tung hien "sau 3 phút"."""
+    global _skew
+    try:
+        _skew = parsedate_to_datetime(http_date) - sent + timedelta(seconds=1)  # Date bo phan le cua giay
+    except (TypeError, ValueError):
+        pass
 
 
 def fmt_relative(iso, now=None):
     d = parse_iso(iso)
     if not d:
         return "–"
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc) + _skew
     s = (now - d).total_seconds()
     future = s < 0
     a = abs(s)
@@ -122,13 +136,19 @@ def fmt_relative(iso, now=None):
         v = f"{min(23, round(a / 3600))} giờ"
     else:
         # theo NGAY tren lich, khong lam tron 24 gio: 20:00 thu Hai -> 03:30 thu Tu la "sau 2 ngày", khong phai "ngày mai"
-        days = abs((d.astimezone().date() - now.astimezone().date()).days)
+        days = abs((d.date() - now.astimezone().date()).days)
         if days >= 7:
             return fmt_date(iso)
         if days == 1:
-            return ("hôm qua, " if not future else "ngày mai, ") + d.astimezone().strftime("%H:%M")
+            return ("hôm qua, " if not future else "ngày mai, ") + d.strftime("%H:%M")
         v = f"{days} ngày"
     return f"{v} trước" if not future else f"sau {v}"
+
+
+def fmt_next(iso):
+    """Lan chay toi. Da toi gio ma server chua kip giao viec: "sắp chạy", khong phai "vừa xong" / "1 phút trước"."""
+    d = parse_iso(iso)
+    return "sắp chạy" if d and d <= datetime.now(timezone.utc) + _skew else fmt_relative(iso)
 
 
 def fmt_duration(sec):

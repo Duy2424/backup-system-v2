@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout, Q
 from desktop import fmt
 from desktop.pages.base import Page
 from desktop.widgets import (Banner, Card, EmptyState, Pill, Table, ask_text, boxed, button, confirm, label, progress,
-                             toast)
+                             set_ready, toast)
 
 OPS = {"sync": "Đẩy lên cloud", "verify": "Kiểm tra cloud", "restore": "Dựng lại kho từ cloud"}
 LOCK_HELP = {
@@ -155,6 +155,9 @@ class CloudPage(Page):
         self.lay.addWidget(hist)
         self.lay.addStretch(1)
         self._filled = False
+        # form con trong: luu luc nay la xoa cau hinh dang co tren server
+        self.form_btns = (self.b_test, self.b_create, self.b_save)
+        set_ready(self.form_btns, False, "Chưa tải xong cấu hình từ server")
 
     def refresh(self):
         self.load("state", lambda: self.api.get("/api/ui/cloud"), self._loaded)
@@ -178,8 +181,9 @@ class CloudPage(Page):
             hh, mm = (s.get("time") or "02:30").split(":")
             self.time.setTime(QTime(int(hh), int(mm)))
             self._filled = True
+            set_ready(self.form_btns, True)
         self.sk.setPlaceholderText("•••••••• (đã lưu - để trống nếu không đổi)" if s.get("has_secret") else "Secret key")
-        self.next_auto.setText(f"Lần tới: {fmt.fmt_date(d['next_auto'])} ({fmt.fmt_relative(d['next_auto'])})"
+        self.next_auto.setText(f"Lần tới: {fmt.fmt_date(d['next_auto'])} ({fmt.fmt_next(d['next_auto'])})"
                                if d.get("next_auto") else "Đang tắt")
         last = d.get("last_sync")
         if not d.get("configured"):

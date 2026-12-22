@@ -1,7 +1,8 @@
 """Giao dien nhu nguoi dung thay: cua so nho, giao dien toi, mat mang, tai khoan moi, phim Enter, hop thoai."""
 import errno
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import pytest
 
@@ -395,6 +396,28 @@ def test_times_read_like_a_calendar():
     assert [fmt.fmt_duration(s) for s in (0, 59.6, 3600, 90000, 172800)] == \
         ["0 giây", "1 phút", "1 giờ", "1 ngày 1 giờ", "2 ngày"]
     assert [fmt.fmt_hours(h) for h in (0.5, 24, 5.3, 53)] == ["30 phút", "24 giờ", "5,3 giờ", "2,2 ngày"]
+
+
+def test_relative_times_follow_the_server_clock(env, win, monkeypatch):  # noqa: F811
+    """May mo app cham hon server 5 phut: ban sao luu vua xong tung hien "sau 5 phút"."""
+    now = datetime.now(timezone.utc)
+    server = now + timedelta(minutes=5)
+    monkeypatch.setattr(fmt, "_skew", timedelta())
+    assert fmt.fmt_relative(server.isoformat()) == "sau 5 phút"
+    for date in (format_datetime(server, usegmt=True), None, "rác"):  # khong co / sai dang: giu do lech da biet
+        fmt.sync_clock(date, now)
+        assert fmt.fmt_relative(server.isoformat()) == "vừa xong"
+        assert fmt.fmt_relative((server - timedelta(minutes=10)).isoformat()) == "10 phút trước"
+    win.api.get("/api/ui/session")  # moi cau tra loi cua server that dat lai do lech
+    assert timedelta(0) <= fmt._skew < timedelta(seconds=5)
+
+
+def test_next_run_is_never_shown_as_already_done():
+    """Toi gio ma server chua kip giao viec (vai chuc giay): "Lần tới" tung hien "vừa xong" / "2 phút trước"."""
+    now = datetime.now(timezone.utc) + fmt._skew
+    for sec, want in ((-120, "sắp chạy"), (-1, "sắp chạy"), (20, "trong giây lát"), (300, "sau 5 phút")):
+        assert fmt.fmt_next((now + timedelta(seconds=sec)).isoformat()) == want
+    assert fmt.fmt_next(None) == "–"
 
 
 def test_file_errors_are_in_vietnamese():

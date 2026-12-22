@@ -168,7 +168,7 @@ class OverviewPage(Page):
                                  ("OK" if okc else "Lỗi") if lst else None, "ok" if okc else "err")
         else:
             ns = d.get("next_schedule")
-            self.t_cloud.set(fmt.fmt_relative(ns["next_run"]) if ns else "–", ns["name"] if ns else "Chưa có lịch bật")
+            self.t_cloud.set(fmt.fmt_next(ns["next_run"]) if ns else "–", ns["name"] if ns else "Chưa có lịch bật")
 
         machines = v2.get("machines") or []
         by_id = {a["id"]: a for a in agents}
@@ -200,7 +200,7 @@ class OverviewPage(Page):
             f"<b>{escape(ns['name'])}</b><br>{escape(fmt.schedule_text(ns))} · "
             f"{escape(ns.get('agent_name') or 'máy bất kỳ')}<br>"
             f"<span style='color:{theme.color('ink-2')}'>Lần tới: {fmt.fmt_date(ns['next_run'])} "
-            f"({fmt.fmt_relative(ns['next_run'])})</span>" if ns else "Chưa có lịch tự động nào đang bật.")
+            f"({fmt.fmt_next(ns['next_run'])})</span>" if ns else "Chưa có lịch tự động nào đang bật.")
 
         ev_rows = []
         for e in d.get("events") or []:

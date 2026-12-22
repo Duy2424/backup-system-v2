@@ -5,13 +5,13 @@ router MikroTik (SSH, sao luu .rsc/.backup, xem / so sanh cau hinh, khoi phuc).
 import json
 import os
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
                                QLineEdit, QPlainTextEdit, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
 from desktop import fmt
 from desktop.pages.base import FormDialog, Page
-from desktop.widgets import (Card, EmptyState, Table, button, choose, confirm, fill_combo, first_online, fit_to_screen,
-                             label, toast)
+from desktop.widgets import (Card, Dialog, EmptyState, Table, button, choose, confirm, fill_combo, first_online,
+                             fit_to_screen, label, toast)
 
 SOURCE = {"capture": "Chụp từ máy", "manual": "Nhập tay", "import": "Nhập file"}
 
@@ -26,7 +26,7 @@ def _save(path, data):
 
 
 def text_dialog(parent, title, text, save_name=None):
-    dlg = QDialog(parent)
+    dlg = Dialog(parent)
     dlg.setWindowTitle(title)
     fit_to_screen(dlg, 900, 640)
     v = QVBoxLayout(dlg)

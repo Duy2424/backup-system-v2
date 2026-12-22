@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QSpinBox
 from desktop import fmt
 from desktop.pages.base import Page
 from desktop.widgets import (Card, EmptyState, Pill, StatTile, Table, boxed, button, clear_layout, disk_kind, fill_combo,
-                             kv_grid, label, plain_tip, progress, set_progress)
+                             kv_grid, label, plain_tip, progress, set_progress, set_ready)
 
 
 def ttl_note(seconds):
@@ -103,10 +103,7 @@ class KhoPage(Page):
                    + [(f"{a['name']} · {(a.get('engine') or '?').upper()} · "
                        f"{'trực tuyến' if a.get('online') else 'ngoại tuyến'}", a["id"]) for a in agents],
                    agents[0]["id"] if agents and not self.agent.count() else ...)
-        for b in (self.b_verify, self.b_check, self.b_full):
-            if b.property("_label") is None:  # nut dang gui thi set_busy giu
-                b.setEnabled(bool(agents))
-                b.setToolTip("" if agents else "Chưa có máy trạm nào để chạy")
+        set_ready((self.b_verify, self.b_check, self.b_full), bool(agents), "Chưa có máy trạm nào để chạy")
 
         self.t_state.setToolTip("")  # truoc day kho tot lai ma re chuot van hien loi cu
         if not k:

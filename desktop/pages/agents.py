@@ -3,13 +3,12 @@ May tram: danh sach + chi tiet tung may (RPO rieng, quyen admin, engine), them m
 cau hinh dan vao agent), thong tin he thong va duyet thu muc qua kenh dieu khien, doi ten / khoa / go may.
 """
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget
 
 from desktop import fmt, tasks, theme
 from desktop.pages.base import Page
 from desktop.picker import RemoteFolderDialog
-from desktop.widgets import (Card, EmptyState, ListDetail, Table, agent_pill, agent_pill_cell, ask_text, boxed,
+from desktop.widgets import (Card, Dialog, EmptyState, ListDetail, Table, agent_pill, agent_pill_cell, ask_text, boxed,
                              button, clear_layout, confirm, copy_text, disk_kind, fit_to_screen, hline, kv_grid,
                              label, pill_cell, progress, rpo_pill, rpo_pill_cell, scroll, set_busy, toast)
 
@@ -23,10 +22,11 @@ def install_cmd(url, code):
     return f"powershell -ExecutionPolicy Bypass -File deploy\\agent\\cai_dat_agent.ps1 -ServerUrl {url} -Token {code}"
 
 
-class AddMachineDialog(QDialog):
+class AddMachineDialog(Dialog):
     def __init__(self, parent, api, known_ids):
         super().__init__(parent)
-        self.api, self.known = api, set(known_ids)
+        self.api = api
+        self.known = set(known_ids) or None  # None: chua co may nao, hoac mo khi danh sach may chua tai xong
         self.info = None
         self.created = None   # ket qua POST /api/ui/enroll-tokens: ma chi hien 1 lan, khong lay lai duoc tu server
         self._seen_new = set()
@@ -74,6 +74,7 @@ class AddMachineDialog(QDialog):
         v.addWidget(self.addr_note)
         if api.is_admin:
             self.save_addr = button("Lưu làm địa chỉ mặc định cho mọi máy", "check", on_click=self._save_public)
+            self.save_addr.setEnabled(False)  # o dia chi con trong: luu luc nay la xoa dia chi mac dinh
             v.addWidget(self.save_addr, 0, Qt.AlignLeft)
 
         v.addWidget(label("Mã đăng ký", "h3"))
@@ -150,6 +151,8 @@ class AddMachineDialog(QDialog):
 
         tasks.run(lambda: api.get("/api/ui/enroll"), self._loaded, lambda e: self.live.setText(f"✗ {e}"), owner=self)
         self._load_codes()
+        if self.known is None:
+            self._check_new()
         self._watch = QTimer(self, timeout=self._check_new, interval=3000)
         self._watch.start()
 
@@ -179,12 +182,15 @@ class AddMachineDialog(QDialog):
             note = getattr(self, "_notes", {}).get(url, "")
             warn = " - KHÔNG dùng được từ máy khác!" if url.split("//", 1)[-1].startswith(("127.", "localhost")) else ""
             self.addr_note.setText((note or "") + warn)
+        if self.api.is_admin:
+            self.save_addr.setEnabled(bool(url))
         for b in self.copy_btns:
             b.setEnabled(bool(self.created))
         if not self.created:
             self.cfg.setPlainText("")
             self.cmd.setText("")
             return
+        url = url or self.created.get("server_url") or ""  # o dia chi trong (tai loi / vua xoa): dia chi server da chon
         lines = (self.created.get("config_text") or "").splitlines()
         self.cfg.setPlainText("\n".join(f"SERVER_URL={url}" if ln.startswith("SERVER_URL=") else ln
                                         for ln in lines) + "\n")
@@ -252,7 +258,10 @@ class AddMachineDialog(QDialog):
 
     def _check_new(self):
         def ok(d):
-            new = [a for a in d.get("agents") or [] if a["id"] not in self.known]
+            agents = d.get("agents") or []
+            if self.known is None:  # lan tra loi dau la moc: chi may xuat hien SAU do moi la may moi
+                self.known = {a["id"] for a in agents}
+            new = [a for a in agents if a["id"] not in self.known]
             if new:
                 self.live.setText("✓ Máy mới đã kết nối: " + ", ".join(a["name"] for a in new))
                 self.live.setObjectName("okText")
@@ -268,7 +277,7 @@ class AddMachineDialog(QDialog):
         super().done(r)
 
 
-class SysinfoDialog(QDialog):
+class SysinfoDialog(Dialog):
     def __init__(self, parent, api, agent):
         super().__init__(parent)
         self.setWindowTitle(f"Thông tin hệ thống - {agent['name']}")
@@ -276,10 +285,11 @@ class SysinfoDialog(QDialog):
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(20, 18, 20, 16)
         self.v.addWidget(label(agent["name"], "h1"))
-        self.state = label("Đang hỏi máy trạm (tối đa 20 giây)…", "muted")
+        self.state = label("Đang hỏi máy trạm (tối đa 20 giây)…", "muted", wrap=True)
         self.v.addWidget(self.state)
         self.body = QVBoxLayout()
-        self.v.addLayout(self.body, 1)
+        self.v.addLayout(self.body)
+        self.v.addStretch(1)  # luc cho / bao loi chua co gi trong body: ten may va thong bao van nam tren cung
         foot = QHBoxLayout()
         foot.addStretch(1)
         close = button("Đóng", on_click=self.accept)
@@ -316,7 +326,6 @@ class SysinfoDialog(QDialog):
             row.addWidget(progress(used, disk_kind(used)), 1)
             row.addWidget(label(f"còn {fmt.fmt_bytes(free)} / {fmt.fmt_bytes(total)}", "muted"))
             self.body.addWidget(boxed(row))
-        self.body.addStretch(1)
 
 
 class AgentsPage(Page):

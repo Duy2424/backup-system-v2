@@ -1,9 +1,11 @@
 """Deeper pressure on the server + app: requests that race each other (double submit, remove a machine mid-job),
 clients that vanish in the middle of a long-poll / control call, agents that report junk, hostile names reaching the
 admin app, and a big history behind every screen. Same rules as the rest of tests/stress: temp dirs + 127.0.0.1 only."""
+import collections
 import concurrent.futures as cf
 import json
 import os
+import random
 import sys
 import threading
 import time
@@ -14,6 +16,7 @@ import requests
 
 from shared import database
 from tests.agent_helpers import enroll, make_code
+from tests.stress._util import spoil
 
 
 def _login(url):
@@ -331,7 +334,194 @@ def test_app_survives_junk_reports_and_hostile_names(env, rng, qt):
         _close(w)
 
 
+# --- a machine that answers the admin's questions with junk
+
+def test_app_survives_junk_answers_from_a_machine(env, rng, qt):
+    """Folder picker, backup browser and system info show what a machine answers over the control channel. A buggy, newer
+    or hijacked agent may answer anything: the dialogs must show what makes sense, never crash or wait forever."""
+    from desktop.browse import BrowseDialog
+    from desktop.pages.agents import SysinfoDialog
+    from desktop.picker import RemoteFolderDialog
+    _app, errors = qt
+    uid = env.admin["id"]
+    h, aid = enroll(env.url, env.admin, "pc-01")
+    entry = {"name": "Bao cao", "path": "D:\\Bao cao", "mtime": "2026-12-01T10:00:00+07:00"}
+    valid = {
+        "fs.quick": {"quick_picks": [{"name": "Desktop", "path": "C:\\Users\\a\\Desktop", "icon": "desktop"},
+                                     {"name": "D:\\", "path": "D:\\", "icon": "drive"}]},
+        "fs.list": {"current": "D:\\", "parent": "", "folders": [dict(entry, is_drive=False)] * 2,
+                    "files": [dict(entry, size=1500)] * 2, "more_files": 3},
+        "sysinfo": {"hostname": "pc-01", "os": "Windows 11", "machine": "AMD64", "cpu_count": 8, "uptime_seconds": 5000,
+                    "memory": {"total": 2 ** 34, "free": 2 ** 33, "load": 50}, "ips": ["192.168.1.5"],
+                    "disks": [{"drive": "C:\\", "total": 2 ** 38, "free": 2 ** 36}], "agent_version": "2.0",
+                    "python": "3.11.9", "engine": "v2", "elevated": True, "server_url": env.url, "v2_repo": "server",
+                    "time": "2026-12-22T10:00:00+0700"},
+        "v2.ls": {"path": "", "entries": [{"name": "Data", "path": "Data", "type": "dir", "size": 10, "files": 2,
+                                           "mtime": entry["mtime"], "source": "D:\\Data"},
+                                          {"name": "a.txt", "path": "a.txt", "type": "file", "size": 5, "mtime": None}],
+                  "total": 2, "offset": 0, "limit": 500, "files": 3, "size": 15}}
+    bid = database.create_backup_record(uid, "v2-" + "0" * 64, ["D:\\Data"], "selected")
+    database.update_backup(bid, status="completed", agent_id=aid, snapshot_summary='{"total_files": 3}')
+    seed, asked, stop, connected = rng.random(), collections.Counter(), threading.Event(), threading.Event()
+
+    def machine():
+        s = requests.Session()
+        s.headers.update(h)
+        while not stop.is_set():
+            c = s.get(f"{env.url}/api/agent/rpc", params={"wait": "1" if connected.is_set() else "0"}, timeout=20).json().get("call")
+            connected.set()
+            if c:
+                asked[c["method"]] += 1  # the n-th answer to each question is the same in every replay of the seed
+                junk = spoil(random.Random(f"{seed}/{c['method']}/{asked[c['method']]}"), valid[c["method"]])
+                s.post(f"{env.url}/api/agent/rpc/{c['id']}", data=json.dumps({"result": junk}),
+                       headers={"Content-Type": "application/json"}, timeout=20)
+    t = threading.Thread(target=machine)
+    t.start()
+    assert connected.wait(10)
+    w = _open(env)
+    try:
+        backup, agents = database.get_backup(bid), w.api.get("/api/ui/agents")["agents"]
+        for n in range(60):
+            for make, waiting in (
+                    (lambda: RemoteFolderDialog(w, w.api, aid, "pc-01", allow_files=n % 2 == 0),
+                     lambda d: d.stack.currentWidget() is d.msg and d.msg.text() == "Đang mở…"),
+                    (lambda: SysinfoDialog(w, w.api, agents[0]), lambda d: d.state.text().startswith("Đang hỏi")),
+                    (lambda: BrowseDialog(w, w.api, backup, agents), lambda d: "Đang mở" in d.tree.topLevelItem(0).text(0))):
+                d = make()
+                d.show()
+                done = _pump(5, lambda: not waiting(d))
+                _pump(0.02)
+                assert not errors, errors[0][-3000:]
+                assert done, f"{type(d).__name__} waits forever"
+                d.done(0)
+                d.deleteLater()
+        assert min(asked[m] for m in valid) >= 60, asked
+    finally:
+        stop.set()
+        _close(w)
+        t.join(10)
+
+
 # --- big history behind every screen
+
+def test_random_clicks_on_a_bad_connection(env, rng, qt, monkeypatch, tmp_path):
+    """Somebody clicks anything, in any order, while answers come late, as errors or not at all. Nothing may fail behind
+    the scenes or stay on "Đang…", and Save on a form nobody edited never changes what the server has."""
+    from PySide6.QtCore import QEvent, QEventLoop, QTimer
+    from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QLineEdit,
+                                   QTabWidget)
+    from desktop.api import ApiError
+    from desktop.widgets import Table
+    from server import cloud, netstore, notify, scheduler
+    _app, errors = qt
+
+    def refuse(*_a, **_k):
+        raise cloud.CloudError("offline test")
+    monkeypatch.setattr(notify, "telegram", refuse)
+    monkeypatch.setattr(cloud, "_client", refuse)
+    for name in ("getOpenFileName", "getSaveFileName"):
+        monkeypatch.setattr(QFileDialog, name, staticmethod(lambda *a, **k: ("", "")))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
+    uid, secret = env.admin["id"], env.app.config["SECRET_KEY"]
+    for i in range(3):
+        _h, aid = enroll(env.url, env.admin, f"MAY-{i}")
+        for n, status in enumerate(("completed", "failed", "running")):
+            bid = database.create_backup_record(uid, f"v2-{i * 3 + n:064x}", ["D:\\Data"], "selected")
+            database.update_backup(bid, status=status, agent_id=aid, host=f"MAY-{i}")
+            jid = database.create_job(uid, "backup", {"components": ["files"], "n": n}, agent_id=aid)
+            database.update_job(jid, status=status, backup_id=bid)
+        scheduler.create_schedule(uid, f"Lịch {i}", "daily", 24, "02:00", 0, ["D:\\Data"], ["files"], agent_id=aid)
+        rid = netstore.create_router(uid, {"name": f"R{i}", "host": f"192.168.88.{i + 1}", "port": 22, "username": "admin",
+                                           "password": "x"}, secret)
+        netstore.save_router_backup(uid, rid, {"rsc": "/ip dns\nset a=1", "info": {}})
+        netstore.save_profile(uid, f"Mạng {i}", STATE, "manual")
+        database.add_event("backup", f"Sao lưu {i}", "chi tiết", "err", uid)
+        database.create_user(f"nguoi-dung-{i}", "mat-khau-dai", "user")
+    cloud.save_settings({"bucket": "cong-ty", "access_key": "AK", "secret_key": "SK", "retention_days": 90, "workers": 7,
+                         "lock_mode": "GOVERNANCE", "time": "03:15", "enabled": True, "path_style": True}, secret)
+    for k, v in (("telegram_chat_id", "-100123"), ("telegram_enabled", "1"), ("telegram_notify_ok", "1"),
+                 ("public_url", "http://may-chu:5000")):
+        database.set_setting(k, v)
+    before = database.all_settings()
+
+    luck, calm = random.Random(rng.random()), threading.Event()
+    texts = ["", "x", "Máy kế toán", "192.168.1.9", str(tmp_path / "ra")]
+
+    def flaky(real, method, path, **k):
+        roll = 1 if calm.is_set() else luck.random()
+        if roll < 0.12:
+            raise ApiError(0, "Không kết nối được server", "network")
+        if roll < 0.24:
+            raise ApiError(luck.choice([404, 409, 500, 503]), "Server đang bận", "busy")
+        if roll < 0.4:
+            time.sleep(roll)
+        res = real(method, path, **k)
+        if roll > 0.94 and roll < 1 and method != "GET":
+            raise ApiError(0, "Server không trả lời kịp", "timeout")  # it was done, the answer got lost
+        return res
+
+    w = _open(env)
+    end, loop = time.monotonic() + 20, QEventLoop()
+
+    def click(root, forms=False):
+        """One random button; on the settings pages (forms=True) nothing that edits a value."""
+        found = [b for b in root.findChildren(QAbstractButton) if b.isVisible() and b.isEnabled() and b.window() is root.window()
+                 and not (forms and isinstance(b, QCheckBox))]
+        if found:
+            rng.choice(found).click()
+
+    def in_dialog(dlg):
+        for e in dlg.findChildren(QLineEdit):
+            if (rng.random() < 0.3 and not e.isReadOnly() and e.echoMode() == QLineEdit.Normal
+                    and not isinstance(e.parent(), QComboBox)):  # that one is the default server address
+                e.setText(rng.choice(texts))
+        if rng.random() < 0.2:
+            return dlg.reject()
+        click(dlg)
+
+    def on_page():
+        if rng.random() < 0.25:
+            w.navigate(rng.choice([k for k in w.page_cls if k != "overview"] + ["cloud", "settings"]))
+        page = w.stack.currentWidget()
+        for t in page.findChildren(QTabWidget):
+            t.setCurrentIndex(rng.randrange(t.count()))
+        for t in page.findChildren(Table):
+            if t.rowCount() and rng.random() < 0.5:
+                t.selectRow(rng.randrange(t.rowCount()))
+        click(page, page.key in ("cloud", "settings"))
+
+    def tick():
+        dlg = QApplication.activeModalWidget()
+        if errors or time.monotonic() > end:  # enough: close what is open, then leave
+            calm.set()
+            if dlg is None:
+                return loop.quit()
+            QTimer.singleShot(20, tick)
+            return dlg.reject()
+        QTimer.singleShot(rng.choice([0, 1, 5, 20, 100]), tick)  # first: the click may open a dialog and wait for it
+        in_dialog(dlg) if dlg else on_page()
+    try:
+        real = w.api.request
+        monkeypatch.setattr(w.api, "request", lambda method, path, **k: flaky(real, method, path, **k))
+        QTimer.singleShot(0, tick)
+        loop.exec()
+        assert not errors, errors[0][-3000:]
+        for key in w.page_cls:
+            w.navigate(key)
+            page = w.pages[key]
+            page.refresh()
+            assert _pump(10, lambda: not page._inflight), key
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not w.findChildren(QDialog), "closed dialogs stay in memory"
+        assert _pump(10, lambda: not [b for b in w.findChildren(QAbstractButton) if b.property("_label") is not None])
+        assert not errors, errors[0][-3000:]
+        after = database.all_settings()
+        assert {k: after.get(k) for k in before} == before
+        assert w.pages["schedules"].table.rowCount() == len(scheduler.list_schedules(uid))
+        assert w.pages["cloud"].b_save.isEnabled() and w.pages["settings"].b_tg.isEnabled()
+    finally:
+        _close(w)
+
 
 def _seed_history(env, rng, n_agents=300, n_jobs=20_000, n_backups=20_000, n_events=20_000):
     uid = env.admin["id"]

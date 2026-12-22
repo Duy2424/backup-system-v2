@@ -175,6 +175,14 @@ def set_busy(btn, on, text="Đang xử lý…"):
         btn.setEnabled(True)
 
 
+def set_ready(btns, on, why=""):
+    """Bat / tat nut theo du lieu vua tai; why: goi y khi re chuot vao nut dang tat. Nut dang gui thi set_busy giu."""
+    for b in btns:
+        if b.property("_label") is None:
+            b.setEnabled(on)
+            b.setToolTip("" if on else why)
+
+
 # --- nhan trang thai (luon kem chu, khong chi mau)
 class Pill(QLabel):
     def __init__(self, text="", kind=""):
@@ -414,7 +422,7 @@ class EmptyState(QWidget):
 def progress(value=0, kind=None):
     p = QProgressBar()
     p.setRange(0, 100)
-    p.setValue(int(value or 0))
+    set_progress(p, value)
     p.setTextVisible(False)
     p.setFixedHeight(8)
     if kind:
@@ -423,7 +431,7 @@ def progress(value=0, kind=None):
 
 
 def set_progress(bar, value, kind=None):
-    bar.setValue(int(value or 0))
+    bar.setValue(int(max(0, min(value or 0, 100))))
     if (bar.property("kind") or "") != (kind or ""):
         bar.setProperty("kind", kind or "")
         theme.repolish(bar)
@@ -950,6 +958,15 @@ def toast(message, kind="ok", timeout=None, host=None):
 
 
 # --- hop thoai
+class Dialog(QDialog):
+    """Hop thoai dong lai la huy han. Qt giu moi hop da dong (ca danh sach trong no) toi khi cua so cha dong: mo hop chon
+    thu muc 40 lan ton them gan 200 MB."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.finished.connect(self.deleteLater)  # xoa sau khi noi goi exec() doc xong ket qua
+
+
 def _msgbox(parent, title, icon):
     """Hop thong bao hien CHU THUAN: QMessageBox mac dinh doan HTML va tu mo lien ket ra trinh duyet - ten may
     "<a href='...'>Bam de cap nhat</a>" do agent khai tung thanh lien ket bam duoc trong hop "Go may?"."""
@@ -980,6 +997,7 @@ def confirm(parent, title, message, items=None, confirm_label="Đồng ý", dang
     yes = box.addButton(confirm_label, QMessageBox.AcceptRole)
     no = box.addButton(cancel_label, QMessageBox.RejectRole)
     yes.setProperty("kind", "danger-solid" if danger else "primary")
+    theme.repolish(yes)  # addButton da ve nut theo kieu thuong: khong ve lai thi nut nguy hiem khong do
     box.setDefaultButton(no if danger else yes)
     box.exec()
     return box.clickedButton() is yes
@@ -1007,7 +1025,7 @@ def error(parent, title, e):
 
 
 def ask_text(parent, title, prompt, value="", placeholder=""):
-    dlg = QDialog(parent)
+    dlg = Dialog(parent)
     dlg.setWindowTitle(title)
     lay = QVBoxLayout(dlg)
     lay.setContentsMargins(20, 18, 20, 16)
@@ -1028,6 +1046,8 @@ def ask_text(parent, title, prompt, value="", placeholder=""):
 
 
 def copy_text(text, what="Đã chép"):
+    if not text:  # vd token chua tai xong: dung bao "Đã chép" va xoa mat thu dang co trong bo nho tam
+        return toast("Chưa có gì để chép", "err")
     QGuiApplication.clipboard().setText(text)
     toast(what, "ok", 2500)
 

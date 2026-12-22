@@ -263,8 +263,9 @@ chọn" một lần, nếu thật sự đổi. Bản sao lưu tải 500 bản m�
 Bộ test áp lực `tests\stress` (`.\tasks.ps1 stress`) dồn tranh chấp thật lên kho, server và agent: nhiều máy sao
 lưu song song vào cùng kho, dọn kho (prune) trong lúc khôi phục, kiểm tra toàn vẹn trong lúc sao lưu đang ghi, đẩy
 cloud giữa hai lần liệt kê, fuzz mọi API của server và của kho bằng dữ liệu ngẫu nhiên / sai kiểu, làm hỏng ngẫu nhiên
-từng file trong kho (phải bị phát hiện, không bao giờ âm thầm khôi phục sai). Mỗi lần chạy dùng seed ngẫu nhiên và in
-ra; chạy lại đúng lần đó bằng `.\tasks.ps1 stress -Seed <seed>`.
+từng file trong kho (phải bị phát hiện, không bao giờ âm thầm khôi phục sai), bấm ngẫu nhiên mọi nút của app quản trị
+trong lúc server lỗi, chậm hoặc mất câu trả lời. Mỗi lần chạy dùng seed ngẫu nhiên và in ra; chạy lại đúng lần đó bằng
+`.\tasks.ps1 stress -Seed <seed>`.
 
 ## Chạy thử nhanh trên một máy
 

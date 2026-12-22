@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, 
 from desktop import fmt, theme
 from desktop.pages.base import FormDialog, Page
 from desktop.widgets import (Card, Pill, Table, button, clear_layout, confirm, copy_text, disk_kind, kv_grid, label,
-                             progress, scroll, set_progress, toast)
+                             progress, scroll, set_progress, set_ready, toast)
 
 
 class UserDialog(FormDialog):
@@ -62,6 +62,9 @@ class SettingsPage(Page):
         tabs.addTab(scroll(self._server_tab()), "Server")
         tabs.addTab(scroll(self._look_tab()), "Giao diện")
         self.lay.addWidget(tabs, 1)
+        # form con trong: luu luc nay la xoa cau hinh dang co tren server
+        self.save_btns = (self.b_tg, self.b_pub) if self.api.is_admin else ()
+        set_ready(self.save_btns, False, "Chưa tải xong cấu hình từ server")
 
     # --- tai khoan
     def _account_tab(self):
@@ -318,6 +321,7 @@ class SettingsPage(Page):
                 self.public.setCurrentText(enroll.get("public_url") or cur or "")
                 self.addr_list.setText("Địa chỉ server phát hiện được:\n" + "\n".join(
                     f"• {c['url']}  - {c.get('note') or c.get('kind')}" for c in cands))
+            set_ready(self.save_btns, True)
 
         admin = self.api.is_admin
 

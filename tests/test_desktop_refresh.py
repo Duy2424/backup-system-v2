@@ -136,3 +136,44 @@ def test_job_memory_does_not_grow_forever(env, win):  # noqa: F811
     for i in range(0, 3000, 10):
         win._detect_changes({"jobs": [{"id": i + k, "status": "completed", "params": json.dumps({})} for k in range(10)]})
     assert len(win._job_states) <= 200
+
+
+def test_settings_forms_cannot_be_saved_before_they_are_loaded(env, win, monkeypatch):  # noqa: F811
+    """Cau hinh S3 / Telegram / dia chi server tai loi (hoac mang cham, chua tai xong) thi form con trong. Bam Lưu luc do
+    tung xoa sach cau hinh dang co tren server, tat lich day cloud va tat canh bao."""
+    from desktop.api import ApiError
+    from desktop.pages import cloud as cloud_page
+    from server import cloud
+    cloud.save_settings({"bucket": "cong-ty", "access_key": "AK", "secret_key": "SK", "enabled": True,
+                         "retention_days": 90}, env.app.config["SECRET_KEY"])
+    for k, v in (("telegram_chat_id", "-100123"), ("telegram_enabled", "1"), ("public_url", "http://may-chu:5000")):
+        database.set_setting(k, v)
+    before, real, down, asked = database.all_settings(), win.api.get, [True], []
+
+    def flaky(path, *a, **k):
+        if down and path in ("/api/ui/cloud", "/api/ui/settings/telegram"):
+            asked.append(path)
+            raise ApiError(503, "Server đang bận", "busy")
+        return real(path, *a, **k)
+    monkeypatch.setattr(win.api, "get", flaky)
+    monkeypatch.setattr(cloud_page, "confirm", lambda *_a, **_k: True)
+    for key, names in (("cloud", ("b_save", "b_create")), ("settings", ("b_tg", "b_pub"))):
+        asked.clear()
+        win.navigate(key)
+        page = win.pages[key]
+        assert _until(lambda: asked and not page._inflight)
+        for n in names:
+            getattr(page, n).click()
+        _until(lambda: False, 0.5)
+        assert database.all_settings() == before, key
+    down.clear()
+    for key, names in (("cloud", ("b_save",)), ("settings", ("b_tg", "b_pub"))):  # tai duoc roi: luu lai dung nhu cu
+        win.navigate(key)
+        page = win.pages[key]
+        for n in names:
+            b = getattr(page, n)
+            assert _until(b.isEnabled)
+            b.click()
+            assert not b.isEnabled() and _until(b.isEnabled)
+    after = database.all_settings()
+    assert {k: after.get(k) for k in before} == before

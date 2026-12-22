@@ -1,14 +1,22 @@
 """Khung chung cua moi man hinh (tieu de, tu lam moi khi dang hien, goi API nen khong chong cheo) va cua hop thoai
 nhap lieu."""
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from desktop import tasks
-from desktop.widgets import PageHeader, button, scroll, set_busy, toast
+from desktop.widgets import Dialog, PageHeader, button, scroll, set_busy, toast
 
 
-class FormDialog(QDialog):
+class FormDialog(Dialog):
     """Hop thoai nhap lieu: server nhan xong moi dong; loi thi bao va giu nguyen nhung gi da nhap."""
+    sending = False
+
+    def reject(self):
+        """Huỷ, Esc, nut X. Yeu cau da gui di thi dong hop khong rut lai duoc: dong luc do la tuong da huy trong khi may
+        tram van khoi phuc."""
+        if self.sending:
+            return toast("Đã gửi yêu cầu, đang chờ server trả lời", "info")
+        super().reject()
 
     def add_foot(self, lay, *actions, default=None):
         """Hang nut cuoi: Huỷ, roi cac nut hanh dong. Enter bam nut `default` (khong ghi: nut cuoi)."""
@@ -23,14 +31,19 @@ class FormDialog(QDialog):
     def submit(self, btn, fn, keep=None, busy_text="Đang xử lý…"):
         """Goi API nen, khoa nut trong luc cho. keep: ten truong cua ket qua can giu cho noi mo hop thoai - thanh thuoc
         tinh cung ten (vd "job" -> self.job)."""
+        if self.sending:  # hop co 2 nut gui (Chạy thử / Khôi phục): moi luc mot yeu cau
+            return
+        self.sending = True
         set_busy(btn, True, busy_text)
 
         def ok(res):
+            self.sending = False
             if keep:
                 setattr(self, keep, res.get(keep))
             self.accept()
 
         def err(e):
+            self.sending = False
             set_busy(btn, False)
             toast(str(e), "err")
         tasks.run(fn, ok, err, owner=self)

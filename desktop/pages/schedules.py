@@ -212,7 +212,7 @@ class SchedulesPage(Page):
                 machine = x.get("agent_name") or (f"Máy đã gỡ (#{x['agent_id']})" if x.get("agent_id") else "Máy bất kỳ")
                 rows.append((x["id"], [x["name"], machine, what, fmt.schedule_text(x),
                                        (detail, "\n".join(x.get("paths") or [])),
-                                       (fmt.fmt_relative(x.get("next_run")), fmt.fmt_date(x.get("next_run"))) if x.get("enabled") else "–",
+                                       (fmt.fmt_next(x.get("next_run")), fmt.fmt_date(x.get("next_run"))) if x.get("enabled") else "–",
                                        fmt.fmt_relative(x.get("last_run")) if x.get("last_run") else "Chưa chạy",
                                        Pill("Đang bật", "ok") if x.get("enabled") else Pill("Đã tắt", "")]))
             self.table.fill(rows)
@@ -235,7 +235,7 @@ class SchedulesPage(Page):
     def create(self):
         dlg = ScheduleDialog(self, self.api, self.agents)
         if dlg.exec() and dlg.schedule:
-            toast(f"Đã tạo lịch “{dlg.schedule['name']}” - lần tới {fmt.fmt_relative(dlg.schedule.get('next_run'))}")
+            toast(f"Đã tạo lịch “{dlg.schedule['name']}” - lần tới {fmt.fmt_next(dlg.schedule.get('next_run'))}")
             self.refresh()
 
     def run_now(self):

@@ -7,19 +7,20 @@ from html import escape
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QComboBox, QDialog, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTreeWidget,
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout)
 
 from desktop import fmt, icons, tasks, theme
+from desktop.pages.base import FormDialog
 from desktop.picker import SearchEdit, pick_remote
-from desktop.widgets import Banner, button, confirm, fit_to_screen, label, plain_tip, set_busy, toast, tool_button
+from desktop.widgets import Banner, button, confirm, fit_to_screen, label, plain_tip, toast, tool_button
 
 PAGE = 300
 BROWSE_TIMEOUT = 130  # server cho agent toi 120 giay (lan dau mo ban lon); cho them chut cho duong mang
 LAST_TARGET = "browse/last_target"
 
 
-class BrowseDialog(QDialog):
+class BrowseDialog(FormDialog):
     def __init__(self, parent, api, b, agents):
         super().__init__(parent)
         self.api, self.b = api, b
@@ -99,6 +100,7 @@ class BrowseDialog(QDialog):
             self.agent.setCurrentIndex(i)
         self.target = QLineEdit(self.st.value(LAST_TARGET, "") or "")
         self.target.setPlaceholderText("vd D:\\TaiVe")
+        self.accepted.connect(lambda: self.st.setValue(LAST_TARGET, self.target.text().strip()))
         self.target.returnPressed.connect(lambda: self.ok.click())
         dest.addWidget(label("Tải về máy", "muted"), 0, 0)
         dest.addWidget(self.agent, 0, 1, 1, 2)
@@ -148,7 +150,7 @@ class BrowseDialog(QDialog):
             return
         new = d.get("entries") or []
         self.rows = self.rows + new if append else list(new)
-        self.total = d.get("total", len(self.rows))
+        self.total = d.get("total") or len(self.rows)
         self.reader = d.get("agent_name") or ""
         self._render(new if append else None)
 
@@ -173,6 +175,7 @@ class BrowseDialog(QDialog):
         self.tree.blockSignals(False)
         self.by_path = {}
         self.status.setText("")
+        self.more_btn.hide()
         self.all_btn.setEnabled(False)
         self._sync()
 
@@ -323,14 +326,4 @@ class BrowseDialog(QDialog):
                        shown, "Tải về", detail=detail):
             return
         body = {"include": items, "target_dir": target, "agent_id": a["id"]}
-        set_busy(self.ok, True, "Đang gửi…")
-
-        def ok(d):
-            self.st.setValue(LAST_TARGET, target)
-            self.job = d["job"]
-            self.accept()
-
-        def err(e):
-            set_busy(self.ok, False)
-            toast(str(e), "err")
-        tasks.run(lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), ok, err, owner=self)
+        self.submit(self.ok, lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), "job", "Đang gửi…")

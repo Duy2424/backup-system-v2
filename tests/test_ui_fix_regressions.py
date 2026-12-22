@@ -2,9 +2,12 @@
 ten may do agent khai thanh HTML / lien ket bam duoc, so lieu rac hien "0,0x" / "None", thong bao chong kin cua so,
 bang day cot trang thai ra ngoai / cat tieu de, hop thoai cao hon man hinh laptop, banner do ma tieu de xanh,
 lich cua may da go van tao job, dang ky voi du lieu sai kieu, than yeu cau khong lo."""
+import gc
 import os
+import threading
 import time
 import uuid
+import weakref
 
 import pytest
 import requests
@@ -12,13 +15,19 @@ import requests
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QThreadPool, QTimer, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QThreadPool, QTimer, Qt  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QWidget  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QWidget  # noqa: E402
 
-from desktop import fmt, theme  # noqa: E402
-from desktop.widgets import (Banner, Table, Toast, _msgbox, _plain_labels, fit_to_screen, label,  # noqa: E402
-                             pill_cell, plain_tip, toast)
+from desktop import fmt, tasks, theme  # noqa: E402
+from desktop.api import ApiError  # noqa: E402
+from desktop.browse import BrowseDialog  # noqa: E402
+from desktop.pages.agents import AddMachineDialog, SysinfoDialog  # noqa: E402
+from desktop.pages.backups import RestoreDialog  # noqa: E402
+from desktop.picker import RemoteFolderDialog  # noqa: E402
+from desktop.widgets import (Banner, Table, Toast, _msgbox, _plain_labels, ask_text, confirm, fit_to_screen,  # noqa: E402
+                             label, pill_cell, plain_tip, toast)
 from shared import database  # noqa: E402
 from tests.agent_helpers import enroll, make_code  # noqa: E402
 
@@ -70,6 +79,13 @@ def test_labels_and_message_boxes_show_agent_names_as_text(qapp):
 
 
 # --- so lieu rac
+
+@pytest.mark.parametrize("iso", ["1969-12-31T00:00:00+00:00", "1601-01-01T00:00:00Z", "0001-01-01T00:00:00+07:00",
+                                 "3500-01-01T00:00:00+07:00", "9999-12-31T23:59:59-12:00", "2026-02-30T00:00:00", "x", 5])
+def test_dates_windows_cannot_convert_do_not_break_the_screens(iso):
+    """Ngay sua cua file la do may khac gui: truoc 1970 hoac sau nam 3000 thi Windows bao loi khi doi gio."""
+    assert fmt.fmt_date(iso) == iso and fmt.fmt_time(iso) == "–" and fmt.fmt_relative(iso) == "–"
+
 
 @pytest.mark.parametrize("junk", ["abc", float("inf"), float("-inf"), float("nan"), None, True, [1], {"a": 1}])
 def test_number_formats_show_dash_for_junk(junk):
@@ -195,6 +211,182 @@ def test_banner_title_colour_follows_its_kind(qapp):
     finally:
         qapp.setStyleSheet(old_sheet)
         qapp.setPalette(old_pal)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+@pytest.mark.parametrize("danger, colour", [(True, "badge"), (False, "primary")])
+def test_confirm_button_is_painted_in_its_colour(qapp, mode, danger, colour):
+    """Nut "Gỡ máy" / "Khôi phục" cua hop xac nhan tung trang nhu nut Huy: thuoc tinh dat sau khi Qt da ve kieu."""
+    old_sheet, old_pal, seen = qapp.styleSheet(), qapp.palette(), {}
+
+    def look():
+        box = QApplication.activeModalWidget()
+        for b in box.buttons():
+            im = b.grab().toImage()
+            seen[b.text()] = im.pixelColor(im.width() // 2, 4).name()
+        box.reject()
+    try:
+        theme.apply(qapp, mode)
+        QTimer.singleShot(100, look)
+        assert confirm(None, "Gỡ máy", "Gỡ máy khỏi hệ thống?", ["Khoá bị thu hồi"], "Gỡ máy", danger=danger) is False
+        assert seen == {"Gỡ máy": theme.color(colour), "Huỷ": theme.color("surface")}
+    finally:
+        theme.apply(qapp, "light")
+        qapp.setStyleSheet(old_sheet)
+        qapp.setPalette(old_pal)
+
+
+def test_enroll_config_keeps_the_server_address_when_the_address_box_is_empty(qapp):
+    """Lan tai dia chi dau bi loi (server ban) roi tao ma thanh cong: cau hinh tung ra "SERVER_URL=" rong -> agent khong
+    biet noi vao dau."""
+    class Api:
+        is_admin = True
+
+        def get(self, *_a, **_k):
+            raise ApiError(503, "Server đang bận", "busy")
+
+        def post(self, _path, body):
+            assert not body["server_url"]
+            return {"code": "MA-1", "server_url": "http://may-chu:5000", "token": {"id": 1, "max_uses": 1},
+                    "config_text": "SERVER_URL=http://may-chu:5000\nENROLL_CODE=MA-1\n"}
+    d = AddMachineDialog(None, Api(), [])
+    try:
+        assert _until(lambda: "✗" in d.live.text())
+        d.gen_btn.click()
+        assert _until(lambda: d.created)
+        for _ in range(2):  # lan sau: nguoi dung go dia chi khac roi xoa trong o
+            assert "SERVER_URL=http://may-chu:5000" in d.cfg.toPlainText() and "-ServerUrl http://may-chu:5000 " in d.cmd.text()
+            assert not d.save_addr.isEnabled()  # luu o trong = xoa dia chi mac dinh cua moi may
+            d.addr.setEditText("http://khac:5000")
+            assert "SERVER_URL=http://khac:5000" in d.cfg.toPlainText() and d.save_addr.isEnabled()
+            d.addr.setEditText("")
+    finally:
+        d.done(0)
+        d.deleteLater()
+
+
+def test_add_machine_does_not_call_old_machines_new(qapp):
+    """Mo "Thêm máy" khi danh sach may chua tai xong (hoac tai loi): tung bao moi may cu la "Máy mới đã kết nối"."""
+    answers = [ApiError(503, "bận", "busy"), ["CU-1", "CU-2"], ["CU-1", "CU-2"], ["CU-1", "CU-2", "MOI"]]
+    asked = []
+
+    class Api:
+        is_admin = False
+
+        def get(self, path, **_k):
+            if path != "/api/ui/agents":
+                return {}
+            asked.append(path)
+            a = answers[min(len(asked), len(answers)) - 1]
+            if isinstance(a, Exception):
+                raise a
+            return {"agents": [{"id": n, "name": n} for n in a]}
+    d = AddMachineDialog(None, Api(), [])
+    d._watch.stop()  # nhip 3 giay: goi tay cho nhanh
+    try:
+        for n in range(1, 4):
+            assert _until(lambda: len(asked) == n and not QThreadPool.globalInstance().activeThreadCount())
+            _spin(qapp)
+            assert "Máy mới" not in d.live.text()
+            d._check_new()
+        assert _until(lambda: "Máy mới đã kết nối: MOI" in d.live.text())
+    finally:
+        d.done(0)
+        d.deleteLater()
+
+
+class _Junk:
+    """Vat de theo doi: con ai giu no khong."""
+
+
+def test_background_calls_and_closed_dialogs_leave_nothing_in_memory(qapp):
+    """App mo nhieu ngay, tu hoi server vai giay mot lan: moi lan goi tung de lai ham nhan ket qua va moi thu no cam; moi
+    hop thoai da dong nam lai toi khi tat app (mo hop chon thu muc 40 lan = 187 MB)."""
+    class Api:
+        is_admin = True
+
+        def get(self, path, *_a, **_k):
+            if "fs/list" in path:
+                return {"current": "D:\\", "parent": "", "folders": [{"name": "a", "path": "D:\\a"}] * 30, "files": []}
+            return {}
+    held, done = [], []
+    for ok in (True, False) * 10:
+        x = _Junk()
+        held.append(weakref.ref(x))
+        tasks.run((lambda: 1) if ok else (lambda: 1 / 0), lambda _r, x=x: done.append(x and 1), lambda _e, x=x: done.append(x and 1))
+    x = None
+    page, api = QWidget(), Api()
+    a = {"id": 1, "name": "KETOAN-01", "online": True, "connected": True}
+    b = {"id": 5, "kind": "v2", "agent_id": 1, "files": 9, "components": ["files"]}
+    for make in (lambda: RemoteFolderDialog(page, api, 1, "A"), lambda: BrowseDialog(page, api, b, [a]),
+                 lambda: RestoreDialog(page, api, b, [a]), lambda: AddMachineDialog(page, api, [1]),
+                 lambda: SysinfoDialog(page, api, a)):
+        d = make()
+        held.append(weakref.ref(d))
+        QTimer.singleShot(30, d.reject)
+        d.exec()
+        d = None
+    QTimer.singleShot(30, lambda: QApplication.activeModalWidget().accept())
+    assert ask_text(page, "Tiêu đề", "Câu hỏi", "chữ") == "chữ"  # doc duoc ket qua truoc khi hop bi huy
+    assert _until(lambda: len(done) == 20) and QThreadPool.globalInstance().waitForDone(10000)
+    _spin(qapp)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    gc.collect()
+    assert not page.findChildren(QDialog)
+    assert [r() for r in held if r() is not None] == []
+
+
+def test_dialog_stays_open_while_its_request_is_on_the_way(qapp):
+    """Bam Khôi phục roi Huỷ / Esc / X trong luc dang gui: hop tung dong nhu da huy, trong khi server van tao tac vu ghi de
+    du lieu. Nut gui thu hai (Chạy thử) cung khong duoc gui chen vao."""
+    sent, go = [], threading.Event()
+
+    class Api:
+        def post(self, _path, body):
+            sent.append(body["dry_run"])
+            if len(sent) == 1:
+                raise ApiError(503, "Server đang bận", "busy")
+            go.wait(10)
+            return {"job": {"id": 7}}
+    a = {"id": 1, "name": "KETOAN-01", "online": True, "connected": True}
+    page = QWidget()
+    d = RestoreDialog(page, Api(), {"id": 5, "kind": "v2", "agent_id": 1, "files": 9, "components": ["files"]}, [a])
+    d.target.setText("D:\\Ra")
+    d.show()
+    try:
+        d.ok.click()
+        assert _until(lambda: sent and d.ok.isEnabled()) and d.isVisible()  # loi: giu nguyen de sua / bam lai
+        d.ok.click()
+        assert _until(lambda: len(sent) == 2)
+        d.dry.click()
+        for leave in (d.reject, d.close, lambda: QTest.keyClick(d, Qt.Key_Escape)):
+            leave()
+            assert d.isVisible() and not d.ok.isEnabled()
+        go.set()
+        assert _until(lambda: not d.isVisible())
+        assert d.result() == QDialog.Accepted and d.job == {"id": 7} and sent == [False, False]
+    finally:
+        go.set()
+        d.done(0)
+
+
+def test_dialogs_that_wait_for_a_machine_look_right_when_it_fails(qapp):
+    """Luc may tram bao loi: ten may va thong bao nam tren cung (tung troi giua khoang trong), khong con nut "Tải thêm"."""
+    class Api:
+        def get(self, *_a, **_k):
+            raise ApiError(502, "Máy trả lời không đúng định dạng", "agent_error")
+    a = {"id": 1, "name": "KETOAN-01", "online": True, "connected": True}
+    info = SysinfoDialog(None, Api(), a)
+    files = BrowseDialog(None, Api(), {"id": 5, "kind": "v2", "agent_id": 1, "files": 9}, [a])
+    try:
+        for d in (info, files):
+            d.show()
+        assert _until(lambda: "✗" in info.state.text() and "không đúng" in files.tree.topLevelItem(0).text(0))
+        assert info.state.geometry().bottom() < 120 and files.more_btn.isHidden()
+    finally:
+        for d in (info, files):
+            d.done(0)
+            d.deleteLater()
 
 
 # --- chay voi server that
