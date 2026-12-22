@@ -1,7 +1,5 @@
-# May phat trien: chay toan bo test (ca cloud S3 gia lap) va dong goi .exe
+# May phat trien: dong goi .exe
 # python -m pip install -r requirements-dev.txt
 -r requirements-console.txt
-# moto        - gia lap AWS S3 (co Object Lock) cho tests\test_cloud_s3.py va demo khong can Internet
-moto[s3,server]==5.0.24
 # pyinstaller - dong goi BackupConsole.exe / BackupAgent.exe (deploy\build_desktop.ps1)
 pyinstaller==6.11.1

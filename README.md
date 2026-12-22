@@ -127,7 +127,7 @@ Cần Windows 10/11 hoặc Windows Server và Python 3.11.
 ```bat
 install.bat            rem máy chủ / máy trạm (server + agent)
 install.bat console    rem máy quản trị: thêm app desktop
-install.bat dev        rem máy phát triển: thêm moto (S3 giả lập) và PyInstaller
+install.bat dev        rem máy phát triển: thêm PyInstaller để đóng gói .exe
 ```
 
 `install.bat` tạo `.venv` và cài thư viện theo vai trò (`requirements.txt`, `requirements-console.txt`,
@@ -184,21 +184,22 @@ sang. Đặt `NO_PAUSE=1` để hai file không dừng chờ phím khi gọi t�
    chạy MinIO trên một máy trong tailnet (`minio server D:\minio-data`), endpoint `http://<IP Tailscale>:9000`, tick
    Path-style.
 
-Đóng gói `.exe` để chép sang máy không cài Python (cần `install.bat dev`): `deploy\build_desktop.ps1`, thêm
-`-Agent` để đóng gói cả agent. Kết quả là `dist\BackupConsole\` (khoảng 120 MB) và `dist\BackupAgent\` (khoảng 30 MB); chép
-nguyên thư mục. Kiểm tra bản đóng gói: `BackupConsole.exe --selftest kiem_tra.png --server http://<server>:5000`
-(mã thoát 0 là đạt, chi tiết trong `%APPDATA%\BackupSystem\Backup Console\logs\console.log`). Trên máy trạm, agent
-đóng gói đọc `agent\agent_config.txt` nằm cạnh `BackupAgent.exe`; cài dịch vụ bằng
+Đóng gói `.exe` để chép sang máy không cài Python (cần `install.bat dev`): chạy
+`powershell -ExecutionPolicy Bypass -File deploy\build_desktop.ps1`, thêm `-Agent` để đóng gói cả agent. Kết quả là
+`dist\BackupConsole\` (khoảng 120 MB) và `dist\BackupAgent\` (khoảng 30 MB); chép nguyên thư mục. Kiểm tra bản đóng gói:
+`BackupConsole.exe --selftest kiem_tra.png --server http://<server>:5000` (mã thoát 0 là đạt, chi tiết trong
+`%APPDATA%\BackupSystem\Backup Console\logs\console.log`). Trên máy trạm, agent đóng gói đọc `agent\agent_config.txt`
+nằm cạnh `BackupAgent.exe`; cài dịch vụ bằng
 `deploy\agent\cai_dat_agent.ps1 -Exe <thư mục>\BackupAgent.exe -RepoDir <thư mục>`.
 
 Chạy thủ công để thử: `server\start_server.bat`, `kho\start_kho.bat`, `agent\start_agent.bat` (Administrator),
-`desktop\start_console.bat`. Demo từng bước trên 2 máy (kho + server) và cloud B2: [HUONG_DAN_2_MAY.md](HUONG_DAN_2_MAY.md).
+`desktop\start_console.bat`.
 
 Phím tắt trong app: `Ctrl+1`…`Ctrl+9` chuyển màn hình theo thứ tự thanh bên, `Ctrl+N` mở Sao lưu ngay, `Ctrl+F` tới ô
 tìm của màn hình đang mở, `F5` làm mới. Bấm vào một tác vụ sao lưu đã xong → "Xem bản sao lưu" mở đúng bản đó; bấm một
 sự kiện ở Tổng quan mở đúng sự kiện đó (bỏ lọc nếu đang giấu nó).
 
-## Sức chứa và kiểm thử áp lực
+## Sức chứa và kết quả đo áp lực
 
 Server chạy một tiến trình (waitress, SQLite WAL). Agent bản này lúc rảnh giữ đúng một kết nối tới server: một
 long-poll vừa nhận việc vừa làm kênh điều khiển. Agent bản cũ giữ hai kết nối.
@@ -260,16 +261,9 @@ Bảng tự vẽ nhãn trạng thái và thanh tiến độ (không tạo widget
 cột một lần sau cả đợt cập nhật (trước đó bảng 500 dòng đang hiện mất khoảng 25 giây để vẽ lại) và chỉ báo "đổi dòng
 chọn" một lần, nếu thật sự đổi. Bản sao lưu tải 500 bản một lần, có nút "Tải thêm". Lọc theo máy làm ở server.
 
-Bộ test áp lực `tests\stress` (`.\tasks.ps1 stress`) dồn tranh chấp thật lên kho, server và agent: nhiều máy sao
-lưu song song vào cùng kho, dọn kho (prune) trong lúc khôi phục, kiểm tra toàn vẹn trong lúc sao lưu đang ghi, đẩy
-cloud giữa hai lần liệt kê, fuzz mọi API của server và của kho bằng dữ liệu ngẫu nhiên / sai kiểu, làm hỏng ngẫu nhiên
-từng file trong kho (phải bị phát hiện, không bao giờ âm thầm khôi phục sai), bấm ngẫu nhiên mọi nút của app quản trị
-trong lúc server lỗi, chậm hoặc mất câu trả lời. Mỗi lần chạy dùng seed ngẫu nhiên và in ra; chạy lại đúng lần đó bằng
-`.\tasks.ps1 stress -Seed <seed>`.
-
 ## Chạy thử nhanh trên một máy
 
-Mở PowerShell tại thư mục mã nguồn (đã chạy `install.bat dev`). Kho v2 và CLI `python -m core` chạy được ngay, không
+Mở PowerShell tại thư mục mã nguồn (đã chạy `install.bat console`). Kho v2 và CLI `python -m core` chạy được ngay, không
 cần server:
 
 ```powershell
@@ -285,54 +279,25 @@ $PW = "D:\ThuBackup\mat_khau.txt"; $KHO = "D:\ThuBackup\kho"
 .venv\Scripts\python -m core check --repo $KHO --password-file $PW               # giải mã và kiểm từng mẩu
 ```
 
-Chạy đủ bộ (kho API, server, agent, app quản trị) trên cùng máy, mỗi lệnh một cửa sổ. Windows mặc định chặn file
-`.ps1`, nên ở cửa sổ mới gõ trước `Set-ExecutionPolicy -Scope Process Bypass -Force` (chỉ có tác dụng trong cửa sổ đó):
+Chạy đủ bộ (kho API, server, agent, app quản trị) trên cùng máy, theo thứ tự, mỗi lệnh một cửa sổ:
 
 ```powershell
 .venv\Scripts\python -m kho --kho D:\ThuBackup\kho        # API kho, 127.0.0.1:8080
-.\tasks.ps1 server                                       # server, cổng 5000 (in mật khẩu admin lần đầu)
-.\tasks.ps1 console                                      # app quản trị: Máy trạm > Thêm máy để lấy mã đăng ký
-.\tasks.ps1 agent                                        # agent: điền mã vào AGENT_TOKEN= trong agent\agent_config.txt
+server\start_server.bat                                  # server, cổng 5000 (in mật khẩu admin lần đầu)
+desktop\start_console.bat                                # app quản trị: Máy trạm > Thêm máy để lấy mã đăng ký
+agent\start_agent.bat                                    # agent, cửa sổ quyền Administrator
 ```
 
-Các tình huống sự cố (ransomware bị cổng chặn, dựng lại trên máy mới, kho từ chối lệnh xoá, lật bit trong kho, giới
-hạn tốc độ) được diễn tập tự động trong `tests\test_incident_drills.py` và `tests\test_kho_api.py`.
+Trước khi chạy agent, sửa bốn dòng có sẵn trong `agent\agent_config.txt` để agent đăng ký và sao lưu vào kho vừa tạo:
 
-## Kiểm thử
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass -Force   # cho chạy file .ps1 trong cửa sổ này
-.\tasks.ps1 test                     # toàn bộ test (app desktop chạy offscreen)
-.\tasks.ps1 test -K "prune or kho"   # chỉ test có tên khớp
-.\tasks.ps1 stress                   # test áp lực cao (tests\stress), seed ngẫu nhiên mỗi lần
-.\tasks.ps1 stress -Seed 219781614   # chạy lại đúng một lần chạy đã lỗi
-.\tasks.ps1 build -Agent             # đóng gói BackupConsole.exe + BackupAgent.exe
+```
+AGENT_TOKEN=dk_...
+ENGINE=v2
+V2_REPO=server
+V2_PASSWORD_FILE=D:\ThuBackup\mat_khau.txt
 ```
 
-Test chạy trên máy phát triển bằng các lệnh trên. GitHub Actions (`.github/workflows/ci.yml`) không chạy test, chỉ đóng gói
-hai file `.exe` và đính kèm vào lần chạy khi gắn tag `v*` hoặc bấm chạy tay ở tab Actions.
-
-`tests\test_multi_machine.py` kiểm tra nhiều máy: khoá riêng, giao việc đúng máy, khôi phục sang máy khác, long-poll,
-kênh điều khiển, khoá / gỡ máy (gỡ rồi không tự đăng ký lại), token tài khoản bị từ chối, kho qua server.
-`tests\test_enrollment.py` kiểm tra mã đăng ký: dùng một lần, nhiều máy đăng ký cùng lúc không vượt số lượt, hết hạn,
-thu hồi, chặn dò mã, agent tự xoá mã khỏi cấu hình. `tests\test_folder_lockdown.py` kiểm tra hàm khoá quyền thư mục cài
-đặt (phát hiện thư mục người dùng thường ghi được, dừng lại khi có junction, Python gốc không an toàn). `tests\test_load_handling.py` kiểm tra các cơ chế chịu
-tải: vượt ngưỡng long-poll, đánh thức đúng máy, báo sao lưu xong gửi trùng, phân trang, agent gửi lại, Telegram gộp
-tin. `tests\test_concurrency_regressions.py` giữ các lỗi tìm ra khi rà soát (huỷ job đúng lúc máy nhận, báo lỗi sau khi đã báo xong,
-RPO báo trùng, job vừa sao lưu file vừa cấu hình). `tests\test_desktop_tables.py` kiểm tra bảng của app làm mới từng phần
-luôn khớp với vẽ lại từ đầu; `tests\test_desktop_navigation.py` chạy app thật với server: từ tác vụ mở đúng bản sao lưu
-của nó, từ Tổng quan mở đúng sự kiện. `tests\test_snapshot_browse_download.py` kiểm tra xem file và tải từng file trong bản kho v2:
-danh mục theo thư mục, tìm theo tên, phân trang, agent giữ danh mục trong bộ nhớ đệm và dùng kho riêng. Test này cũng
-kiểm tra tải nhiều mục giữ đúng cấu trúc và từ chối yêu cầu sai (đường dẫn `..`, bản `.bkup`, người dùng khác). Nó
-cũng chạy hộp thoại của app desktop với agent thật. `tests\test_folder_picker.py` kiểm tra hộp chọn thư mục: agent
-liệt kê kèm ngày sửa, giới hạn số file, ẩn mục hệ thống; app desktop lùi / lên chọn sẵn thư mục vừa rời, tìm không dấu,
-sắp xếp thư mục trước, đường dẫn ban đầu là file hoặc chưa tồn tại. `tests\test_cloud_s3.py` chạy trên S3 giả lập
-(moto, cần `requirements-dev.txt`): Object Lock, chỉ đẩy phần mới, thử xoá bị từ chối, khôi phục thảm hoạ từ cloud.
-`tests\test_data_safety.py` giữ các tình huống có thể làm mất dữ liệu: nguồn không đọc được, ổ đích đầy hoặc mất điện
-đúng lúc thay bản cũ, pack hỏng, tên file mà Windows tự đổi (kết thúc bằng dấu chấm, tên `nul`).
-`tests\test_reliability.py` kiểm tra mạng chập chờn, tác vụ rơi giữa đường, máy mất liên lạc rồi quay lại.
-`tests\test_bad_input.py` gửi dữ liệu sai vào API. `tests\test_desktop_ui.py` và `tests\test_desktop_refresh.py` kiểm tra
-giao diện: cửa sổ nhỏ, tài khoản chưa có máy, mất mạng, phím Enter, chữ bị cắt.
+`dk_...` là mã đăng ký lấy trong app. Đăng ký xong agent tự xoá mã khỏi file, máy hiện trong app sau vài giây.
 
 ## Cấu trúc thư mục
 
@@ -344,8 +309,8 @@ agent/         vòng nhận việc, chép file, cổng chặn, cấu hình Windo
 kho/           API kho v2 chỉ cho thêm
 core/          chia mẩu, mã hoá, pack, kho, cổng chặn bất thường, CLI (python -m core)
 shared/        cấu hình, CSDL SQLite, mã hoá file .bkup
+config/        mẫu lịch giới hạn tốc độ gửi (JSON)
 deploy/        cài server / agent (SYSTEM, tường lửa, khoá quyền thư mục cài đặt - common/), đóng gói .exe, cài kho
                (Caddy mTLS, NTFS chặn xoá)
 scripts/       sao lưu và kiểm tra SQL Server
-tests/         pytest; tests/stress: test áp lực cao (chỉ chạy khi BKS_STRESS=1)
 ```

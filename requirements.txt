@@ -1,7 +1,7 @@
 # Thu vien cho he thong backup (pin dung version)
 # Cai dat: python -m pip install -r requirements.txt
 #   May quan tri (app desktop):      python -m pip install -r requirements-console.txt
-#   May dev (test cloud, dong goi):  python -m pip install -r requirements-dev.txt
+#   May dev (dong goi .exe):         python -m pip install -r requirements-dev.txt
 #
 # Flask        - REST API (server)
 # Werkzeug     - WSGI core cua Flask
@@ -21,7 +21,6 @@ paramiko==3.5.0
 # boto3        - day kho len S3 / MinIO / Backblaze B2 / Wasabi co Object Lock (ban sao bat bien)
 boto3==1.35.90
 
-# ----- kho v2 / kiem thu -----
+# ----- kho v2 -----
 # fastcdc - cat mau theo noi dung (FastCDC, ban Cython). PIN DUNG: ranh gioi mau phu thuoc cai dat.
 fastcdc==1.7.0
-pytest==8.3.3

@@ -148,12 +148,10 @@ BACKUP_COMPONENTS = [
     "files",  # Thu muc nguoi dung tu chon
 ]
 
-_sample_candidates = [os.path.join(BASE_DIR, "agent", "sample_data"), os.path.join(BASE_DIR, "sample_data")]
-_sample_data = next((p for p in _sample_candidates if os.path.exists(p)), _sample_candidates[0])
 if IS_WINDOWS:
-    DEFAULT_BACKUP_PATHS = [r"C:\Users\Administrator", r"C:\Users\Public", _sample_data]
+    DEFAULT_BACKUP_PATHS = [r"C:\Users\Administrator", r"C:\Users\Public"]
 else:
-    DEFAULT_BACKUP_PATHS = [_sample_data]
+    DEFAULT_BACKUP_PATHS = [os.path.expanduser("~")]
 
 # ===== SQL SERVER =====
 SQL_SERVER_INSTANCE = _env("SQL_INSTANCE", "localhost")

@@ -3,7 +3,7 @@ title BACKUP SYSTEM - Cai dat
 rem Cai moi truong Python (.venv) theo vai tro cua may:
 rem   install.bat            may chu (server, kho) hoac may tram (agent)
 rem   install.bat console    may quan tri: them app desktop Backup Console (PySide6)
-rem   install.bat dev        may phat trien: them cong cu test (moto) va dong goi .exe (PyInstaller)
+rem   install.bat dev        may phat trien: them PyInstaller de dong goi .exe
 rem Dat bien NO_PAUSE=1 de khong dung lai cuoi (chay tu script khac).
 
 cd /d "%~dp0"
@@ -66,6 +66,6 @@ if /i "%ROLE%"=="server" (
     echo    May quan tri can app desktop: install.bat console
 )
 if /i "%ROLE%"=="console" echo    desktop\start_console.bat  ^(app quan tri Backup Console^)
-if /i "%ROLE%"=="dev" echo    powershell -ExecutionPolicy Bypass -File tasks.ps1 help   ^(test, do ap luc, dong goi .exe^)
+if /i "%ROLE%"=="dev" echo    powershell -ExecutionPolicy Bypass -File deploy\build_desktop.ps1 -Agent   ^(dong goi .exe^)
 if not defined NO_PAUSE pause
 exit /b 0
