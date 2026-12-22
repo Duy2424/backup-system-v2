@@ -1,4 +1,5 @@
-"""SQLite: users, backups, jobs, schedules, agents, events. Bat WAL de app doc trong luc agent ghi; mat khau bam scrypt."""
+"""SQLite: users, backups, jobs, schedules, agents, events. Bat WAL de app doc duoc trong luc agent ghi. Mat khau bam
+bang scrypt."""
 import base64
 import hashlib
 import hmac
@@ -16,7 +17,7 @@ _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
 def load_json(v):
-    """Doc 1 cot / cai dat JSON: trong hoac hong (ban ghi cu) -> None."""
+    """Doc mot cot hoac cai dat JSON. Trong hoac hong (ban ghi cu) thi tra None."""
     try:
         return json.loads(v) if v else None
     except (TypeError, ValueError):
@@ -36,7 +37,7 @@ def hash_password(password):
 
 
 def verify_password(password, stored):
-    """Tra ve (dung_mat_khau, can_bam_lai)."""
+    """Tra ve (dung mat khau, can bam lai)."""
     try:
         if stored.startswith("scrypt$"):
             _, n, r, p, salt, dk = stored.split("$")
@@ -64,19 +65,19 @@ def generate_encryption_key():
 # --- ket noi
 
 _tls = threading.local()
-# Mot nguoi ghi moi luc trong tien trinh, xep hang tren khoa Python: khi nguoi truoc commit, nguoi sau chay NGAY.
-# De SQLite tu cho (busy_timeout) thi luong bi chan ngu 1, 2, 5, 10 ... 100 ms du khoa da nha tu lau - do tai 200 may:
-# ghi cham 3-9 lan, p99 tang 10 lan, luong + ket noi don lai. Khoa co han (WRITE_WAIT): qua han thi ghi nhu cu
-# (SQLite tu cho), khong bao gio treo vinh vien.
+# Moi luc chi mot luong ghi, cac luong khac xep hang tren khoa Python nay va chay ngay khi nguoi truoc commit.
+# Neu de SQLite tu cho (busy_timeout) thi luong bi chan ngu 1, 2, 5, 10 ... 100 ms du khoa da nha tu lau. Do voi 200
+# may: ghi cham 3-9 lan, p99 tang 10 lan. Khoa co han WRITE_WAIT, qua han thi cu ghi va de SQLite tu cho, khong treo
+# mai.
 _WRITE = threading.RLock()
 WRITE_WAIT = 30.0
 _WRITES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "BEGIN")
 
 
 class _Conn(sqlite3.Connection):
-    """Lenh ghi dau tien cua giao dich lay khoa ghi cua tien trinh; get_db nha khoa sau commit / rollback."""
+    """Lenh ghi dau tien cua giao dich lay khoa ghi cua tien trinh, get_db nha khoa sau commit / rollback."""
     _writing = False
-    _gave_up = False  # het WRITE_WAIT: phan con lai cua giao dich de SQLite tu cho (khong cho them 30 giay / lenh)
+    _gave_up = False  # het WRITE_WAIT: phan con lai de SQLite tu cho, khoi mat 30 giay moi lenh
 
     def _want_write(self, sql):
         if not self._writing and not self._gave_up and sql.lstrip()[:7].upper().startswith(_WRITES):
@@ -107,17 +108,19 @@ def _open():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 15000")
-    # WAL + NORMAL: moi lan ghi khong phai fsync (fsync chi luc checkpoint) - nhanh gap nhieu lan khi tram may cung
-    # bao cao; van nguyen ven khi tien trinh chet, mat dien chi co the mat vai giao dich cuoi. BACKUP_DB_SYNC=FULL de doi.
+    # WAL + NORMAL chi fsync luc checkpoint nen nhanh gap nhieu lan khi tram may cung bao cao. Tien trinh chet thi CSDL
+    # van nguyen ven, mat dien thi co the mat vai giao dich cuoi. Can chac hon thi dat BACKUP_DB_SYNC=FULL.
     conn.execute(f"PRAGMA synchronous = {config.DB_SYNC}")
     return conn
 
 
 @contextmanager
 def get_db():
-    """Moi luong giu 1 ket noi dung lai (mo ket noi SQLite tren Windows ~2 ms, dung lai ~10 us - moi yeu cau goi
-    get_db nhieu lan). Moi khoi `with` van la 1 giao dich: thoat binh thuong -> commit, loi -> rollback.
-    Goi long nhau (with trong with) dung ket noi rieng nhu truoc de khong tron giao dich."""
+    """Moi luong giu mot ket noi de dung lai: tren Windows mo moi mat ~2 ms, dung lai ~10 us, ma moi yeu cau goi get_db
+    nhieu lan.
+
+    Moi khoi `with` la mot giao dich, thoat binh thuong thi commit, loi thi rollback. `with` long trong `with` dung ket
+    noi rieng de khong tron giao dich."""
     depth = getattr(_tls, "depth", 0)
     path = str(config.DB_PATH)
     own = depth > 0
@@ -142,11 +145,11 @@ def get_db():
             conn.rollback()
         except sqlite3.Error:
             pass
-        if not own:  # ket noi co the hong (vd file CSDL bi doi) -> mo lai o lan sau
+        if not own:  # ket noi co the hong (vd file CSDL bi doi), lan sau mo lai
             _drop_cached(conn)
         raise
     finally:
-        conn.done_writing()  # sau commit / rollback: nguoi ghi ke tiep chay ngay
+        conn.done_writing()  # nguoi ghi ke tiep chay ngay
         _tls.depth = depth
         if own:
             conn.close()
@@ -167,8 +170,10 @@ def _columns(conn, table):
 
 def init_db(admin_password=None):
     """
-    Tao/nang cap bang. Neu chua co user nao: tao 'admin' voi mat khau `admin_password`
-    (hoac config.ADMIN_PASSWORD, hoac ngau nhien). Tra ve mat khau vua tao (None neu khong tao).
+    Tao hoac nang cap bang.
+
+    Chua co user nao thi tao 'admin' voi mat khau `admin_password`, khong truyen thi lay config.ADMIN_PASSWORD hoac sinh
+    ngau nhien. Tra ve mat khau vua tao, None neu khong tao.
     """
     with get_db() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
@@ -329,7 +334,7 @@ def init_db(admin_password=None):
         );
         CREATE INDEX IF NOT EXISTS idx_enroll_tokens_user ON enroll_tokens(user_id, id);
         """)
-        # --- migration tu CSDL v1 ---
+        # --- nang cap tu CSDL v1
         if "cancel_requested" not in _columns(conn, "jobs"):
             conn.execute("ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER DEFAULT 0")
         if "updated_at" not in _columns(conn, "jobs"):
@@ -338,19 +343,20 @@ def init_db(admin_password=None):
             conn.execute("ALTER TABLE backups ADD COLUMN stats TEXT")
         if "components" not in _columns(conn, "schedules"):
             conn.execute("ALTER TABLE schedules ADD COLUMN components TEXT")
-        # --- v3: may tao ban sao luu; lich co the la 'verify' (khoi phuc thu hang tuan) ---
+        # --- v3: may tao ban sao luu; lich co them loai 'verify' (khoi phuc thu)
         if "host" not in _columns(conn, "backups"):
             conn.execute("ALTER TABLE backups ADD COLUMN host TEXT")
         if "job_type" not in _columns(conn, "schedules"):
             conn.execute("ALTER TABLE schedules ADD COLUMN job_type TEXT DEFAULT 'backup'")
-        # --- v4: ket qua chi tiet cua job (ke hoach ap profile mang, dau ra router); tuy chon lich (noi luu file) ---
+        # --- v4: ket qua chi tiet cua job (ke hoach ap profile mang, dau ra router); tuy chon cua lich (noi luu file)
         if "result" not in _columns(conn, "jobs"):
             conn.execute("ALTER TABLE jobs ADD COLUMN result TEXT")
         if "options" not in _columns(conn, "schedules"):
             conn.execute("ALTER TABLE schedules ADD COLUMN options TEXT")
-        # --- v5: nhieu may - moi agent co danh tinh rieng (agent_uid + khoa rieng), job giao cho dung may
+        # --- v5: nhieu may, moi agent co agent_uid va khoa rieng, job giao cho dung may
         if "agent_uid" not in _columns(conn, "agents"):
-            # bang cu co UNIQUE(user_id, hostname): 2 may trung ten (may nhan ban) khong cung ton tai duoc -> dung lai bang
+            # Bang cu co UNIQUE(user_id, hostname) nen hai may trung ten (may nhan ban) khong cung ton tai duoc, phai
+            # dung lai bang.
             conn.execute("ALTER TABLE agents RENAME TO agents_v4")
             conn.execute("""
                 CREATE TABLE agents (
@@ -363,7 +369,7 @@ def init_db(admin_password=None):
                          "last_seen) SELECT id, user_id, hostname, ip, version, platform, browser_port, current_job, "
                          "last_seen FROM agents_v4")
             conn.execute("DROP TABLE agents_v4")
-        # ban ghi may cua ban cu (chua dang ky, agent_uid NULL): may dang ky cung ten se nhan lai ban ghi do
+        # Ban ghi may cua ban cu chua co agent_uid. May dang ky cung ten se nhan lai ban ghi do.
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_legacy ON agents(user_id, hostname) "
                      "WHERE agent_uid IS NULL")
         for table, col in (("jobs", "agent_id"), ("jobs", "claimed_by"), ("schedules", "agent_id"),
@@ -371,19 +377,19 @@ def init_db(admin_password=None):
             if col not in _columns(conn, table):
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} INTEGER")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_pending ON jobs(user_id, status, agent_id)")
-        # --- v6: chiu tai nhieu may - danh sach moi nhat truoc, lan sao luu gan nhat tung may, canh bao dang mo
+        # --- v6: chi muc cho nhieu may: danh sach moi nhat, lan sao luu gan nhat tung may, canh bao dang mo
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_type ON jobs(user_id, job_type, id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_id ON jobs(user_id, id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_user_id ON backups(user_id, id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_events_open ON events(user_id) "
                      "WHERE level IN ('warn','err') AND ack IS NULL")
-        # --- v7: ban sao luu thanh cong moi nhat cua TUNG may (RPO) - khong phu thuoc may khac sao luu day hay thua
+        # --- v7: ban sao luu thanh cong moi nhat cua tung may (RPO), khong le thuoc may khac sao luu day hay thua
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_done_agent ON backups(user_id, agent_id, id) "
                      "WHERE status='completed'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_done_host ON backups(user_id, host, id) "
                      "WHERE status='completed' AND agent_id IS NULL")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_user_file ON backups(user_id, filename)")
-        # --- v8: may dang ky bang ma dang ky (khong con token tai khoan tren may tram) - ghi lai ma nao da dung
+        # --- v8: ghi lai may dang ky bang ma nao
         if "enroll_token_id" not in _columns(conn, "agents"):
             conn.execute("ALTER TABLE agents ADD COLUMN enroll_token_id INTEGER")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -426,10 +432,10 @@ def get_user_by_token(token):
 
 
 def authenticate(username, password):
-    """Tra ve user neu dung mat khau (tu nang cap hash cu)."""
+    """Tra ve user neu dung mat khau, tien the nang cap hash cu."""
     user = get_user_by_username(username)
     if not user:
-        hash_password(password)  # can bang thoi gian tra loi
+        hash_password(password)  # de thoi gian tra loi nhu nhau
         return None
     ok, rehash = verify_password(password, user["password"])
     if not ok:
@@ -454,13 +460,14 @@ def create_user(username, password, role="user"):
 
 
 class LastAdmin(Exception):
-    """Thao tac se lam he thong khong con quan tri vien nao."""
+    """Lam xong thi he thong khong con quan tri vien nao."""
 
 
 def _keep_an_admin(conn, user_id):
-    """Goi trong giao dich BEGIN IMMEDIATE (kiem tra + ghi nguyen tu): user_id dang la quan tri vien thi phai con 1
-    quan tri vien KHAC. Truoc day route dem so admin roi moi ghi o 2 buoc rieng: 2 admin ha quyen / xoa nhau cung luc
-    deu qua buoc dem -> he thong mat het quan tri vien."""
+    """Goi trong giao dich BEGIN IMMEDIATE: neu user_id dang la quan tri vien thi phai con mot quan tri vien khac.
+
+    Dem va ghi phai nam trong cung giao dich. Tach ra hai buoc thi hai admin ha quyen hoac xoa nhau cung luc deu qua
+    buoc dem, he thong mat het quan tri vien."""
     r = conn.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
     if r and r["role"] == "admin" and not conn.execute(
             "SELECT 1 FROM users WHERE role='admin' AND id<>? LIMIT 1", (user_id,)).fetchone():
@@ -529,7 +536,7 @@ def update_backup(backup_id, **kwargs):
 
 
 def _backup_filter(user_id, status=None, agent=None):
-    """agent: (agent_id, hostname) - ban cua may nay, ke ca ban cu chua gan agent_id (khop theo ten may)."""
+    """agent la (agent_id, hostname): lay ban cua may nay, ke ca ban cu chua gan agent_id (khop theo ten may)."""
     sql, args = " WHERE user_id=?", [user_id]
     if status:
         sql += " AND status=?"
@@ -541,7 +548,7 @@ def _backup_filter(user_id, status=None, agent=None):
 
 
 def list_backups(user_id, limit=None, offset=0, status=None, agent=None):
-    """Moi nhat truoc. limit None = tat ca (chi dung cho tac vu noi bo, API luon phan trang)."""
+    """Moi nhat truoc. limit None la lay het, chi dung cho tac vu noi bo; API luon phan trang."""
     where, args = _backup_filter(user_id, status, agent)
     sql = "SELECT * FROM backups" + where
     sql += " ORDER BY id DESC"
@@ -553,9 +560,11 @@ def list_backups(user_id, limit=None, offset=0, status=None, agent=None):
 
 
 def latest_backups(user_id):
-    """Ban sao luu THANH CONG moi nhat cua tung may: ({agent_id: ban}, {ten_may: ban} cho ban cu chua gan agent_id).
-    Truoc day lay tu N ban moi nhat cua ca tai khoan -> may sao luu thua (hang tuan) canh may sao luu day (hang gio)
-    roi khoi cua so, bi bao 'chua co ban nao' (RPO do) du vua sao luu."""
+    """Ban sao luu thanh cong moi nhat cua tung may: ({agent_id: ban}, {ten may: ban}), phan sau danh cho ban cu chua
+    gan agent_id.
+
+    Phai hoi rieng tung may. Neu lay tu N ban moi nhat cua ca tai khoan thi may sao luu hang tuan nam canh may sao luu
+    hang gio se roi khoi N ban do va bi bao RPO do du vua sao luu."""
     with get_db() as conn:
         rows = conn.execute(
             "SELECT * FROM backups WHERE id IN ("
@@ -580,8 +589,8 @@ def count_backups(user_id, status=None, agent=None):
 
 
 def find_backup(user_id, filename=None, copy_of_job=None):
-    """Ban sao luu da ghi: theo ten (snapshot v2 / file .bkup), hoac ban sao chep cua job `copy_of_job`
-    (ten copy_<thoi gian>_<job>). Dung khi agent gui lai bao cao: khong tao ban thu 2."""
+    """Tim ban sao luu da ghi, de agent gui lai bao cao khong tao ra ban thu hai. Tim theo ten (snapshot v2, file .bkup)
+    hoac theo job `copy_of_job` cua ban sao chep (ten copy_<thoi gian>_<job>)."""
     with get_db() as conn:
         if copy_of_job is not None:
             return _one(conn, "SELECT * FROM backups WHERE user_id=? AND filename LIKE ? ESCAPE '\\' "
@@ -598,7 +607,7 @@ def get_backup(backup_id):
 def backup_stats(user_id):
     with get_db() as conn:
         row = conn.execute(
-            "SELECT COUNT(*) AS n, TOTAL(size) AS total FROM backups "  # TOTAL: khong loi tran so nhu SUM
+            "SELECT COUNT(*) AS n, TOTAL(size) AS total FROM backups "  # TOTAL khong loi tran so nhu SUM
             "WHERE user_id=? AND status='completed'", (user_id,)).fetchone()
         last = _one(conn, "SELECT * FROM backups WHERE user_id=? ORDER BY id DESC LIMIT 1", (user_id,))
     return {"total_backups": row["n"], "total_size": int(row["total"]), "last_backup": last}
@@ -611,14 +620,15 @@ _JOB_COLS = {"status", "progress", "message", "completed_at", "backup_id", "star
 ACTIVE = ("pending", "running")
 FINISHED = ("completed", "failed", "cancelled")
 LOST_CONTACT = "Mất liên lạc với máy đang chạy tác vụ"  # server tu danh dau (fail_stale_jobs), khong phai may bao
-# Ham goi lai khi co job moi (server dung de danh thuc agent dang cho long-poll -> nhan viec ngay)
+# Ham duoc goi khi co job moi. Server dung de danh thuc agent dang long-poll, nhan viec ngay.
 job_listeners = []
 
 
 def _same_active_job(conn, user_id, job_type, params, agent_id):
-    """Job giong het (cung loai, cung may, cung tham so) dang cho / dang chay -> id cua no, khong co -> None.
-    Loc theo may ngay trong SQL: hang nghin job dang cho tren tram may khong bi doc + giai JSON moi lan tao job."""
-    want = json.loads(json.dumps(params or {}, ensure_ascii=False))  # so sanh dung dang da luu (tuple -> list...)
+    """id cua job giong het (cung loai, may, tham so) dang cho hoac dang chay, khong co thi None.
+
+    Loc theo may ngay trong SQL, de moi lan tao job khong phai doc va giai JSON hang nghin job dang cho cua may khac."""
+    want = json.loads(json.dumps(params or {}, ensure_ascii=False))  # so o dang da luu (tuple thanh list...)
     for r in conn.execute("SELECT id, params FROM jobs WHERE user_id=? AND job_type=? AND agent_id IS ? "
                           "AND status IN ('pending','running')", (user_id, job_type, agent_id)):
         try:
@@ -630,9 +640,10 @@ def _same_active_job(conn, user_id, job_type, params, agent_id):
 
 
 def create_job(user_id, job_type, params=None, backup_id=None, agent_id=None, unique=False):
-    """agent_id: may phai chay job nay; None = may nao cua tai khoan nhan truoc cung duoc.
-    unique=True: da co job giong het dang cho / dang chay thi KHONG tao, tra ve None. Kiem tra va tao trong CUNG 1
-    giao dich ghi: bam 2 lan / 2 cua so cung gui mot luc chi ra 1 job (truoc day ca 2 cung qua buoc kiem tra)."""
+    """agent_id la may phai chay job nay, None thi may nao cua tai khoan nhan truoc cung duoc.
+
+    unique=True: da co job giong het dang cho hoac dang chay thi khong tao, tra ve None. Kiem tra va tao nam trong cung
+    mot giao dich ghi nen bam hai lan hay hai cua so cung gui cung chi ra mot job."""
     with get_db() as conn:
         if unique:
             conn.execute("BEGIN IMMEDIATE")
@@ -652,8 +663,8 @@ def create_job(user_id, job_type, params=None, backup_id=None, agent_id=None, un
 
 
 def claim_next_job(user_id, agent_id=None):
-    """Lay (nguyen tu) job pending cu nhat CUA user nay danh cho may `agent_id` (hoac khong chi dinh may)
-    va chuyen sang running, ghi lai may da nhan."""
+    """Lay job pending cu nhat cua user nay danh cho may `agent_id` (hoac khong chi dinh may), chuyen sang running va
+    ghi lai may da nhan. Ca buoc nay la mot giao dich."""
     if agent_id is None:
         sql, args = ("SELECT * FROM jobs WHERE user_id=? AND status='pending' AND agent_id IS NULL "
                      "ORDER BY id LIMIT 1"), (user_id,)
@@ -661,11 +672,11 @@ def claim_next_job(user_id, agent_id=None):
         sql, args = ("SELECT * FROM jobs WHERE user_id=? AND status='pending' "
                      "AND (agent_id IS NULL OR agent_id=?) ORDER BY id LIMIT 1"), (user_id, agent_id)
     with get_db() as conn:
-        # doc truoc (WAL: khong khoa ai): phan lon lan hoi la "khong co viec" -> khong can gianh khoa ghi
+        # Doc truoc vi WAL doc khong khoa ai. Phan lon lan hoi la khong co viec, khoi phai gianh khoa ghi.
         if not conn.execute(sql, args).fetchone():
             return None
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(sql, args).fetchone()  # doc lai trong giao dich: may khac co the vua nhan mat
+        row = conn.execute(sql, args).fetchone()  # doc lai trong giao dich, may khac co the vua nhan mat
         if not row:
             return None
         t = now_iso()
@@ -677,9 +688,9 @@ def claim_next_job(user_id, agent_id=None):
 
 
 def requeue_lost_jobs(user_id, agent_id):
-    """May dang hoi viec tiep = dang ranh. Job da giao cho no ma no chua tung goi server ve job do (message con NULL, xem
-    agent_api._agent_job) thi cau tra loi da mat tren duong -> cho giao lai (job da bi yeu cau huy: huy luon).
-    Tra ve id cac job do."""
+    """May hoi viec tiep tuc la dang ranh. Job da giao cho no ma no chua tung bao gi (message con NULL, xem
+    agent_api._agent_job) thi cau tra loi da mat tren duong: cho giao lai, rieng job da bi yeu cau huy thi huy luon. Tra
+    ve id cac job do."""
     lost = "user_id=? AND status='running' AND claimed_by=? AND message IS NULL"
     with get_db() as conn:
         ids = [r["id"] for r in conn.execute(f"SELECT id FROM jobs WHERE {lost}", (user_id, agent_id))]
@@ -693,9 +704,11 @@ def requeue_lost_jobs(user_id, agent_id):
 
 
 def report_job(job_id, status=None, completed=False, **fields):
-    """May dang chay job bao tien do / ket qua. Doc va ghi trong CUNG 1 giao dich: bao tien do toi cham (server ban)
-    khong ghi de len ket qua cuoi. Job da ket thuc chi con doi duoc trang thai khi:
-      - "xong" -> "that bai": bao xong som roi moi loi (doi IP / ap profile mang co the cat ket noi nen bao xong truoc)
+    """May dang chay job bao tien do hoac ket qua. Doc va ghi trong cung mot giao dich, de tien do toi cham khi server
+    ban khong ghi de len ket qua cuoi.
+
+    Job da ket thuc chi con doi trang thai trong hai truong hop:
+      - "xong" thanh "that bai": doi IP hay ap profile mang co the cat ket noi nen may bao xong truoc, sau do moi loi.
       - server tuong mat lien lac (LOST_CONTACT) nhung may van chay: tin may.
     Tra ve (job sau khi ghi, True neu job vua ket thuc o lan bao nay)."""
     with get_db() as conn:
@@ -733,7 +746,7 @@ def get_job(job_id):
 
 
 def list_jobs(user_id, limit=20, agent_id=None):
-    """agent_id: chi job giao cho / da chay tren may nay."""
+    """agent_id: chi lay job giao cho hoac da chay tren may nay."""
     with get_db() as conn:
         if agent_id is not None:
             return [dict(r) for r in conn.execute(
@@ -744,8 +757,8 @@ def list_jobs(user_id, limit=20, agent_id=None):
 
 
 def last_backup_outcomes(user_id, window=1000):
-    """Lan SAO LUU gan nhat (thanh cong / that bai) cua ca tai khoan va cua tung may - 1 truy van cho moi may.
-    Tra ve (that_bai_gan_nhat_cua_tai_khoan, {agent_id: that_bai})."""
+    """Lan sao luu gan nhat cua ca tai khoan va cua tung may co that bai khong, chi mot truy van cho moi may. Tra ve
+    (that bai gan nhat cua tai khoan, {agent_id: that bai})."""
     with get_db() as conn:
         rows = conn.execute("SELECT status, agent_id, claimed_by FROM jobs WHERE user_id=? AND job_type='backup' "
                             "AND status IN ('completed','failed') ORDER BY id DESC LIMIT ?", (user_id, window)).fetchall()
@@ -773,8 +786,9 @@ def list_active_jobs(user_id):
 
 
 def fail_running_jobs(agent_id, message):
-    """Agent khoi dong lai -> cac job 'running' cu CUA CHINH MAY DO khong con ai xu ly: that bai (nguoi dung da bam huy:
-    coi nhu huy xong). Khong dung toi job dang chay tren may khac cung tai khoan. Tra ve cac job vua dong."""
+    """Agent khoi dong lai thi cac job 'running' cu cua chinh may do khong con ai xu ly, danh dau that bai; job nguoi
+    dung da bam huy thi coi nhu huy xong. Khong dong toi job dang chay tren may khac cung tai khoan. Tra ve cac job vua
+    dong."""
     out, t = [], now_iso()
     with get_db() as conn:
         for r in conn.execute("SELECT id, cancel_requested FROM jobs WHERE status='running' AND claimed_by=?",
@@ -788,8 +802,8 @@ def fail_running_jobs(agent_id, message):
 
 
 def fail_stale_jobs(job_idle_seconds=900, agent_gone_seconds=120):
-    """Job 'running' khong cap nhat qua lau MA may dang chay no da mat lien lac -> that bai (khong treo mai).
-    Tra ve danh sach job vua chuyen sang failed."""
+    """Job 'running' lau khong cap nhat va may chay no da mat lien lac thi danh dau that bai, khong de treo mai. Tra ve
+    danh sach job vua doi."""
     now = datetime.now().astimezone()
     out = []
     with get_db() as conn:
@@ -805,19 +819,19 @@ def fail_stale_jobs(job_idle_seconds=900, agent_gone_seconds=120):
             if age(r["updated_at"]) > job_idle_seconds and age(r["agent_seen"]) > agent_gone_seconds:
                 cur = conn.execute("UPDATE jobs SET status='failed', message=?, completed_at=?, updated_at=? "
                                    "WHERE id=? AND status='running'", (LOST_CONTACT, now_iso(), now_iso(), r["id"]))
-                if cur.rowcount:  # may vua kip bao xong giua lan doc tren va lenh nay thi thoi
+                if cur.rowcount:  # may co the vua kip bao xong sau lan doc o tren
                     out.append(r["id"])
     return out
 
 
 def cancel_job(job_id):
-    """pending -> cancelled ngay; running -> danh dau de agent tu dung."""
+    """Job dang cho thi huy ngay. Job dang chay thi danh dau de agent tu dung."""
     with get_db() as conn:
         job = _one(conn, "SELECT * FROM jobs WHERE id=?", (job_id,))
         if not job or job["status"] not in ACTIVE:
             return job
-        # chi huy han job CON dang cho: may co the vua nhan no giua lan doc tren va lenh nay -> khi do danh dau
-        # de agent tu dung (truoc day: job dang chay bi ghi 'cancelled', bao cao cua agent bi bo qua)
+        # Chi huy han job con dang cho. May co the vua nhan no sau lan doc o tren, khi do danh dau de agent tu dung,
+        # khong thi bao cao cua agent bi bo qua.
         cur = conn.execute("UPDATE jobs SET status='cancelled', message='Đã huỷ', completed_at=?, updated_at=? "
                            "WHERE id=? AND status='pending'", (now_iso(), now_iso(), job_id))
         if not cur.rowcount:
@@ -837,7 +851,7 @@ class AgentConflict(ValueError):
 
 
 def _enroll_in(conn, user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None, token_id=None):
-    """Phan chung cua dang ky may, chay trong giao dich cua nguoi goi. Tra ve (agent_id, agent_key)."""
+    """Phan chung cua viec dang ky may, chay trong giao dich cua noi goi. Tra ve (agent_id, agent_key)."""
     key = secrets.token_urlsafe(32)
     t = now_iso()
     info_s = json.dumps(info, ensure_ascii=False) if info is not None else None
@@ -845,7 +859,7 @@ def _enroll_in(conn, user_id, agent_uid, hostname, platform=None, version=None, 
     if row and row["user_id"] != user_id:
         raise AgentConflict("Máy này đã đăng ký với tài khoản khác")
     if not row:
-        # ban ghi cua ban cu cung ten may (chua co agent_uid) -> nhan lai ban ghi do, giu lich su
+        # Ban ghi cua ban cu cung ten may, chua co agent_uid: nhan lai de giu lich su.
         row = _one(conn, "SELECT * FROM agents WHERE user_id=? AND hostname=? AND agent_uid IS NULL",
                    (user_id, hostname))
     if row:
@@ -863,22 +877,24 @@ def _enroll_in(conn, user_id, agent_uid, hostname, platform=None, version=None, 
 
 
 def enroll_agent(user_id, agent_uid, hostname, platform=None, version=None, ip=None, info=None):
-    """Dang ky (hoac dang ky lai) mot may cho tai khoan `user_id` - dung noi bo / test; API dung enroll_with_code.
-    Tra ve (agent_id, agent_key) - khoa chi tra ve MOT lan, CSDL chi giu SHA-256. May dang bi khoa dang ky lai van bi khoa."""
+    """Dang ky (hoac dang ky lai) may cho tai khoan `user_id` ma khong can ma. API thi dung enroll_with_code.
+
+    Tra ve (agent_id, agent_key). Khoa chi tra ve mot lan, CSDL chi giu SHA-256. May dang bi khoa thi dang ky lai van bi
+    khoa."""
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         return _enroll_in(conn, user_id, agent_uid, hostname, platform, version, ip, info)
 
 
 # --- ma dang ky may tram
-# May tram KHONG BAO GIO giu token tai khoan: quan tri tao ma dang ky (1 lan hoac N lan, co han), agent dung ma do
-# dang ky 1 lan, nhan khoa rieng cua may roi tu xoa ma khoi agent_config.txt. Go may = khoa het hieu luc, agent khong
-# tu dang ky lai duoc (ma da dung het / het han) - muon them lai phai co ma moi.
+# May tram khong giu token tai khoan. Quan tri tao ma dang ky co han, dung mot hoac N lan; agent dang ky bang ma do,
+# nhan khoa rieng cua may roi xoa ma khoi agent_config.txt. Go may la khoa het hieu luc va agent khong tu dang ky lai
+# duoc, muon them lai phai co ma moi.
 
 ENROLL_PREFIX = config.ENROLL_PREFIX
 ENROLL_MAX_HOURS = 24 * 30
 ENROLL_MAX_USES = 1000
-ENROLL_KEEP = 200  # moi tai khoan giu toi da chung nay ma gan nhat (ca ma da dung / het han, de xem lai)
+ENROLL_KEEP = 200  # so ma gan nhat giu cho moi tai khoan, ke ca ma da dung hoac het han
 ENROLL_MESSAGES = {
     "bad_code": "Mã đăng ký không đúng",
     "expired": "Mã đăng ký đã hết hạn - tạo mã mới ở app quản trị (Máy trạm > Thêm máy)",
@@ -888,7 +904,7 @@ ENROLL_MESSAGES = {
 
 
 class EnrollRefused(ValueError):
-    """Ma dang ky khong dung duoc. code: bad_code | expired | used | revoked."""
+    """Ma dang ky khong dung duoc. code la bad_code, expired, used hoac revoked."""
 
     def __init__(self, code):
         super().__init__(ENROLL_MESSAGES[code])
@@ -900,7 +916,7 @@ def hash_enroll_code(code):
 
 
 def enroll_token_status(t, now=None):
-    """active | used | expired | revoked"""
+    """Tra ve active, used, expired hoac revoked."""
     if t.get("revoked_at"):
         return "revoked"
     if t["uses"] >= t["max_uses"]:
@@ -914,7 +930,7 @@ def enroll_token_status(t, now=None):
 
 
 def create_enroll_token(user_id, hours=24, max_uses=1, note=None, created_by=None):
-    """Tao ma dang ky cho tai khoan `user_id`. Tra ve (ban ghi, ma) - ma chi tra ve MOT lan, CSDL chi giu SHA-256."""
+    """Tao ma dang ky cho tai khoan `user_id`. Tra ve (ban ghi, ma). Ma chi tra ve mot lan, CSDL chi giu SHA-256."""
     hours = max(1, min(int(hours), ENROLL_MAX_HOURS))
     max_uses = max(1, min(int(max_uses), ENROLL_MAX_USES))
     code = ENROLL_PREFIX + secrets.token_urlsafe(24)
@@ -948,9 +964,10 @@ def revoke_enroll_token(token_id):
 
 
 def enroll_with_code(code, agent_uid, hostname, platform=None, version=None, ip=None, info=None):
-    """Dang ky may bang ma dang ky. Kiem tra ma, tru 1 luot va tao / cap nhat ban ghi may trong CUNG 1 giao dich:
-    nhieu may dung chung 1 ma cung luc khong vuot so luot; dang ky loi (vd AgentConflict) thi khong mat luot.
-    Tra ve (agent_id, agent_key, ban ghi ma). Ma khong dung duoc -> EnrollRefused."""
+    """Dang ky may bang ma dang ky. Ma khong dung duoc thi nem EnrollRefused. Tra ve (agent_id, agent_key, ban ghi ma).
+
+    Kiem tra ma, tru luot va ghi ban ghi may nam trong cung mot giao dich: nhieu may dung chung mot ma cung luc khong
+    vuot so luot, dang ky loi (vd AgentConflict) thi khong mat luot."""
     code = str(code or "").strip()
     if not code.startswith(ENROLL_PREFIX):
         raise EnrollRefused("bad_code")
@@ -970,7 +987,7 @@ def enroll_with_code(code, agent_uid, hostname, platform=None, version=None, ip=
 
 
 def authenticate_agent(agent_uid, key):
-    """Tra ve ban ghi agent neu dung khoa (so SHA-256 thoi gian hang so), nguoc lai None."""
+    """Tra ve ban ghi agent neu dung khoa, sai thi None. So SHA-256 theo kieu thoi gian hang so."""
     if not agent_uid or not key:
         return None
     a = get_agent_by_uid(agent_uid)
@@ -991,7 +1008,7 @@ def get_agent_by_uid(agent_uid):
 
 
 def touch_agent_row(agent_id, ip=None, version=None, platform=None, info=None, current_job=..., seen_only=False):
-    """Cap nhat lan cuoi thay may. seen_only: chi last_seen + ip (kenh dieu khien, khong dung current_job)."""
+    """Cap nhat lan cuoi thay may. seen_only: chi ghi last_seen va ip, de kenh dieu khien khong dong toi current_job."""
     with get_db() as conn:
         if seen_only:
             conn.execute("UPDATE agents SET last_seen=?, ip=COALESCE(?, ip) WHERE id=?", (now_iso(), ip, agent_id))
@@ -1019,10 +1036,11 @@ def update_agent(agent_id, display_name=..., disabled=None):
 
 
 def delete_agent(agent_id):
-    """Go may khoi he thong: khoa cua may het hieu luc ngay (agent khong tu dang ky lai - can ma dang ky moi), huy job
-    dang cho cua no, tat lich cua no; ban sao luu da co van giu (agent_id chi con la so).
-    Job may nay DANG CHAY (ke ca job "may bat ky" no da nhan) cung ket thuc luon: khoa da huy nen may khong bao cao
-    duoc nua - truoc day job nam "Dang chay" ~15 phut toi khi bi quet, chan lich va lam app dem sai."""
+    """Go may khoi he thong: khoa cua may het hieu luc ngay, job dang cho bi huy, lich cua no bi tat. Agent muon dang ky
+    lai phai co ma moi. Ban sao luu da co van giu, agent_id trong do chi con la so.
+
+    Job may nay dang chay, ke ca job "may bat ky" no da nhan, cung ket thuc luon vi khoa da huy, may khong bao cao duoc
+    nua. Neu khong, job nam "Dang chay" khoang 15 phut toi khi bi quet va chan lich."""
     with get_db() as conn:
         conn.execute("UPDATE jobs SET status='cancelled', message='Máy đã bị gỡ khỏi hệ thống', completed_at=?, "
                      "updated_at=? WHERE agent_id=? AND status='pending'", (now_iso(), now_iso(), agent_id))
@@ -1050,7 +1068,8 @@ ACK_VALUES = ("binh_thuong", "su_co")
 
 
 def add_event(kind, title, message="", level="info", user_id=None, data=None):
-    """Ghi mot su kien (sao luu xong, that bai, bat thuong, RPO doi mau, khoi phuc thu...). user_id None = ca he thong."""
+    """Ghi mot su kien (sao luu xong, that bai, bat thuong, RPO doi mau, khoi phuc thu...). user_id None la cua ca he
+    thong."""
     if level not in EVENT_LEVELS:
         raise ValueError(f"level khong hop le: {level}")
     with get_db() as conn:
@@ -1067,7 +1086,7 @@ def get_event(event_id):
 
 
 def list_events(user_id=None, limit=50, only_open=False):
-    """Su kien cua user + su kien toan he thong (user_id NULL). only_open: chi canh bao chua xac nhan."""
+    """Su kien cua user va su kien toan he thong (user_id NULL). only_open: chi lay canh bao chua xac nhan."""
     sql = "SELECT * FROM events WHERE (user_id IS NULL OR user_id=?)"
     if only_open:
         sql += " AND level IN ('warn','err') AND ack IS NULL"
@@ -1083,7 +1102,7 @@ def count_open_alerts(user_id=None):
 
 
 def ack_event(event_id, verdict, by):
-    """Quan tri bam 'Binh thuong' / 'Su co' (tren app hoac nut Telegram)."""
+    """Quan tri bam 'Binh thuong' hoac 'Su co', trong app hay bang nut Telegram."""
     if verdict not in ACK_VALUES:
         raise ValueError(f"verdict khong hop le: {verdict}")
     with get_db() as conn:
@@ -1092,7 +1111,7 @@ def ack_event(event_id, verdict, by):
 
 
 def auto_ack_rpo(user_id):
-    """RPO tro lai xanh -> cac canh bao RPO chua xac nhan cua user duoc dong tu dong (ghi ro la tu he thong)."""
+    """RPO xanh tro lai thi tu dong dong cac canh bao RPO chua xac nhan cua user, ghi ro la do he thong dong."""
     with get_db() as conn:
         conn.execute("UPDATE events SET ack='binh_thuong', ack_by='tự hết (RPO xanh)', ack_at=? "
                      "WHERE kind='rpo' AND ack IS NULL AND level IN ('warn','err') AND (user_id=? OR user_id IS NULL)",

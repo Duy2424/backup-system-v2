@@ -1,4 +1,4 @@
-"""Lich tu dong: sao luu / khoi phuc thu dinh ky, gan voi tung may."""
+"""Lich tu dong: sao luu hoac khoi phuc thu dinh ky, gan voi tung may."""
 from PySide6.QtCore import QTime
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit,
                                QListWidget, QRadioButton, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
@@ -16,7 +16,7 @@ class ScheduleDialog(FormDialog):
         self.api, self.agents = api, [a for a in agents if not a.get("disabled")]
         self.schedule = None
         self.setWindowTitle("Tạo lịch tự động")
-        fit_to_screen(self, 720, 720)  # 720 dong cao hon ca vung lam viec cua laptop zoom 150% (672)
+        fit_to_screen(self, 720, 720)  # 720 dong van cao hon vung lam viec cua laptop zoom 150% (672)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.addWidget(label("Lịch tự động", "h1"))
@@ -84,7 +84,7 @@ class ScheduleDialog(FormDialog):
         for b in (self.st_kho, self.st_copy):
             b.toggled.connect(self._update)
             fl.addWidget(b)
-        fl.addWidget(label("Thư mục nguồn trên máy đã chọn", "muted"))  # truoc day: o trang khong ghi gi
+        fl.addWidget(label("Thư mục nguồn trên máy đã chọn", "muted"))
         sr = QHBoxLayout()
         self.sources = QListWidget()
         self.sources.setObjectName("plainList")
@@ -208,7 +208,8 @@ class SchedulesPage(Page):
                     detail = fmt.comp_summary(x.get("components"))
                     if "files" in (x.get("components") or []):
                         detail += f" → {x['dest']}" if x.get("dest") else " → kho"
-                # lich cua may da go: server khong con ten may -> noi ro thay vi "May bat ky" (sai: lich khong chay)
+                # Lich cua may da go thi server khong con ten may. Phai noi ro, neu ghi "May bat ky" la sai vi lich
+                # khong chay nua.
                 machine = x.get("agent_name") or (f"Máy đã gỡ (#{x['agent_id']})" if x.get("agent_id") else "Máy bất kỳ")
                 rows.append((x["id"], [x["name"], machine, what, fmt.schedule_text(x),
                                        (detail, "\n".join(x.get("paths") or [])),

@@ -1,1 +1,1 @@
-"""Server: REST API cho app quan tri va agent + kho file backup."""
+"""Server: REST API cho app quan tri va agent, kem kho file sao luu."""

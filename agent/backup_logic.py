@@ -1,7 +1,7 @@
 """
-Sao luu kieu .bkup: doc moi file mot lan -> tar -> zstd -> AES-256-GCM -> gui len server dang stream.
+Sao luu kieu .bkup. Moi file chi doc mot lan, di qua tar, zstd, AES-256-GCM roi gui thang len server.
 
-Trong tar: _meta/ (metadata, cau hinh he thong, snapshot), _sql/, _registry/, _data/.
+Trong tar co _meta/ (metadata, cau hinh he thong, snapshot), _sql/, _registry/ va _data/.
 """
 import hashlib
 import io
@@ -31,7 +31,7 @@ log = logging.getLogger("agent.backup")
 FORMAT_VERSION = "1.5"
 ZSTD_LEVEL = 3
 COPY_BUF = 1024 * 1024
-_QUEUE_DEPTH = 16  # ~16 MiB dem giua nen va upload
+_QUEUE_DEPTH = 16  # khoang 16 MiB dem giua nen va upload
 
 
 class JobCancelled(Exception):
@@ -43,7 +43,7 @@ class _Aborted(Exception):
 
 
 class _QueueSink:
-    """Dau cuoi pipeline: day tung doan da ma hoa vao queue cho thread upload."""
+    """Cuoi pipeline: day tung doan da ma hoa vao queue cho thread upload."""
 
     def __init__(self, q, abort):
         self.q, self.abort = q, abort
@@ -54,7 +54,7 @@ class _QueueSink:
         return len(data)
 
     def put(self, item):
-        """Cho toi khi hang doi co cho; thread upload da chet (abort) thi dung, khong cho mai. None = het du lieu."""
+        """Cho toi khi hang doi co cho. Thread upload da chet (abort) thi dung, khong cho mai. None la het du lieu."""
         while True:
             if self.abort.is_set():
                 raise _Aborted()
@@ -65,7 +65,7 @@ class _QueueSink:
 
 
 class _Counter(io.RawIOBase):
-    """Lop mong cho tarfile (can tell()) + dem byte chua nen."""
+    """Lop mong cho tarfile (can tell()), dem luon so byte chua nen."""
 
     def __init__(self, inner):
         super().__init__()
@@ -84,9 +84,10 @@ class _Counter(io.RawIOBase):
 
 
 class _HashingReader:
-    """Doc DUNG `size` byte (tarfile yeu cau), bam SHA-256 tren duong di.
-    File bi rut ngan giua chung -> bu 0 va danh dau; file dai them -> chi lay `size` byte. Khong doc tiep duoc (vung bi
-    khoa, cung tu hong) -> bu 0 va giu loi o `error`: file nay khong tinh la da sao luu."""
+    """Doc dung `size` byte vi tarfile yeu cau vay, vua doc vua bam SHA-256.
+
+    File bi rut ngan giua chung thi bu 0 va danh dau, dai them thi chi lay `size` byte. Khong doc tiep duoc (vung bi
+    khoa, cung tu hong) thi bu 0 va giu loi o `error`, file nay khong tinh la da sao luu."""
 
     def __init__(self, f, size, on_bytes):
         self.f, self.left, self.on_bytes = f, size, on_bytes
@@ -127,7 +128,7 @@ def _safe_name(s):
 
 def perform_backup(user, paths=None, backup_type="full", components=None, progress_cb=None, full=None):
     """
-    Backup chon loc theo thanh phan. Tra ve dict:
+    Sao luu cac thanh phan duoc chon. Tra ve dict:
       {success, filename, size, sha256, components, snapshot_summary, stats}
     progress_cb(percent, message) co the nem JobCancelled de dung.
     """
@@ -140,25 +141,26 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
             except JobCancelled:
                 if cancellable:
                     raise
-                # Du lieu da len kho xong: huy luc nay chi de lai file mo coi -> cho hoan tat
+                # Du lieu da len kho xong, huy luc nay chi de lai file mo coi nen cho hoan tat
         log.info("[%3d%%] %s", int(p), m)
 
-    # ----- thanh phan -----
+    # --- thanh phan
     comps = [c for c in (components or config.BACKUP_COMPONENTS) if c in config.BACKUP_COMPONENTS]
     comps = comps or list(config.BACKUP_COMPONENTS)
     do_files = "files" in comps
-    # full: agent bao nguoi dung da chon TOAN BO (phan file da chep rieng ra noi chi dinh) -> van kem SQL + Registry
+    # full: agent bao nguoi dung da chon toan bo. Phan file tuy da chep rieng ra noi khac, ban nay van kem SQL va
+    # Registry.
     is_full = full if full is not None else set(comps) >= set(config.BACKUP_COMPONENTS)
     backup_type = "full" if is_full else "selected"
 
-    # duoi ngau nhien: hai may cua cung tai khoan sao luu trong cung mot giay khong duoc trung ten
+    # Duoi ngau nhien de hai may cua cung tai khoan sao luu trong cung mot giay khong trung ten
     filename = f"backup_{_safe_name(user['username'])}_{datetime.now():%Y%m%d_%H%M%S}_{secrets.token_hex(3)}.bkup"
     work_dir = os.path.join(config.BACKUP_TEMP_DIR, filename[:-5])
     os.makedirs(work_dir, exist_ok=True)
     progress(1, f"Bắt đầu sao lưu ({'toàn bộ' if is_full else 'chọn lọc'}): {', '.join(comps)}")
 
     try:
-        # ===== 1. Danh sach file (chi metadata, chua doc noi dung) =====
+        # 1. Danh sach file, chi lay metadata, chua doc noi dung
         file_list, used_paths, skipped, partial = [], [], [], []
         if do_files:
             want = paths or config.DEFAULT_BACKUP_PATHS
@@ -174,7 +176,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
         if do_files:
             progress(5, f"Tìm thấy {vn_int(len(file_list))} file, {vn_bytes(total_bytes)}")
 
-        # ===== 2. System state / SQL / Registry =====
+        # 2. Cau hinh he thong, SQL, Registry
         progress(6, "Đang ghi nhận cấu hình hệ thống...")
         sys_state = system_state.capture_system_state(comps)
         bak_files, reg_files = [], []
@@ -185,7 +187,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
             progress(10, "Đang xuất Windows Registry...")
             reg_files = sql_registry.backup_registry(os.path.join(work_dir, "registry"))
 
-        # ===== 3. Pipeline tar -> zstd -> AES-GCM -> upload =====
+        # 3. Pipeline tar, zstd, AES-GCM, upload
         client = RemoteStorageClient(config.SERVER_URL, headers=user.get("_auth_headers"))
         if not client.ping():
             raise ConnectionError(f"Không kết nối được server {config.SERVER_URL}")
@@ -277,7 +279,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                             "total_files": len(snap_files),
                             "total_size": sum(v["size"] for v in snap_files.values()),
                             "skipped": skipped[:500], "skipped_total": len(skipped),
-                            "partial": partial}  # co trong _data/ nhung moi doc duoc mot phan: khong khoi phuc
+                            "partial": partial}  # co trong _data/ nhung chi doc duoc mot phan nen khong khoi phuc
                 _add_json(tar, "_meta/snapshot.json", snapshot)
             zw.close()
             enc.close()

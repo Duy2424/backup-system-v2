@@ -1,29 +1,30 @@
 <#
-    Khoa quyen thu muc cai dat - dung chung cho deploy\agent\cai_dat_agent.ps1, deploy\server\cai_dat_server.ps1 va
+    Khoa quyen thu muc cai dat. Dung chung cho deploy\agent\cai_dat_agent.ps1, deploy\server\cai_dat_server.ps1 va
     deploy\kho\cai_dat_kho.ps1:   . (Join-Path $here '..\common\khoa_thu_muc.ps1')
 
-    Vi sao: task \BackupSystem\* chay bang SYSTEM (agent, server) / LOCAL SERVICE (kho) va nap ma Python tu thu muc
-    cai dat, tu .venv va tu Python goc. Thu muc ma nguoi dung thuong GHI duoc thi ai cung chen duoc ma chay bang
-    SYSTEM (vd D:\ mac dinh cho Users ghi, C:\ cho Authenticated Users sua) -> leo thang dac quyen.
+    Cac task \BackupSystem\* chay bang SYSTEM (agent, server) hoac LOCAL SERVICE (kho), va nap ma Python tu thu muc cai
+    dat, tu .venv va tu Python goc. Neu nguoi dung thuong ghi duoc vao day thi ai cung chen duoc ma chay bang SYSTEM,
+    tuc la leo thang dac quyen. Rat de gap: D:\ mac dinh cho Users ghi, C:\ cho Authenticated Users sua.
 
-    Chinh sach (giong het nhau o ca 3 script: chay script nao, theo thu tu nao cung ra cung mot bo quyen):
-      - chu so huu ca cay: Administrators (nguoi tung chep file mat quyen WRITE_DAC cua chu so huu)
-      - thu muc goc: tat ke thua tu o dia; SYSTEM + Administrators toan quyen (ke thua xuong moi thu ben trong);
-        Users + tai khoan dich vu chi xem duoc chinh thu muc goc. File o goc (backup_system.db, -wal, -shm...) chi admin.
-      - thu muc ma nguon / chuong trinh ($script:CodeDirs: agent, core, server, shared, kho, desktop, deploy, .venv,
-        _internal...): Users + tai khoan dich vu chi DOC / CHAY.
-      - con lai (instance, work, storage, .git, thu muc la): chi SYSTEM + Administrators (tai khoan agent khong phai
-        quan tri - neu co - duoc ghi instance\ va work\).
-      - bi mat: agent\agent_config.txt (ma dang ky may) chi SYSTEM + Administrators; deploy\kho\certs (khoa TLS) chi
-        admin + tai khoan dich vu doc; certs\ca.key chi admin.
-    Tai khoan dich vu duoc tu nhan ra tu cac task \BackupSystem\ dang chay tu thu muc nay (vd kho = LOCAL SERVICE): chay
-    lai cai_dat_agent / cai_dat_server sau cai_dat_kho khong lam mat quyen doc ma kho can.
+    Ca 3 script ap cung mot bo quyen, nen chay script nao, theo thu tu nao cung ra ket qua nhu nhau:
+      - Chu so huu ca cay la Administrators. Nguoi tung chep file vao mat quyen WRITE_DAC di theo chu so huu.
+      - Thu muc goc khong ke thua quyen cua o dia. SYSTEM va Administrators toan quyen, ke thua xuong moi thu ben trong.
+        Users va tai khoan dich vu chi xem duoc chinh thu muc goc. File nam o goc (backup_system.db, -wal, -shm...) chi
+        quan tri vao duoc.
+      - Thu muc ma nguon va chuong trinh ($script:CodeDirs: agent, core, server, shared, kho, desktop, deploy, .venv,
+        _internal...): Users va tai khoan dich vu chi doc va chay.
+      - Con lai (instance, work, storage, .git, thu muc la) chi SYSTEM va Administrators vao duoc. Neu agent chay bang
+        tai khoan khong phai quan tri thi tai khoan do duoc ghi instance\, work\ va agent\agent_config.txt.
+      - Bi mat: agent\agent_config.txt (ma dang ky may) chi SYSTEM va Administrators; deploy\kho\certs (khoa TLS) quan
+        tri va tai khoan dich vu doc duoc; rieng certs\ca.key chi quan tri.
+    Tai khoan dich vu duoc nhan ra tu cac task \BackupSystem\ dang chay tu thu muc nay, vd kho la LOCAL SERVICE. Nho vay
+    chay lai cai_dat_agent hay cai_dat_server sau cai_dat_kho khong lam kho mat quyen doc ma nguon.
 #>
 
-# Windows PowerShell mo tu mot tien trinh con cua PowerShell 7 (vd pytest chay trong pwsh tren GitHub Actions, file .bat
-# hay python goi tu cua so pwsh) thua huong PSModulePath co thu muc module cua PowerShell 7 dung TRUOC. Khi do Get-Acl
-# nap nham Microsoft.PowerShell.Security cua PowerShell 7 va bao "could not be loaded". Dua thu muc module cua chinh
-# Windows PowerShell len dau de module trung ten luon lay ban dung (pwsh 7 chay thang script nay thi khong can).
+# Windows PowerShell duoc goi tu PowerShell 7 (chay file .bat hay python trong cua so pwsh) thua huong PSModulePath,
+# trong do thu muc module cua PowerShell 7 dung truoc. Get-Acl khi ay nap nham Microsoft.PowerShell.Security cua
+# PowerShell 7 va bao "could not be loaded". Dua thu muc module cua chinh Windows PowerShell len dau thi module trung
+# ten luon lay dung ban. Chay thang script nay bang pwsh 7 thi khong can.
 if ($PSVersionTable.PSEdition -ne 'Core') {
     $env:PSModulePath = (@("$PSHOME\Modules") + @($env:PSModulePath -split ';' |
             Where-Object { $_ -and $_.TrimEnd('\') -ne "$PSHOME\Modules" })) -join ';'
@@ -32,19 +33,20 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 $script:SidSystem = 'S-1-5-18'
 $script:SidAdmins = 'S-1-5-32-544'
 $script:SidUsers = 'S-1-5-32-545'
-# SYSTEM, Administrators, TrustedInstaller, CREATOR OWNER (chi ap cho file chinh nguoi tao tao ra: ai tao duoc file thi
-# da bi bat o ACE khac)
+# SYSTEM, Administrators, TrustedInstaller, CREATOR OWNER. CREATOR OWNER chi ap cho file do chinh nguoi do tao, ma ai
+# tao duoc file thi da bi bat o ACE khac.
 $script:TrustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
     'S-1-3-0')
-# nhom rong: Everyone, Authenticated Users, Users, Guests, INTERACTIVE, ANONYMOUS, LOCAL, CONSOLE LOGON, NETWORK, BATCH,
-# SERVICE, TERMINAL SERVER USER, REMOTE INTERACTIVE (+ Domain Users / Domain Computers)
+# Nhom rong: Everyone, Authenticated Users, Users, Guests, INTERACTIVE, ANONYMOUS, LOCAL, CONSOLE LOGON, NETWORK, BATCH,
+# SERVICE, TERMINAL SERVER USER, REMOTE INTERACTIVE. Test-BroadSid tinh them Domain Users va Domain Computers.
 $script:BroadSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-32-546', 'S-1-5-4', 'S-1-5-7', 'S-1-2-0', 'S-1-2-1',
     'S-1-5-2', 'S-1-5-3', 'S-1-5-6', 'S-1-5-13', 'S-1-5-14')
-# thu muc ma nguon / chuong trinh: nguoi dung + tai khoan dich vu chi DOC / CHAY
-# ('bench', 'test-scripts': chi con tren may cai tu ban cu - van khoa neu con sot lai)
+# Thu muc ma nguon va chuong trinh: nguoi dung va tai khoan dich vu chi doc va chay. 'bench', 'tests', 'test-scripts'
+# khong co trong ban nay nhung van khoa neu may con sot lai tu ban cu.
 $script:CodeDirs = @('agent', 'core', 'server', 'shared', 'kho', 'desktop', 'deploy', 'scripts', 'config', 'bench',
     'tests', 'test-scripts', 'dist', '.venv', '_internal')
-# quyen SUA: ghi / them du lieu, ghi thuoc tinh, xoa, xoa con, doi quyen, doi chu (+ GENERIC_ALL / GENERIC_WRITE)
+# Nhung quyen tinh la sua duoc: ghi va them du lieu, ghi thuoc tinh, xoa, xoa con, doi quyen, doi chu, GENERIC_ALL,
+# GENERIC_WRITE
 $script:WriteMask = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
 
 function ConvertTo-Sid([string]$Account) {
@@ -73,8 +75,9 @@ function Test-PathInside([string]$Path, [string]$Dir) {
 }
 
 function Get-UnsafeWriter {
-    # Ai ngoai SYSTEM / Administrators / TrustedInstaller SUA duoc $Path: co quyen ghi / xoa / doi quyen, hoac la chu
-    # so huu (chu so huu luon doi duoc quyen). Bo qua ACE Deny (danh gia than trong: co the bao thua, khong bao sot).
+    # Tim xem ngoai SYSTEM, Administrators va TrustedInstaller con ai sua duoc $Path: nguoi co quyen ghi, xoa, doi
+    # quyen, hoac chu so huu, vi chu so huu luc nao cung doi duoc quyen. ACE Deny duoc bo qua: tha bao thua con hon
+    # bo sot.
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return }
     $acl = Get-Acl -LiteralPath $Path
@@ -95,7 +98,8 @@ function Get-UnsafeWriter {
 }
 
 function Test-LocalAdmin([string]$Sid) {
-    # $true / $false; $null = khong biet (Get-LocalGroupMember loi voi tai khoan mo coi / Azure AD, nhom long nhau)
+    # Tra ve $null khi khong biet chac, vi Get-LocalGroupMember loi voi tai khoan mo coi, tai khoan Azure AD va nhom
+    # long nhau.
     $me = [Security.Principal.WindowsIdentity]::GetCurrent()
     if ($Sid -eq $me.User.Value -and
         ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return $true }
@@ -104,8 +108,8 @@ function Test-LocalAdmin([string]$Sid) {
 }
 
 function Find-ReparsePoint([string]$Dir) {
-    # junction / symlink / file OneDrive trong cay: icacls /T di theo lien ket va doi quyen cua thu muc DICH (vd ai do
-    # da gai junction toi C:\Windows) -> phai dung lai truoc khi doi quyen
+    # Tim junction, symlink va file OneDrive trong cay. icacls /T di theo lien ket va doi quyen cua thu muc dich, vd ai
+    # do gai san junction toi C:\Windows, nen gap lien ket la phai dung truoc khi doi quyen.
     $stack = New-Object System.Collections.Stack
     $stack.Push((New-Object IO.DirectoryInfo($Dir)))
     while ($stack.Count -gt 0) {
@@ -119,11 +123,11 @@ function Find-ReparsePoint([string]$Dir) {
 }
 
 function Get-BackupTaskAccount([string]$Dir) {
-    # Tai khoan (khong phai SYSTEM / quan tri) cua cac task \BackupSystem\ chay tu thu muc $Dir: can doc ma nguon.
+    # Tai khoan thuong (khong phai SYSTEM hay quan tri) dang chay task \BackupSystem\ tu thu muc $Dir, can doc ma nguon.
     foreach ($t in @(Get-ScheduledTask -TaskPath '\BackupSystem\' -ErrorAction SilentlyContinue)) {
         $sid = ConvertTo-Sid $t.Principal.UserId
         if (-not $sid -or $sid -eq $script:SidSystem -or $sid -eq $script:SidAdmins) { continue }
-        if (Test-LocalAdmin $sid) { continue }  # task quan tri chay RunLevel Highest -> da du quyen qua Administrators
+        if (Test-LocalAdmin $sid) { continue }  # chay RunLevel Highest nen da co quyen Administrators
         foreach ($a in @($t.Actions)) {
             $wd = "$($a.WorkingDirectory)".Trim().Trim('"')
             if (-not $wd) { continue }
@@ -137,7 +141,8 @@ function Get-BackupTaskAccount([string]$Dir) {
 }
 
 function Get-BackupKhoDir {
-    # Thu muc kho cua cac task \BackupSystem\ (tham so --kho): kho co quyen NTFS rieng (LOCAL SERVICE ghi them, cam xoa)
+    # Thu muc kho, lay tu tham so --kho cua cac task \BackupSystem\. Kho co quyen NTFS rieng: LOCAL SERVICE ghi them
+    # duoc nhung khong xoa duoc.
     foreach ($t in @(Get-ScheduledTask -TaskPath '\BackupSystem\' -ErrorAction SilentlyContinue)) {
         foreach ($a in @($t.Actions)) {
             if ("$($a.Arguments)" -match '--kho\s+"([^"]+)"') { $Matches[1] }
@@ -149,8 +154,8 @@ function Get-BackupKhoDir {
 function Invoke-Acl {
     param([string]$Path, [string[]]$Arguments, [switch]$PrintOnly)
     if ($PrintOnly) { Write-Host ("CMD icacls.exe $Path " + ($Arguments -join ' ')); return }
-    # PowerShell 5.1: 2>&1 tren lenh ngoai khi ErrorActionPreference = Stop -> dong stderr dau tien thanh loi dung script
-    # (mat thong bao cua icacls). Tam dat Continue, gom ca stdout + stderr, roi xet ma thoat.
+    # O PowerShell 5.1, khi ErrorActionPreference la Stop thi 2>&1 tren lenh ngoai bien dong stderr dau tien thanh loi
+    # dung script, va thong bao cua icacls mat theo. Tam dat Continue, gom ca stdout lan stderr, roi moi xet ma thoat.
     $eap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try { $out = @(& icacls.exe $Path @Arguments 2>&1 | ForEach-Object { "$_" }) }
@@ -161,7 +166,8 @@ function Invoke-Acl {
 }
 
 function Protect-SecretFile {
-    # File bi mat: chi SYSTEM + Administrators (+ $WriteSids sua duoc - agent khong phai quan tri can xoa ma da dung)
+    # File bi mat chi de SYSTEM va Administrators dung. $WriteSids la tai khoan agent khong phai quan tri, can sua duoc
+    # file de xoa ma da dung.
     param([string]$Path, [string[]]$WriteSids = @(), [switch]$PrintOnly)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
     $a = @('/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F') +
@@ -170,7 +176,8 @@ function Protect-SecretFile {
 }
 
 function Protect-CertDir {
-    # certs\ cua Caddy: admin + tai khoan dich vu (Caddy doc server.key, ca.crt, clients\*.crt); ca.key chi admin
+    # certs\ de quan tri va tai khoan dich vu doc, vi Caddy can server.key, ca.crt va clients\*.crt. Rieng ca.key chi
+    # quan tri doc duoc.
     param([string]$Path, [string[]]$ReadSids = @(), [switch]$PrintOnly)
     $a = @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F') +
         @($ReadSids | Where-Object { $_ } | ForEach-Object { "*${_}:(OI)(CI)(RX)" })
@@ -192,11 +199,11 @@ function Confirm-InstallDir([string]$Dir) {
 
 function Lock-InstallDir {
     <#
-        Khoa thu muc cai dat theo chinh sach o dau file. Chay lai bao nhieu lan cung duoc (ket qua nhu nhau).
-        -ServiceSids: tai khoan chay ma tu day ngoai SYSTEM (kho: LOCAL SERVICE) -> doc / chay ma nguon.
-        -DataSids   : tai khoan agent khong phai quan tri -> ghi instance\, work\, agent\agent_config.txt.
-        -KhoDirs    : thu muc kho - khong duoc nam trong thu muc cai dat (kho co quyen NTFS rieng).
-        -PrintOnly  : chi in lenh icacls (khong can quyen admin, khong doi gi).
+        Khoa thu muc cai dat theo chinh sach o dau file. Chay lai bao nhieu lan cung ra ket qua nhu nhau.
+        -ServiceSids: tai khoan ngoai SYSTEM chay ma tu day (kho dung LOCAL SERVICE), duoc doc va chay ma nguon.
+        -DataSids: tai khoan agent khong phai quan tri, duoc ghi instance\, work\ va agent\agent_config.txt.
+        -KhoDirs: thu muc kho. Kho co quyen NTFS rieng nen khong duoc nam trong thu muc cai dat.
+        -PrintOnly: chi in lenh icacls, khong doi gi va khong can quyen Administrator.
     #>
     param(
         [Parameter(Mandatory = $true)][string]$Dir,
@@ -239,9 +246,9 @@ function Lock-InstallDir {
     $who = 'Users'
     if ($ServiceSids.Count) { $who += ', ' + (@($ServiceSids | ForEach-Object { Get-SidName $_ }) -join ', ') }
     Write-Host "== Khoa quyen thu muc cai dat ${Dir}: chi SYSTEM + Administrators sua duoc; $who chi doc/chay ma nguon (co the mat vai phut)"
-    # 1. chu so huu ca cay -> Administrators
+    # 1. dat Administrators lam chu so huu ca cay
     Invoke-Acl $Dir @('/setowner', "*$($script:SidAdmins)", '/T', '/C', '/Q') -PrintOnly:$PrintOnly
-    # 2. goc: bo ke thua tu o dia + ACE rieng con sot (vd cap cho 1 nguoi dung cu the)
+    # 2. o thu muc goc, bo quyen ke thua tu o dia va cac ACE rieng con sot, vd ACE cap cho mot nguoi dung cu the
     $rootArgs = @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(RX)') +
         @($ServiceSids | ForEach-Object { "*${_}:(RX)" })
     Invoke-Acl $Dir $rootArgs -PrintOnly:$PrintOnly
@@ -249,12 +256,12 @@ function Lock-InstallDir {
     $explicit = @((Get-Acl -LiteralPath $Dir).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
         ForEach-Object { $_.IdentityReference.Value } | Where-Object { $keep -notcontains $_ } | Select-Object -Unique)
     foreach ($s in $explicit) { Invoke-Acl $Dir @('/remove:g', "*$s") -PrintOnly:$PrintOnly }
-    # 3. moi thu ben trong: bo ACE rieng, ke thua tu goc -> mac dinh chi SYSTEM + Administrators
+    # 3. moi thu ben trong bo ACE rieng va ke thua tu goc, tuc la mac dinh chi SYSTEM va Administrators
     Invoke-Acl (Join-Path $Dir '*') @('/reset', '/T', '/C', '/Q') -PrintOnly:$PrintOnly
-    # 4. ma nguon / chuong trinh: chi doc / chay
+    # 4. ma nguon va chuong trinh: cho doc va chay
     $readArgs = @('*S-1-5-32-545:(OI)(CI)(RX)') + @($ServiceSids | ForEach-Object { "*${_}:(OI)(CI)(RX)" })
     foreach ($d in $codeDirs) { Invoke-Acl $d (@('/grant') + $readArgs) -PrintOnly:$PrintOnly }
-    # 5. agent chay bang tai khoan khong phai quan tri (neu co): ghi du lieu cua agent
+    # 5. neu agent chay bang tai khoan khong phai quan tri thi cho ghi du lieu cua agent
     if ($DataSids.Count) {
         foreach ($n in 'instance', 'work') {
             $p = Join-Path $Dir $n
@@ -262,7 +269,7 @@ function Lock-InstallDir {
             Invoke-Acl $p (@('/grant') + @($DataSids | ForEach-Object { "*${_}:(OI)(CI)(M)" })) -PrintOnly:$PrintOnly
         }
     }
-    # 6. bi mat
+    # 6. file bi mat
     Protect-SecretFile (Join-Path $Dir 'agent\agent_config.txt') -WriteSids $DataSids -PrintOnly:$PrintOnly
     $certs = Join-Path $Dir 'deploy\kho\certs'
     if (Test-Path -LiteralPath $certs -PathType Container) { Protect-CertDir $certs -ReadSids $ServiceSids -PrintOnly:$PrintOnly }
@@ -291,10 +298,10 @@ function Lock-InstallDir {
 
 function Get-ServicePython {
     <#
-        Python ma task (SYSTEM / LOCAL SERVICE) se chay: .venv trong thu muc cai dat (da khoa) + Python goc ma .venv tro
-        toi (stdlib, DLL). Python goc ma nguoi dung thuong sua duoc -> ai do chen ma chay bang SYSTEM: DUNG LAI. Python cai
-        rieng cho 1 tai khoan quan tri (AppData) -> canh bao. Tra ve duong dan tuyet doi cua python.exe (dang ky task bang
-        duong dan nay - khong de task tim python.exe theo PATH).
+        Tim Python cho task (SYSTEM hoac LOCAL SERVICE) va kiem tra xem no co an toan khong. .venv nam trong thu muc cai
+        dat nen da duoc khoa, nhung .venv con tro toi Python goc (stdlib, DLL). Python goc ma nguoi dung thuong sua duoc
+        thi ho chen duoc ma chay bang SYSTEM, nen phai dung lai. Python cai rieng cho mot tai khoan quan tri (AppData)
+        thi chi canh bao. Tra ve duong dan tuyet doi cua python.exe de dang ky task, khong de task tim theo PATH.
     #>
     param([string]$PythonExe, [string]$InstallDir, [string]$Account = 'SYSTEM', [switch]$PrintOnly)
     $exe = $null

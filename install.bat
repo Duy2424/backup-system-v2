@@ -4,7 +4,7 @@ rem Cai moi truong Python (.venv) theo vai tro cua may:
 rem   install.bat            may chu (server, kho) hoac may tram (agent)
 rem   install.bat console    may quan tri: them app desktop Backup Console (PySide6)
 rem   install.bat dev        may phat trien: them PyInstaller de dong goi .exe
-rem Dat bien NO_PAUSE=1 de khong dung lai cuoi (chay tu script khac).
+rem Goi tu script khac thi dat NO_PAUSE=1 de cuoi cung khong dung lai cho bam phim.
 
 cd /d "%~dp0"
 
@@ -21,7 +21,7 @@ if not defined REQ (
 echo BACKUP SYSTEM - Cai dat (%ROLE%: %REQ%)
 echo.
 
-rem Uu tien trinh khoi chay py (co san khi cai Python tu python.org), roi den python tren PATH
+rem Uu tien lenh py (co san khi cai Python tu python.org), khong co thi dung python tren PATH
 set PYBOOT=
 py -3.11 --version > nul 2>&1 && set "PYBOOT=py -3.11"
 if not defined PYBOOT (

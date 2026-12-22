@@ -8,13 +8,13 @@ __pycache__/
 .installed.cfg
 *.egg
 
-# Virtual environment
+# Moi truong ao
 venv/
 env/
 ENV/
 .venv
 
-# Backup system runtime data
+# Du lieu sinh ra khi chay
 backup_system.db
 *.db
 *.db-wal
@@ -28,15 +28,15 @@ work/*
 snapshots/
 wheels/
 
-# Backup files
+# File sao luu
 *.bkup
 *.bak
 
-# Logs
+# Log
 *.log
 logs/
 
-# IDE / Editor
+# Trinh soan thao, file rac cua he dieu hanh
 .vscode/
 .idea/
 *.swp
@@ -46,31 +46,31 @@ logs/
 Thumbs.db
 desktop.ini
 
-# Dong goi PyInstaller (deploy/build_desktop.ps1)
+# Ket qua dong goi PyInstaller (deploy/build_desktop.ps1)
 /build/
 /dist/
 
-# Windows
+# File chay cua Windows
 *.exe
 *.msi
 *.dll
 
-# Credentials / Secrets
+# Mat khau va khoa
 credentials.json
 secret_key.txt
 *.pem
 *.key
 
-# Config local
+# Cau hinh rieng cua tung may
 agent_config.local.txt
 config.local.py
 
-# Server: khoa phien, mat khau admin lan dau
+# Khoa phien va mat khau admin lan dau cua server
 instance/
 
 .pytest_cache/
 
-# Chung chi mTLS + log Caddy (sinh boi deploy/kho/make_certs.ps1)
+# Chung chi mTLS do deploy/kho/make_certs.ps1 tao, va log cua Caddy
 deploy/kho/certs/
 deploy/kho/logs/
 

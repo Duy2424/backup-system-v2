@@ -1,15 +1,15 @@
 """
 Gioi han toc do gui (token bucket) theo khung gio.
 
-File cau hinh JSON (vd config\\gioi_han_toc_do.json):
+File cau hinh JSON, vd config\\gioi_han_toc_do.json:
   {
     "mac_dinh": null,
     "khung_gio": [
       {"thu": [2, 3, 4, 5, 6], "tu": "08:00", "den": "17:30", "toc_do": "2MB/s"}
     ]
   }
-thu: 2 = Thu Hai ... 8 = Chu Nhat. toc_do: "2MB/s", "512KB/s", so byte/giay, hoac null = khong gioi han.
-Khung qua nua dem duoc ("tu" 22:00, "den" 06:00): thu la ngay BAT DAU khung, phan rang sang thuoc ngay hom sau.
+thu: 2 la Thu Hai, 8 la Chu Nhat. toc_do: "2MB/s", "512KB/s", so byte moi giay, hoac null la khong gioi han.
+Khung qua nua dem thi thu tinh theo ngay bat dau: 22:00 Thu Hai den 06:00 Thu Ba ghi la thu 2.
 """
 import json
 import re
@@ -20,7 +20,7 @@ _UNITS = {"": 1, "B": 1, "KB": 1024, "KIB": 1024, "MB": 1024 ** 2, "MIB": 1024 *
 
 
 def parse_rate(v):
-    """'2MB/s' -> 2097152; None/0/'' -> None (khong gioi han)."""
+    """'2MB/s' thanh 2097152. None, 0 hoac '' thanh None, tuc khong gioi han."""
     if v in (None, "", 0, "0"):
         return None
     if isinstance(v, (int, float)):
@@ -57,14 +57,14 @@ class Schedule:
         return cls(d.get("khung_gio", []), d.get("mac_dinh"))
 
     def rate_at(self, when):
-        """Toc do (byte/giay) tai thoi diem `when`; None = khong gioi han."""
-        thu = when.isoweekday() + 1  # Mon=1 -> "Thu 2"; Sun=7 -> 8
+        """Toc do (byte/giay) luc `when`, None la khong gioi han."""
+        thu = when.isoweekday() + 1  # isoweekday: Thu Hai la 1, Chu Nhat la 7
         minute = when.hour * 60 + when.minute
         yesterday = 8 if thu == 2 else thu - 1
         for days, start, end, rate in self.rules:
             if start < end:
                 hit = thu in days and start <= minute < end
-            else:  # qua nua dem
+            else:  # khung qua nua dem
                 hit = (thu in days and minute >= start) or (yesterday in days and minute < end)
             if hit:
                 return rate
@@ -72,7 +72,7 @@ class Schedule:
 
 
 class RateLimiter:
-    """Token bucket: dung luong = 1 giay o toc do hien hanh (cho phep burst ngan)."""
+    """Token bucket. Dung luong bang mot giay o toc do hien tai nen cho phep gui don trong choc lat."""
 
     def __init__(self, schedule=None, rate=None, now=datetime.now, monotonic=time.monotonic, sleep=time.sleep):
         self.schedule = schedule
@@ -86,20 +86,20 @@ class RateLimiter:
         return self.schedule.rate_at(self.now()) if self.schedule else self.fixed
 
     def consume(self, n):
-        """Doi den khi duoc phep gui them n byte."""
+        """Cho den khi duoc gui them n byte."""
         while n > 0:
             rate = self.current_rate()
             t = self.monotonic()
-            if rate != self.rate:  # vua qua moc gio: ap muc moi ngay
+            if rate != self.rate:  # vua qua moc gio, doi sang muc moi ngay
                 self.rate, self.tokens = rate, 0.0
                 self.last = t
             if rate is None:
                 return
-            self.tokens = min(max(1.0, rate), self.tokens + (t - self.last) * rate)  # du cho mot phan
+            self.tokens = min(max(1.0, rate), self.tokens + (t - self.last) * rate)  # toi thieu 1 de du mot phan
             self.last = t
-            piece = min(n, max(1.0, rate / 4))  # phan nho -> doi muc kip thoi
+            piece = min(n, max(1.0, rate / 4))  # phan nho de kip doi muc
             if self.tokens >= piece:
                 self.tokens -= piece
                 n -= piece
                 continue
-            self.sleep((piece - self.tokens) / rate)  # <= 0,25 s -> qua moc gio la doi muc ngay
+            self.sleep((piece - self.tokens) / rate)  # toi da 0,25 s nen qua moc gio la doi muc ngay

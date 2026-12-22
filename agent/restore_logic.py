@@ -1,7 +1,8 @@
 """
-Khoi phuc ban .bkup: tai stream -> giai ma -> giai nen ra thu muc tam, kiem tra xong moi ghi vao du lieu that.
+Khoi phuc ban .bkup. File duoc tai, giai ma va giai nen lien mach ra thu muc tam, kiem tra xong moi ghi vao du lieu
+that.
 
-Chi ghi file thieu/khac. Xoa file thua, khoi phuc ra thu muc khac, ap lai cau hinh he thong la tuy chon.
+Chi ghi file thieu hoac khac. Xoa file thua, khoi phuc ra thu muc khac va ap lai cau hinh he thong la tuy chon.
 """
 import errno
 import json
@@ -27,7 +28,7 @@ log = logging.getLogger("agent.restore")
 
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 COPY_BUF = 1024 * 1024
-HIDDEN_ATTRS = 0x1 | 0x2 | 0x4  # READONLY HIDDEN SYSTEM
+HIDDEN_ATTRS = 0x1 | 0x2 | 0x4  # READONLY, HIDDEN, SYSTEM
 
 
 class _CountingReader:
@@ -41,14 +42,15 @@ class _CountingReader:
 
 
 def _open_tar_stream(plain):
-    """plain: BufferedReader da giai ma. Tu nhan dien zstd / gzip (ban cu)."""
+    """plain la BufferedReader da giai ma. Tu nhan ra zstd hay gzip (ban cu)."""
     if plain.peek(4)[:4] == ZSTD_MAGIC:
         return tarfile.open(fileobj=zstandard.ZstdDecompressor().stream_reader(plain), mode="r|")
     return tarfile.open(fileobj=plain, mode="r|*")
 
 
 def _safe_dest(root, name):
-    """Duong dan dich an toan (chan ../, duong dan tuyet doi, o dia), dang \\\\?\\ de ten nhu "bao cao." giu nguyen."""
+    """Duong dan dich an toan: chan ../, duong dan tuyet doi va o dia. Tra ve dang \\\\?\\ de giu dung ten nhu "bao
+    cao."."""
     parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
     if not parts or any(p == ".." or ":" in p for p in parts):
         return None
@@ -56,9 +58,10 @@ def _safe_dest(root, name):
 
 
 def extract_stream(tar, dest_root, dest_for=None, errors=None):
-    """Giai nen tuan tu (che do stream). Chi file thuong + thu muc. Tra ve (ok, bo_qua).
-    dest_for(name) -> duong dan dich (None = bo qua); mac dinh giai nen vao dest_root.
-    errors (danh sach): file khong ghi duoc (dang mo, het quyen) thi ghi vao day va lam tiep; khong co thi nem loi."""
+    """Giai nen tuan tu, chi lay file thuong va thu muc. Tra ve (ok, bo_qua).
+
+    dest_for(name) cho biet duong dan dich, None la bo qua. Khong truyen thi giai nen vao dest_root.
+    errors la danh sach nhan cac file khong ghi duoc (dang mo, het quyen) de lam tiep. Khong truyen thi nem loi."""
     ok = skipped = 0
     for m in tar:
         name = real_name(m.name)
@@ -88,11 +91,11 @@ def extract_stream(tar, dest_root, dest_for=None, errors=None):
 
 
 def _place(src, dst, info):
-    """Dua file da giai nen vao cho. Loi giua chung (dia day, dang mo) thi file dich con nguyen."""
+    """Dua file da giai nen vao cho. Loi giua chung (dia day, file dang mo) thi file dich con nguyen."""
     os.makedirs(long_path(os.path.dirname(dst)), exist_ok=True)
     make_writable(dst)
     try:
-        retry_locked(os.replace, long_path(src), long_path(dst))  # cung o dia: doi ten, khong chep
+        retry_locked(os.replace, long_path(src), long_path(dst))  # cung o dia thi chi doi ten, khong chep
     except OSError as e:
         if e.errno != errno.EXDEV:
             raise
@@ -104,8 +107,10 @@ def _place(src, dst, info):
 
 def _extra_files(backup_snap, extra, current):
     """Chon trong `extra` (rel co tren may, khong co trong ban sao luu) nhung file duoc xoa. Tra ve (rel duoc xoa, so
-    file giu lai, ly do khong xoa gi | None). File / thu muc luc sao luu khong doc duoc thi giu: .bkup khong co ban nao
-    cua chung. Ten chi khac chu hoa / thuong la cung mot file."""
+    file giu lai, ly do khong xoa gi hoac None).
+
+    File hay thu muc khong doc duoc luc sao luu thi giu lai, vi .bkup khong co ban nao cua chung. Ten chi khac chu hoa /
+    thuong la cung mot file."""
     skipped = backup_snap.get("skipped") or []
     if backup_snap.get("skipped_total", 0) > len(skipped) or ("skipped_total" not in backup_snap and len(skipped) >= 500):
         return [], len(extra), "không xoá file thừa vì lúc sao lưu có quá nhiều file không đọc được"
@@ -118,8 +123,9 @@ def _extra_files(backup_snap, extra, current):
 def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, delete_extra=False,
                     target_dir=None, restore_system=True):
     """
-    Tra ve {success, dry_run, compare_result, system_diffs, components, backup_date}, kem errors + errors_count (file
-    khong ghi duoc), delete_errors, kept_unreadable, delete_skipped (xem _extra_files) neu co.
+    Tra ve {success, dry_run, compare_result, system_diffs, components, backup_date}. Neu co thi kem errors va
+    errors_count (file khong ghi duoc), delete_errors, kept_unreadable, delete_skipped (xem _extra_files).
+
     progress_cb(percent, message) co the nem JobCancelled.
     """
     def progress(p, m):
@@ -133,7 +139,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
     os.makedirs(extract_dir, exist_ok=True)
     errors, notes = [], {}
     try:
-        # ===== 1. Tai + giai ma + giai nen (stream) =====
+        # 1. Tai, giai ma, giai nen
         progress(2, f"Đang tải {backup_filename} ...")
         client = RemoteStorageClient(config.SERVER_URL, headers=user.get("_auth_headers"))
         resp = client.download_stream(backup_filename)
@@ -150,7 +156,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                          f"Đã tải và giải mã {vn_num(got[0] / 1048576, 0)}/{vn_mb(total, 0)}")
 
         def dest_for(name):
-            # Khoi phuc ra thu muc khac: ghi thang _data/... vao dich (khong qua thu muc tam roi chuyen)
+            # Khoi phuc ra thu muc khac thi ghi thang _data/... vao dich, khong qua thu muc tam
             top, _, rest = name.partition("/")
             if target_dir and top == "_data" and rest:
                 return None if dry_run else _safe_dest(target_dir, rest)
@@ -164,9 +170,9 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
             resp.close()
         progress(60, f"Giải nén và xác thực xong: {vn_int(n_ok)} mục" + (f", bỏ qua {n_skip}" if n_skip else ""))
 
-        # ===== 2. Metadata =====
+        # 2. Metadata
         def load_meta(name, required=False):
-            # doc dang byte: ten file trong danh muc co the chua nua ky tu UTF-16
+            # Doc dang byte vi ten file trong danh muc co the chua nua ky tu UTF-16
             p = os.path.join(extract_dir, "_meta", name)
             if not required and not os.path.exists(p):
                 return None
@@ -183,10 +189,10 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                                       "to_delete": 0, "to_overwrite": 0, "unchanged": 0}}
         data_dir = os.path.join(extract_dir, "_data")
 
-        # ===== 3a. Khoi phuc ra thu muc khac: du lieu da duoc ghi thang vao dich luc giai nen =====
+        # 3a. Khoi phuc ra thu muc khac: du lieu da nam o dich tu luc giai nen
         if target_dir and backup_snap is not None:
             if not dry_run:
-                for rel in backup_snap.get("partial") or []:  # moi doc duoc mot phan luc sao luu: khong giao file hong
+                for rel in backup_snap.get("partial") or []:  # luc sao luu chi doc duoc mot phan, khong giao file hong
                     dest = _safe_dest(target_dir, rel)
                     if dest and os.path.isfile(long_path(dest)):
                         os.remove(long_path(dest))
@@ -197,7 +203,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
             compare_result["summary"].update(total_backup=len(backup_snap["files"]), to_add=n_done)
             sys_diffs = []
         else:
-            # ===== 3b. So sanh voi hien tai =====
+            # 3b. So sanh voi hien tai
             current_snap = None
             if backup_snap is not None:
                 progress(65, "Đang so sánh với dữ liệu hiện tại...")
@@ -218,7 +224,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                 sys_diffs = system_state.compare_system_state(backup_state, current_state)
 
             if not dry_run:
-                # SQL + Registry (neu co)
+                # SQL va Registry, neu co
                 sql_dir = os.path.join(extract_dir, "_sql")
                 if restore_system and os.path.isdir(sql_dir):
                     for bak in sorted(f for f in os.listdir(sql_dir) if f.endswith(".bak")):
@@ -259,8 +265,8 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
         if dry_run:
             progress(100, "Chạy thử xong (không thay đổi gì)")
         else:
-            # Bao 100% truoc khi doi mang: doi IP/firewall co the cat ket noi toi server. Co file loi thi chua bao xong:
-            # agent se bao that bai kem ten file.
+            # Bao 100% truoc khi doi mang, vi doi IP hay tuong lua co the cat ket noi toi server. Co file loi thi chua
+            # bao xong, agent se bao that bai kem ten file.
             progress(99 if errors else 100, f"Khôi phục xong trong {vn_num(secs)} giây" +
                      (", đang áp dụng cấu hình hệ thống..." if backup_state and restore_system and not target_dir else ""))
             if backup_state and restore_system and not target_dir:

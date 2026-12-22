@@ -1,6 +1,6 @@
 """
-May tram: danh sach + chi tiet tung may (RPO rieng, quyen admin, engine), them may moi (dia chi Tailscale/LAN,
-cau hinh dan vao agent), thong tin he thong va duyet thu muc qua kenh dieu khien, doi ten / khoa / go may.
+May tram: danh sach va chi tiet tung may (RPO rieng, quyen admin, engine), them may moi (dia chi Tailscale/LAN, cau hinh
+dan vao agent), thong tin he thong va duyet thu muc qua kenh dieu khien, doi ten, khoa, go may.
 """
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget
@@ -28,11 +28,12 @@ class AddMachineDialog(Dialog):
         self.api = api
         self.known = set(known_ids) or None  # None: chua co may nao, hoac mo khi danh sach may chua tai xong
         self.info = None
-        self.created = None   # ket qua POST /api/ui/enroll-tokens: ma chi hien 1 lan, khong lay lai duoc tu server
+        self.created = None   # ket qua tao ma dang ky; ma chi hien mot lan, khong lay lai duoc tu server
         self._seen_new = set()
         self.setWindowTitle("Thêm máy trạm")
         fit_to_screen(self, 800, 780)
-        # noi dung trong vung cuon, chan trang (nut Dong) nam ngoai: man hinh thap / zoom 125-150% van dong duoc
+        # Noi dung nam trong vung cuon, chan trang (nut Dong) nam ngoai, de man hinh thap hay zoom 125-150% van dong
+        # duoc
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -74,7 +75,7 @@ class AddMachineDialog(Dialog):
         v.addWidget(self.addr_note)
         if api.is_admin:
             self.save_addr = button("Lưu làm địa chỉ mặc định cho mọi máy", "check", on_click=self._save_public)
-            self.save_addr.setEnabled(False)  # o dia chi con trong: luu luc nay la xoa dia chi mac dinh
+            self.save_addr.setEnabled(False)  # o dia chi con trong, luu luc nay la xoa dia chi mac dinh
             v.addWidget(self.save_addr, 0, Qt.AlignLeft)
 
         v.addWidget(label("Mã đăng ký", "h3"))
@@ -190,12 +191,12 @@ class AddMachineDialog(Dialog):
             self.cfg.setPlainText("")
             self.cmd.setText("")
             return
-        url = url or self.created.get("server_url") or ""  # o dia chi trong (tai loi / vua xoa): dia chi server da chon
+        url = url or self.created.get("server_url") or ""  # o trong (tai loi, vua xoa) thi dung dia chi server da chon
         lines = (self.created.get("config_text") or "").splitlines()
         self.cfg.setPlainText("\n".join(f"SERVER_URL={url}" if ln.startswith("SERVER_URL=") else ln
                                         for ln in lines) + "\n")
         self.cmd.setText(install_cmd(url, self.created.get("code") or ""))
-        self.cmd.setCursorPosition(0)  # lenh dai hon o: hien phan dau, khong phai phan duoi
+        self.cmd.setCursorPosition(0)  # lenh dai hon o, hien phan dau chu khong phai phan duoi
 
     def _create(self):
         body = {"hours": self.expiry.currentData(), "uses": self.uses.value(), "server_url": self._url() or None}
@@ -227,7 +228,7 @@ class AddMachineDialog(Dialog):
             act = ""
             if t.get("status") == "active":
                 act = button("Thu hồi", "x", "danger", on_click=lambda _c=False, t=t: self._revoke(t))
-                act.setProperty("compact", True)  # vua dong 38 px cua bang (nut thuong bi cat mat vien duoi)
+                act.setProperty("compact", True)  # vua dong 38 px cua bang, nut thuong bi cat mat vien duoi
             rows.append((t["id"], [(f"#{t['id']}", t.get("note")), f"{t.get('uses')}/{t.get('max_uses')}",
                                    fmt.fmt_date(t.get("expires_at")), pill_cell(text, kind),
                                    t.get("created_by") or "–", act]))
@@ -259,7 +260,7 @@ class AddMachineDialog(Dialog):
     def _check_new(self):
         def ok(d):
             agents = d.get("agents") or []
-            if self.known is None:  # lan tra loi dau la moc: chi may xuat hien SAU do moi la may moi
+            if self.known is None:  # lan tra loi dau la moc, may xuat hien sau do moi la may moi
                 self.known = {a["id"] for a in agents}
             new = [a for a in agents if a["id"] not in self.known]
             if new:
@@ -267,7 +268,7 @@ class AddMachineDialog(Dialog):
                 self.live.setObjectName("okText")
                 theme.repolish(self.live)
                 ids = {a["id"] for a in new}
-                if ids != self._seen_new:  # may moi vua dang ky -> so luot da dung cua ma doi
+                if ids != self._seen_new:  # may moi vua dang ky thi so luot da dung cua ma doi
                     self._seen_new = ids
                     self._load_codes()
         tasks.run(lambda: self.api.get("/api/ui/agents"), ok, lambda _e: None, owner=self)
@@ -289,7 +290,7 @@ class SysinfoDialog(Dialog):
         self.v.addWidget(self.state)
         self.body = QVBoxLayout()
         self.v.addLayout(self.body)
-        self.v.addStretch(1)  # luc cho / bao loi chua co gi trong body: ten may va thong bao van nam tren cung
+        self.v.addStretch(1)  # chua co gi trong body thi ten may va thong bao van nam tren cung
         foot = QHBoxLayout()
         foot.addStretch(1)
         close = button("Đóng", on_click=self.accept)
@@ -396,7 +397,7 @@ class AgentsPage(Page):
         a = self._current()
         sig = repr(sorted((k, v) for k, v in a.items() if k != "last_seen")) if a else None
         if sig == getattr(self, "_detail_sig", ""):
-            return  # khong doi -> khong ve lai (tranh nhap nhay moi lan tu lam moi)
+            return  # khong doi thi khong ve lai, khoi nhap nhay moi lan tu lam moi
         self._detail_sig = sig
         self._render_detail(a)
 

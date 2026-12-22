@@ -1,5 +1,5 @@
-"""Phan dung chung cua cac nhom route: loi tra ve cho client, doc / kiem tra du lieu gui len, xac thuc (phien app
-+ CSRF, khoa rieng cua may tram), trang thai rieng cua moi app (Runtime) va cac buoc tao job dung o nhieu trang."""
+"""Phan dung chung cua cac nhom route: loi tra ve cho client, doc va kiem tra du lieu gui len, xac thuc (phien app kem
+CSRF, khoa rieng cua may tram), trang thai rieng cua moi app (Runtime), cac buoc tao job."""
 import hmac
 import math
 import os
@@ -14,9 +14,9 @@ from flask import current_app, g, jsonify, request, session
 from shared import config, database
 from server.routes.serializers import job_out
 
-FILENAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,120}\.bkup\Z")  # \Z: $ de lot ky tu xuong dong o cuoi ten
+FILENAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,120}\.bkup\Z")  # \Z vi $ de lot ky tu xuong dong o cuoi ten
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-TOUCH_EVERY = 15      # giay: ghi lai last_seen cua may toi da 1 lan / khoang nay neu khong co gi doi (online = 45 giay)
+TOUCH_EVERY = 15      # giay; khong co gi doi thi chi ghi lai last_seen theo nhip nay (online tinh trong 45 giay)
 
 
 class ApiError(Exception):
@@ -26,8 +26,8 @@ class ApiError(Exception):
 
 
 class LoginLimiter:
-    """Sai mat khau 5 lan -> khoa IP 60 giay."""
-    MAX_TRACKED = 10_000  # quet tu rat nhieu IP: khong de bang dem phinh mai trong bo nho
+    """Sai mat khau 5 lan thi khoa IP 60 giay."""
+    MAX_TRACKED = 10_000  # bi quet tu rat nhieu IP thi bang dem cung khong phinh mai
 
     def __init__(self, max_fails=5, lock_seconds=60):
         self.max_fails, self.lock_seconds = max_fails, lock_seconds
@@ -40,7 +40,7 @@ class LoginLimiter:
 
     def fail(self, ip):
         with self.lock:
-            if len(self.state) >= self.MAX_TRACKED:  # bo cac IP khong con bi khoa (giu cac IP dang bi khoa)
+            if len(self.state) >= self.MAX_TRACKED:  # bo cac IP khong con bi khoa
                 now = time.time()
                 self.state = {k: v for k, v in self.state.items() if v[1] > now}
             fails, _ = self.state.get(ip, (0, 0))
@@ -54,15 +54,15 @@ class LoginLimiter:
 
 
 class Runtime:
-    """Trang thai rieng cua moi app (create_app tao, route doc qua rt()): kenh dieu khien may (hub), danh thuc
-    long-poll, cong gioi han long-poll, dem dang nhap / dang ky sai theo IP va bo nho dem cua API agent."""
+    """Trang thai rieng cua moi app, create_app tao va route doc qua rt(): kenh dieu khien may (hub), danh thuc
+    long-poll, gioi han long-poll, dem dang nhap / dang ky sai theo IP, bo nho dem cua API agent."""
 
     def __init__(self, hub, wake, signal, gate, limiter, enroll_limiter):
         self.hub, self.wake, self.signal, self.gate = hub, wake, signal, gate
         self.limiter, self.enroll_limiter = limiter, enroll_limiter
-        self.touched = {}  # agent_id -> (monotonic, ip, chu ky lan ghi day du) - bot ghi last_seen lap lai vao CSDL
+        self.touched = {}  # {agent_id: (monotonic, ip, chu ky lan ghi day du)}, de bot ghi last_seen lap lai
         self.touched_lock = threading.Lock()
-        # cung 1 job: lan gui lai cho lan dau xong roi moi kiem tra
+        # Cung mot job thi lan gui lai phai cho lan dau xong roi moi kiem tra
         self.done_locks = [threading.Lock() for _ in range(64)]
         self.kho_http = requests.Session()  # proxy kho v2
 
@@ -75,8 +75,8 @@ def rt():
 # --- doc / kiem tra du lieu gui len
 
 def _clean(v):
-    """JSON co the chua nua ky tu UTF-16 ("\\ud800", vd ten file hong tren NTFS): json doc duoc nhung SQLite, file log
-    va cau tra loi khong ghi duoc -> thay bang "?"."""
+    """JSON co the chua nua ky tu UTF-16 ("\\ud800", vd ten file hong tren NTFS). json doc duoc nhung SQLite, file log
+    va cau tra loi khong ghi duoc, nen thay bang "?"."""
     if isinstance(v, str):
         return v if v.isascii() else v.encode("utf-8", "replace").decode("utf-8")
     if isinstance(v, list):
@@ -87,7 +87,7 @@ def _clean(v):
 
 
 def read_json():
-    """Than yeu cau dang JSON (da lam sach). Khong co / khong doc duoc / long nhau qua sau -> None."""
+    """Than yeu cau dang JSON, da lam sach. Khong co, khong doc duoc hoac long nhau qua sau thi tra None."""
     try:
         return _clean(request.get_json(silent=True))
     except RecursionError:
@@ -102,7 +102,8 @@ def _body():
 
 
 def _json_obj():
-    """Body JSON tuy chon: khong co / khong doc duoc -> {}; JSON hop le nhung khong phai object -> 400 (khong 500)."""
+    """Body JSON khong bat buoc. Khong co hoac khong doc duoc thi coi la {}, JSON hop le ma khong phai object thi
+    400."""
     data = read_json()
     if data is None:
         return {}
@@ -112,10 +113,10 @@ def _json_obj():
 
 
 def _int(value, default, lo, hi):
-    """So nguyen tu query/JSON; sai kieu -> 400 thay vi loi 500."""
+    """So nguyen tu query hoac JSON. Sai kieu thi 400 chu khong de thanh loi 500."""
     try:
         return max(lo, min(int(value if value not in (None, "") else default), hi))
-    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON (agent loi / gia mao)
+    except (TypeError, ValueError, OverflowError):  # OverflowError khi JSON co Infinity (agent loi hoac gia mao)
         raise ApiError(400, "Giá trị số không hợp lệ", "bad_number") from None
 
 
@@ -127,25 +128,27 @@ def _components(value):
 
 
 def _pick(value, allowed):
-    """Danh sach ten chon trong `allowed` (JSON tu client): sai kieu -> rong; giu thu tu, bo trung."""
+    """Danh sach ten nam trong `allowed` do client gui len. Sai kieu thi tra rong, giu thu tu, bo trung."""
     if not isinstance(value, (list, tuple)):
         return []
     return list(dict.fromkeys(c for c in value if isinstance(c, str) and c in allowed))
 
 
 def _obj(value):
-    """Doi tuong JSON con do agent gui: sai kieu -> {} (ban sao luu van duoc ghi nhan)."""
+    """Doi tuong JSON con do agent gui. Sai kieu thi coi la {}, ban sao luu van duoc ghi nhan."""
     return value if isinstance(value, dict) else {}
 
 
-COPY_SKIPPED = 100  # agent.file_copy.SKIPPED_KEPT
+COPY_SKIPPED = 100  # bang agent.file_copy.SKIPPED_KEPT
 MAX_STAT = 2 ** 53  # so nguyen lon nhat JSON / JavaScript con giu dung tung don vi
 
 
 def _stat_num(v):
-    """So lieu agent bao (so file, so byte, so giay...): so huu han >= 0, toi da MAX_STAT; sai kieu, am, NaN, vo cuc,
-    true/false -> None. Truoc day luu nguyen van: mot chuoi 'abc' lam trang Tong quan loi 500 va dung luon viec
-    kiem tra RPO cua ca tai khoan."""
+    """So lieu agent bao (so file, so byte, so giay...). Chi nhan so huu han >= 0, cat o MAX_STAT; sai kieu, am, NaN, vo
+    cuc, true/false thi tra None.
+
+    Phai loc vi chi mot chuoi 'abc' lot vao la trang Tong quan loi 500 va viec kiem tra RPO cua ca tai khoan dung
+    luon."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
     if isinstance(v, float) and not math.isfinite(v) or v < 0:
@@ -155,7 +158,7 @@ def _stat_num(v):
 
 
 def _stats_obj(value, limit=64):
-    """Bang thong ke agent bao: chi giu cap ten -> so (da lam sach) hoac true/false."""
+    """Bang thong ke agent bao. Chi giu cac cap ten kem so (da loc) hoac true/false."""
     out = {}
     for k, v in list(_obj(value).items())[:limit]:
         if not isinstance(k, str) or len(k) > 64:
@@ -168,13 +171,15 @@ def _stats_obj(value, limit=64):
 
 
 def _summary_obj(value):
-    """Tom tat snapshot agent bao: tong so file, tong dung luong, so file bo qua - so nguyen >= 0, sai -> bo."""
+    """Tom tat snapshot agent bao: tong so file, tong dung luong, so file bo qua. Gia tri nao khong phai so nguyen >= 0
+    thi bo."""
     v = _obj(value)
     return {k: int(n) for k in ("total_files", "total_size", "skipped") if (n := _stat_num(v.get(k))) is not None}
 
 
 def _copy_items(value, limit=50):
-    """Danh sach muc da chep (sao luu kieu sao chep) agent bao: dung kieu tung truong, app hien thang ra bang."""
+    """Danh sach muc da chep do agent bao (sao luu kieu chep file). Ep dung kieu tung truong vi app hien thang ra
+    bang."""
     out = []
     for it in (value if isinstance(value, list) else [])[:limit]:
         if not isinstance(it, dict):
@@ -186,7 +191,7 @@ def _copy_items(value, limit=50):
                 "replaced": bool(it.get("replaced")) if isinstance(it.get("replaced"), (bool, int)) else False, **n}
         raw = it.get("skipped") or []
         skipped = _strs(raw, COPY_SKIPPED)
-        if skipped:  # muc luc sao luu khong doc duoc: khoi phuc + xoa file thua khong duoc xoa chung
+        if skipped:  # luc sao luu khong doc duoc, nen khoi phuc kem xoa file thua khong duoc xoa chung
             item["skipped"] = skipped
         if it.get("skipped_more") is True or not isinstance(raw, list) or len(raw) != len(skipped):
             item["skipped_more"] = True  # khong biet het nhung muc nao
@@ -195,7 +200,7 @@ def _copy_items(value, limit=50):
 
 
 def _strs(value, limit=1000, maxlen=4096):
-    """Danh sach chuoi do agent gui (duong dan, thanh phan): bo phan tu sai kieu."""
+    """Danh sach chuoi do agent gui (duong dan, thanh phan). Phan tu sai kieu bi bo."""
     return [v[:maxlen] for v in value[:limit] if isinstance(v, str)] if isinstance(value, list) else []
 
 
@@ -214,9 +219,9 @@ _DEST_RE = re.compile(r"^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|/)")  # C:\...,
 
 
 def _copy_options(data, comps):
-    """Thanh phan "files":
-      storage="kho"  -> dong goi vao kho tap trung (v2: ma hoa + khu trung lap; day len cloud bat bien duoc), chi can nguon.
-      mac dinh (copy) -> chep nguyen file ra noi luu (bat buoc) + che do khi da co ban cu."""
+    """Tuy chon cho thanh phan "files".
+      storage="kho"   dong goi vao kho tap trung v2 (ma hoa, khu trung lap, day len cloud duoc), chi can nguon
+      mac dinh        chep nguyen file ra noi luu (bat buoc co) kem che do khi da co ban cu"""
     if "files" not in comps:
         return {}
     if data.get("storage") == "kho":
@@ -259,7 +264,7 @@ def user_dir(user_id):
     return d
 
 
-# --- xac thuc: phien app (+ CSRF voi yeu cau ghi), khoa rieng cua may tram
+# --- xac thuc: phien app (yeu cau ghi phai kem CSRF), khoa rieng cua may tram
 
 def ui_auth(admin=False):
     def deco(f):
@@ -283,8 +288,9 @@ def ui_auth(admin=False):
 
 
 def agent_auth(f):
-    """Chi may da dang ky: X-Agent-Id + X-Agent-Key (khoa rieng tung may; khoa / go may la thu hoi ngay).
-    Token tai khoan (X-Auth-Token) KHONG con dung cho agent: lo token mot may tram khong mo duoc ca tai khoan."""
+    """Chi cho may da dang ky: X-Agent-Id kem X-Agent-Key la khoa rieng tung may, khoa hay go may la mat hieu luc ngay.
+
+    Token tai khoan (X-Auth-Token) khong duoc nhan, de lo token tren mot may tram cung khong mo duoc ca tai khoan."""
     @wraps(f)
     def wrapper(*a, **kw):
         h = request.headers
@@ -324,7 +330,7 @@ def _agent_info():
 
 
 def _touch_agent(current_job=..., seen_only=False):
-    """Cap nhat 'lan cuoi thay' cua may dang goi va tra ve id ban ghi agent cua no."""
+    """Cap nhat lan cuoi thay may dang goi. Tra ve id ban ghi agent cua no."""
     h = request.headers
     aid, ip = g.agent["id"], request.remote_addr
     kw = {"version": h.get("X-Agent-Version", "")[:20] or None, "platform": h.get("X-Agent-Platform", "")[:120] or None,
@@ -343,20 +349,20 @@ def _touch_agent(current_job=..., seen_only=False):
 
 
 def _agent_id():
-    """Id ban ghi agent cua may dang goi (khong doi current_job)."""
+    """Id ban ghi agent cua may dang goi, khong dong toi current_job."""
     return g.agent["id"]
 
 
 def _open_sockets():
-    f = current_app.config.get("open_sockets")  # chi co khi chay waitress (main); test / server khac: khong biet
+    f = current_app.config.get("open_sockets")  # chi co khi chay waitress, server khac thi khong biet
     return f() if f else 0
 
 
 # --- tao job tu app quan tri
 
 def _target_agent(data, default=None):
-    """May se chay job. Khong chon: dung `default`; tai khoan chi co 1 may thi giao cho may do;
-    con lai None (may nao nhan truoc - cach cu). Chon may cua nguoi khac / may bi khoa -> loi."""
+    """May se chay job. Khong chon thi dung `default`; tai khoan chi co mot may thi giao cho may do; con lai tra None,
+    may nao nhan truoc cung duoc. Chon may cua nguoi khac hoac may bi khoa thi bao loi."""
     v = data.get("agent_id") if isinstance(data, dict) else None
     if v in (None, "", 0, "0"):
         if default:
@@ -375,8 +381,8 @@ def _target_agent(data, default=None):
 
 
 def _new_job(job_type, params, agent_id=None, backup_id=None, check_dup=True):
-    """Bam 2 lan / gui lai cung 1 yeu cau -> khong tao them job giong het dang cho/chay (tren cung may); kiem tra va
-    tao nguyen tu trong CSDL (database.create_job unique=True)."""
+    """Tao job. Bam hai lan hay gui lai cung mot yeu cau thi khong tao them job giong het dang cho hoac dang chay tren
+    cung may. Kiem tra va tao nam trong mot giao dich (database.create_job unique=True)."""
     jid = database.create_job(g.user["id"], job_type, params, backup_id=backup_id, agent_id=agent_id,
                               unique=check_dup)
     if jid is None:

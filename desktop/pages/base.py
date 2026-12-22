@@ -1,5 +1,5 @@
-"""Khung chung cua moi man hinh (tieu de, tu lam moi khi dang hien, goi API nen khong chong cheo) va cua hop thoai
-nhap lieu."""
+"""Khung chung cua moi man hinh (tieu de, tu lam moi khi dang hien, goi API nen khong chong cheo) va cua hop thoai nhap
+lieu."""
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
@@ -8,18 +8,18 @@ from desktop.widgets import Dialog, PageHeader, button, scroll, set_busy, toast
 
 
 class FormDialog(Dialog):
-    """Hop thoai nhap lieu: server nhan xong moi dong; loi thi bao va giu nguyen nhung gi da nhap."""
+    """Hop thoai nhap lieu. Server nhan xong moi dong, loi thi bao va giu nguyen nhung gi da nhap."""
     sending = False
 
     def reject(self):
-        """Huỷ, Esc, nut X. Yeu cau da gui di thi dong hop khong rut lai duoc: dong luc do la tuong da huy trong khi may
-        tram van khoi phuc."""
+        """Huỷ, Esc hay nut X. Yeu cau da gui thi dong hop khong rut lai duoc, nen luc do khong cho dong: nguoi dung se
+        tuong da huy trong khi may tram van khoi phuc."""
         if self.sending:
             return toast("Đã gửi yêu cầu, đang chờ server trả lời", "info")
         super().reject()
 
     def add_foot(self, lay, *actions, default=None):
-        """Hang nut cuoi: Huỷ, roi cac nut hanh dong. Enter bam nut `default` (khong ghi: nut cuoi)."""
+        """Hang nut cuoi: Huỷ, roi cac nut hanh dong. Enter bam nut `default`, khong truyen thi la nut cuoi."""
         lay.addStretch(1)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -29,9 +29,9 @@ class FormDialog(Dialog):
         lay.addLayout(row)
 
     def submit(self, btn, fn, keep=None, busy_text="Đang xử lý…"):
-        """Goi API nen, khoa nut trong luc cho. keep: ten truong cua ket qua can giu cho noi mo hop thoai - thanh thuoc
-        tinh cung ten (vd "job" -> self.job)."""
-        if self.sending:  # hop co 2 nut gui (Chạy thử / Khôi phục): moi luc mot yeu cau
+        """Goi API nen, khoa nut trong luc cho. keep la ten cac truong cua ket qua can giu cho noi mo hop thoai, luu
+        thanh thuoc tinh cung ten, vd "job" thanh self.job."""
+        if self.sending:  # hop co 2 nut gui (Chạy thử / Khôi phục), moi luc mot yeu cau
             return
         self.sending = True
         set_busy(btn, True, busy_text)
@@ -55,8 +55,8 @@ class Page(QWidget):
     subtitle = ""
     icon = "info"
     admin_only = False
-    refresh_ms = 0          # tu lam moi khi man hinh dang hien (0 = khong)
-    scrollable = False      # trang dang form dai -> cuon
+    refresh_ms = 0          # tu lam moi khi man hinh dang hien, 0 la khong
+    scrollable = False      # True cho trang dang form dai, de cuon duoc
 
     def __init__(self, ctx):
         super().__init__()
@@ -93,11 +93,11 @@ class Page(QWidget):
         pass
 
     def open_with(self, **kw):
-        """Mo trang kem tham so (vd chon san may) tu trang khac."""
+        """Mo trang kem tham so tu trang khac, vd chon san may."""
 
     def select_wanted(self, table, attr="_want"):
-        """Sau khi tai: chon dong trang khac yeu cau (open_with(select=id)) neu da co trong bang - con chua co thi
-        giu yeu cau cho lan tai sau; khong co yeu cau ma bang chua chon gi thi chon dong dau."""
+        """Sau khi tai, chon dong ma trang khac yeu cau (open_with(select=id)). Dong do chua co trong bang thi giu yeu
+        cau cho lan tai sau. Khong co yeu cau ma bang chua chon gi thi chon dong dau."""
         want = getattr(self, attr, None)
         if want is not None and want in table._ids:
             row = table._ids.index(want)
@@ -108,11 +108,12 @@ class Page(QWidget):
             table.selectRow(0)
 
     def on_overview(self, data):
-        """Du lieu tong quan moi (cua so chinh lay dinh ky)."""
+        """Co du lieu tong quan moi, cua so chinh lay dinh ky."""
 
     # --- vong doi
     def back_online(self):
-        """Co mang tro lai: tai lai phan bi hong. Trang khong tu lam moi (vd Sao luu ngay) truoc day de trong mai."""
+        """Co mang tro lai thi tai lai phan bi hong. Trang khong tu lam moi, vd Sao luu ngay, can cho nay de khong bi
+        trong mai."""
         if self._missed:
             self.refresh()
 
@@ -133,8 +134,8 @@ class Page(QWidget):
                 self._ticking = False
 
     def load(self, key, fn, on_ok, on_err=None, quiet=False):
-        """Goi API nen; cung `key` dang chay: lam moi dinh ky thi bo qua (khong chong yeu cau khi mang cham), nguoi
-        dung vua doi bo loc thi xep hang - chay ngay khi yeu cau truoc xong (khong phai cho chu ky sau)."""
+        """Goi API nen. Cung `key` dang chay thi lam moi dinh ky duoc bo qua, de mang cham khong chong yeu cau. Con
+        nguoi dung vua doi bo loc thi xep hang, chay ngay khi yeu cau truoc xong."""
         if key in self._inflight:
             if not getattr(self, "_ticking", False):
                 self._queued[key] = (fn, on_ok, on_err, quiet)
@@ -167,12 +168,12 @@ class Page(QWidget):
         tasks.run(fn, ok, err, owner=self)
 
     def _offline(self, e):
-        """Loi mang (status 0) khi cua so chinh da biet mat ket noi: thanh trang thai dang bao roi - lam moi dinh ky
-        khong ban them thong bao loi moi vai giay."""
+        """Loi mang (status 0) khi cua so chinh da biet mat ket noi. Thanh trang thai dang bao roi nen lam moi dinh ky
+        khong hien them thong bao loi moi vai giay."""
         return getattr(e, "status", None) == 0 and getattr(self.ctx, "_online", None) is False
 
     def act(self, fn, on_ok=None, button=None, busy_text="Đang xử lý…", ok_msg=None, on_err=None):
-        """Thao tac nguoi dung (bam nut): khoa nut, bao loi bang thong bao noi, xong thi lam moi."""
+        """Thao tac nguoi dung bam nut: khoa nut trong luc cho, loi thi hien thong bao."""
         if button is not None:
             set_busy(button, True, busy_text)
 

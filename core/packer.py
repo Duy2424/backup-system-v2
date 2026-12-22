@@ -1,5 +1,5 @@
 """
-Pack: gom nhieu mau da ma hoa thanh 1 file (~16 MiB).
+Pack gom nhieu mau da ma hoa thanh mot file khoang 16 MiB.
 
   | 0       | 8          | "BSV2PK" 0x01 0x00                                          |
   | 8       | sum(blob)  | blob_1 || ... || blob_n                                     |
@@ -7,7 +7,7 @@ Pack: gom nhieu mau da ma hoa thanh 1 file (~16 MiB).
   | ...     | 32n        | bang ID (ro), cung thu tu blob                               |
   | cuoi-16 | 16         | L (u32) || n (u32) || "BSV2PEND"                             |
 
-pack_id = SHA-256(ca pack). parse_structure() khong can khoa, kho dung de kiem tra pack nhan duoc.
+pack_id la SHA-256 cua ca pack. parse_structure() khong can khoa, kho dung no de kiem tra pack nhan duoc.
 """
 import hashlib
 import re
@@ -26,7 +26,7 @@ MIN_BLOB = 12 + 2 + 16  # nonce + (type + >=1 byte) + tag
 MAX_PACK_SIZE = 64 * 1024 * 1024
 MAX_CHUNKS = 1 << 20
 DEFAULT_TARGET = 16 * 1024 * 1024
-HEX64 = re.compile(r"[0-9a-f]{64}\Z")  # \Z chu khong $: $ khop ca khi cuoi chuoi co ky tu xuong dong
+HEX64 = re.compile(r"[0-9a-f]{64}\Z")  # \Z vi $ van khop khi cuoi chuoi co ky tu xuong dong
 
 
 def is_hex_id(s):
@@ -34,12 +34,12 @@ def is_hex_id(s):
 
 
 def all_hex_ids(ids):
-    """`ids` la list chi gom ID hop le. Xet ca danh sach mot luot: nhanh gap 6 lan xet tung ID (snapshot lon co hang
-    trieu ID)."""
+    """`ids` co phai la list chi gom ID hop le khong. Xet ca danh sach mot luot, nhanh gap 6 lan xet tung ID; snapshot
+    lon co hang trieu ID."""
     try:
         s = "".join(ids)
         return (isinstance(ids, list) and set(map(len, ids)) <= {64} and s == s.lower()
-                and 2 * len(bytes.fromhex(s)) == len(s))  # fromhex bo qua khoang trang: so lai do dai
+                and 2 * len(bytes.fromhex(s)) == len(s))  # fromhex bo qua khoang trang nen phai so lai do dai
     except (TypeError, ValueError):
         return False
 
@@ -53,7 +53,7 @@ class IndexEntry:
 
 
 class PackWriter:
-    """Gom blob vao 1 pack. Dong pack khi them blob tiep theo se vuot `target`."""
+    """Gom blob vao mot pack, dong pack khi blob tiep theo se lam no vuot `target`."""
 
     def __init__(self, keys, target=DEFAULT_TARGET):
         self.keys, self.target = keys, target
@@ -92,8 +92,9 @@ class PackWriter:
 # --- doc / kiem tra
 
 def parse_footer(tail16, total_size=None):
-    """(index_len, n) tu 16 byte cuoi. Kiem tra rang buoc kich thuoc (khong can khoa).
-    total_size=None: chua biet kich thuoc pack (doc tung phan qua Range) -> bo qua kiem tra vung blob."""
+    """Doc (index_len, n) tu 16 byte cuoi va xet kich thuoc co hop ly khong, chua can khoa.
+
+    total_size=None khi chua biet pack lon bao nhieu (doc tung phan qua Range); luc do bo qua phan xet vung blob."""
     if len(tail16) != FOOTER.size:
         raise IntegrityError("pack: thiếu footer")
     index_len, n, magic = FOOTER.unpack(tail16)
@@ -109,7 +110,7 @@ def parse_footer(tail16, total_size=None):
 
 
 def read_index_from_tail(keys, tail):
-    """Giai ma index tu PHAN DUOI pack (index ma hoa + bang ID + footer) - khong can ca pack."""
+    """Giai ma index chi tu phan duoi cua pack (index ma hoa, bang ID, footer), khong can ca pack."""
     index_len, n = parse_footer(tail[-FOOTER.size:])
     if len(tail) < index_len + ID_LEN * n + FOOTER.size:
         raise IntegrityError("pack: phần đuôi quá ngắn")
@@ -130,7 +131,7 @@ def tail_size(index_len, n):
 
 
 def parse_structure(data):
-    """Kiem tra cau truc (khong can khoa). Tra ve (n, index_len, [chunk_id bytes])."""
+    """Kiem tra cau truc, chua can khoa. Tra ve (n, index_len, [chunk_id bytes])."""
     if len(data) > MAX_PACK_SIZE:
         raise IntegrityError("pack: quá lớn")
     if len(data) < len(HEADER) + FOOTER.size or data[:len(HEADER)] != HEADER:
@@ -142,7 +143,7 @@ def parse_structure(data):
 
 
 def read_index(keys, data):
-    """Giai ma + xac thuc index (ca bang ID). Tra ve danh sach IndexEntry."""
+    """Giai ma va xac thuc index, ke ca bang ID. Tra ve danh sach IndexEntry."""
     n, index_len, ids = parse_structure(data)
     ids_start = len(data) - FOOTER.size - ID_LEN * n
     enc_index = data[ids_start - index_len:ids_start]
@@ -163,7 +164,8 @@ def blob_of(data, entry):
 
 
 def verify_pack(data, pack_id, keys=None, read_data=True):
-    """SHA-256 = ten; cau truc; (co khoa) index; (read_data) giai ma moi mau + HMAC."""
+    """Kiem tra SHA-256 khop voi ten, roi cau truc. Co khoa thi kiem tra them index; read_data thi giai ma va tinh HMAC
+    tung mau."""
     if hashlib.sha256(data).hexdigest() != pack_id:
         raise IntegrityError(f"pack {pack_id[:12]}: SHA-256 không khớp tên (pack bị sửa/hỏng)")
     if keys is None:

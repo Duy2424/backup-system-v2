@@ -1,26 +1,28 @@
 <#
 .SYNOPSIS
-    Cai agent sao luu chay nen tren may tram (Scheduled Task \BackupSystem\BackupAgent).
+    Cai agent sao luu chay nen tren may tram, bang Scheduled Task \BackupSystem\BackupAgent.
 
 .DESCRIPTION
-    Mac dinh (-Mode System): chay bang tai khoan SYSTEM khi MAY KHOI DONG - khong can ai dang nhap,
-    du quyen khoi phuc IP / tuong lua / share / route, nguoi dung thuong khong tat duoc.
-    -Mode User: kieu cu - chay khi tai khoan hien tai dang nhap, quyen cao nhat (dung khi can doc o mang
-    da map cua nguoi dung).
+    -Mode System (mac dinh): task chay bang tai khoan SYSTEM ngay khi may khoi dong. Khong can ai dang nhap, du quyen
+    khoi phuc IP, tuong lua, share va route, nguoi dung thuong khong tat duoc.
+    -Mode User: task chay khi tai khoan hien tai dang nhap, voi quyen cao nhat. Dung cach nay khi can doc o mang ma
+    nguoi dung da map.
 
-    Cau hinh: agent\agent_config.txt. Co the dien luon bang tham so (lay tu app quan tri > May tram > Them may >
-    Tao ma dang ky):
+    Cau hinh nam o agent\agent_config.txt. Co the dien luon bang tham so, gia tri lay trong app quan tri, May tram >
+    Them may > Tao ma dang ky:
       -ServerUrl http://may-chu.tailnet.ts.net:5000  -Token <ma dang ky dk_...>  -AgentName "Ke toan 01"
-    -Token la MA DANG KY may (co han, dung cho so may dinh truoc) - KHONG phai token tai khoan. Lan chay dau agent dang
-    ky bang ma do, nhan khoa rieng cua may (instance\agent_identity.json, chi SYSTEM/Admin doc duoc) roi tu xoa ma khoi
-    agent_config.txt. Go may tren app = thu hoi khoa; them lai may can ma moi.
+    -Token la ma dang ky may, co han va chi dung cho so may dinh truoc. Token tai khoan khong dung duoc o day. Lan chay
+    dau, agent dang ky bang ma nay, nhan khoa rieng cua may (instance\agent_identity.json, chi SYSTEM va Administrators
+    doc duoc) roi tu xoa ma khoi agent_config.txt. Go may tren app la thu hoi khoa, muon them lai thi can ma moi.
 
-    Bao mat: task chay bang SYSTEM nap ma tu thu muc chuong trinh, nen script KHOA quyen thu muc nay (chi SYSTEM +
-    Administrators sua duoc, nguoi dung chi doc ma nguon; agent_config.txt / instance\ chi admin) va kiem tra Python goc
-    (deploy\common\khoa_thu_muc.ps1). Can chep ca thu muc deploy\ (agent + common) sang may tram.
+    Task SYSTEM nap ma tu thu muc chuong trinh, nen script khoa quyen thu muc nay: chi SYSTEM va Administrators sua
+    duoc, nguoi dung chi doc duoc ma nguon, con agent_config.txt va instance\ thi chi quan tri vao duoc. Python goc cung
+    duoc kiem tra. Phan nay nam trong deploy\common\khoa_thu_muc.ps1, vi vay phai chep ca thu muc deploy\ (agent va
+    common) sang may tram.
 
-    -Exe <duong dan BackupAgent.exe> : dung ban dong goi (deploy\build_desktop.ps1 -Agent) thay vi Python.
-    -Uninstall : go task.   -PrintOnly : chi in ke hoach (khong can admin, khong doi gi) - dung cho test.
+    -Exe <duong dan BackupAgent.exe>: dung ban dong goi (deploy\build_desktop.ps1 -Agent) thay cho Python.
+    -Uninstall: go task.
+    -PrintOnly: chi in nhung viec se lam, khong doi gi va khong can quyen Administrator.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\agent\cai_dat_agent.ps1 -ServerUrl http://100.101.102.103:5000 -Token dk_abc...
 .EXAMPLE
@@ -66,28 +68,28 @@ if ($Uninstall) {
     exit 0
 }
 
-# ---- 0. kiem tra tham so (truoc khi doi bat cu thu gi)
+# --- 0. kiem tra tham so truoc khi doi bat cu thu gi
 if ($ServerUrl -match '^(https?://)?(127\.|localhost|\[?::1\]?)') {
     throw "SERVER_URL '$ServerUrl' la dia chi loopback - may tram khac khong toi duoc. Dung IP/ten Tailscale cua server."
 }
 $Token = $Token.Trim()
 if ($Token -and -not $Token.StartsWith('dk_')) {
-    # khong in lai gia tri: co the la token tai khoan
+    # khong in gia tri ra man hinh, vi co the la token tai khoan
     throw '-Token phai la MA DANG KY may (dk_...) tao o app quan tri > May tram > Them may. Token tai khoan khong con dung cho agent.'
 }
 
-# ---- 1. khoa quyen thu muc chuong trinh: task chay bang SYSTEM nap ma tu day
+# --- 1. khoa quyen thu muc chuong trinh, noi task SYSTEM nap ma
 $lockDirs = @((Resolve-Path -LiteralPath $RepoDir).ProviderPath.TrimEnd('\'))
 if ($Exe) {
     if (Test-Path -LiteralPath $Exe -PathType Leaf) {
-        $Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath  # task dang ky bang duong dan tuyet doi (khong .\)
+        $Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath  # task can duong dan tuyet doi, khong nhan .\
         $exeDir = Split-Path -Parent $Exe
         if ($exeDir.TrimEnd('\') -ine $lockDirs[0]) { $lockDirs += $exeDir }
     } elseif (-not $PrintOnly) { throw "Khong thay $Exe" }
 }
 foreach ($d in $lockDirs) { Lock-InstallDir -Dir $d -PrintOnly:$PrintOnly }
 
-# ---- 2. cau hinh agent_config.txt
+# --- 2. cau hinh agent_config.txt
 $cfg = Join-Path $RepoDir 'agent\agent_config.txt'
 function Set-CfgLine([string[]]$lines, [string]$key, [string]$value) {
     $found = $false
@@ -105,7 +107,8 @@ if ($ServerUrl -or $Token -or $AgentName) {
         if ($ServerUrl) { $lines = Set-CfgLine $lines 'SERVER_URL' $ServerUrl.TrimEnd('/') }
         if ($Token) { $lines = Set-CfgLine $lines 'AGENT_TOKEN' $Token }
         if ($AgentName) { $lines = Set-CfgLine $lines 'AGENT_NAME' $AgentName }
-        # khoa file TRUOC khi ghi ma (file moi tao ke thua quyen doc cua agent\); ghi de file da co giu nguyen quyen cua no
+        # File moi tao ke thua quyen doc cua agent\, nen phai khoa quyen xong moi ghi ma vao. Ghi de len file co san thi
+        # quyen cua no giu nguyen.
         if (-not (Test-Path -LiteralPath $cfg)) { New-Item -ItemType File -Path $cfg | Out-Null }
         Protect-SecretFile $cfg
         [IO.File]::WriteAllLines($cfg, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
@@ -125,7 +128,7 @@ if (-not $PrintOnly -and (Test-Path $cfg)) {
     } elseif ($tok -and -not $tok.StartsWith('dk_')) {
         Write-Host 'CANH BAO: AGENT_TOKEN trong agent_config.txt khong phai ma dang ky (dk_...) - token tai khoan khong con dung cho agent (agent se tu xoa). Tao ma dang ky o app quan tri > May tram > Them may.'
     }
-    # file mat khau kho: chi SYSTEM + Administrators doc duoc
+    # file mat khau kho chi de SYSTEM va Administrators doc
     $pw = ($text | Where-Object { $_ -match '^\s*V2_PASSWORD_FILE\s*=' } | Select-Object -Last 1) -replace '^\s*V2_PASSWORD_FILE\s*=\s*', ''
     if ($pw -and (Test-Path $pw)) {
         & icacls $pw /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
@@ -133,7 +136,7 @@ if (-not $PrintOnly -and (Test-Path $cfg)) {
     }
 }
 
-# ---- 3. scheduled task (Python: duong dan tuyet doi da kiem tra, khong tim theo PATH luc chay)
+# --- 3. scheduled task, goi Python bang duong dan tuyet doi da kiem tra chu khong tim theo PATH
 if ($Mode -eq 'System') { $when = 'AtStartup SYSTEM'; $acct = 'SYSTEM' } else { $when = "AtLogOn $user"; $acct = $user }
 if ($Exe) { $exePath = $Exe; $arg = '' }
 else { $exePath = Get-ServicePython -PythonExe $PythonExe -InstallDir $RepoDir -Account $acct -PrintOnly:$PrintOnly; $arg = '-B -m agent' }
@@ -150,7 +153,7 @@ if ($Mode -eq 'System') {
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
 }
-# tu chay lai khi loi (moi phut, toi 999 lan), khong gioi han thoi gian, chay ca khi dung pin
+# loi thi moi phut chay lai mot lan, toi da 999 lan; khong gioi han thoi gian chay, dung pin van chay
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskPath $taskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
@@ -158,7 +161,7 @@ Register-ScheduledTask -TaskPath $taskPath -TaskName $TaskName -Action $action -
 Start-ScheduledTask -TaskPath $taskPath -TaskName $TaskName
 Write-Host "Da cai task $taskPath$TaskName ($when) va chay ngay. Log: $RepoDir\work\logs\agent.log"
 if ($Token) {
-    # cho agent dang ky bang dung ma vua dien (identity ghi dau van tay ma = sha256(ma)[:16]; khong luu ma)
+    # Cho agent dang ky bang dung ma vua dien. File identity khong luu ma, chi luu dau van tay sha256(ma)[:16].
     $sha = [Security.Cryptography.SHA256]::Create()
     $fp = (-join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Token)) | ForEach-Object { $_.ToString('x2') })).Substring(0, 16)
     $idFile = Join-Path $RepoDir 'instance\agent_identity.json'

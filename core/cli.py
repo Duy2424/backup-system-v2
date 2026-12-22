@@ -1,9 +1,9 @@
 """
 python -m core <lenh> --repo <thu muc kho> ...
 
-  init, backup, restore, snapshots, check
+  init, backup, verify, restore, ls, snapshots, prune, check
 
-Mat khau: --password-file FILE, bien BACKUP_V2_PASSWORD, hoac nhap tay.
+Mat khau lay tu --password-file, bien BACKUP_V2_PASSWORD, hoac go tay.
 """
 import argparse
 import getpass
@@ -122,7 +122,7 @@ def cmd_restore(args):
 
 
 def _notify(args, payload):
-    """Gui bao cao JSON toi webhook (vd /api/notify cua server). Loi mang khong lam hong lenh chinh."""
+    """Gui bao cao JSON toi webhook, vd /api/notify cua server. Loi mang o day khong lam hong lenh chinh."""
     url = getattr(args, "notify_url", None)
     if not url:
         return

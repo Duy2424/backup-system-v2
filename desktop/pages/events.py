@@ -1,4 +1,4 @@
-"""Canh bao & su kien: sao luu xong / loi, bat thuong, RPO doi mau, cloud... xac nhan Binh thuong / Su co."""
+"""Canh bao va su kien: sao luu xong hay loi, bat thuong, RPO doi mau, cloud... Xac nhan Binh thuong / Su co tai day."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout
 
@@ -43,7 +43,7 @@ class EventsPage(Page):
     def open_with(self, select=None, **_):
         self._want = select
         if select is not None:
-            self.only_open.setChecked(False)  # su kien da xac nhan cung phai hien de chon duoc
+            self.only_open.setChecked(False)  # su kien da xac nhan cung phai hien thi moi chon duoc
 
     def refresh(self):
         params = {"limit": 200}

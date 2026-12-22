@@ -1,4 +1,4 @@
-"""Bo icon net (stroke 1.8, 24x24) cua app."""
+"""Bo icon net cua app (24x24, net 1.8)."""
 import re
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
@@ -91,7 +91,7 @@ def pixmap(name, color=None, size=18, ratio=2.0):
 
 
 def icon(name, color=None, size=18, active_color=None):
-    """QIcon; active_color: mau khi nut dang chon (thanh ben)."""
+    """Tra ve QIcon. active_color la mau khi nut dang duoc chon (thanh ben)."""
     ic = QIcon()
     ic.addPixmap(pixmap(name, color, size), QIcon.Normal, QIcon.Off)
     if active_color:
@@ -100,8 +100,8 @@ def icon(name, color=None, size=18, active_color=None):
     return ic
 
 
-# --- bieu tuong co mau kieu Explorer cho hop chon thu muc (desktop/picker.py): luoi 48x48, mau ghi thang trong
-# hinh. {page}: nen trang giay, doi theo giao dien toi.
+# --- bieu tuong co mau kieu Explorer cho hop chon thu muc (desktop/picker.py)
+# Luoi 48x48, mau ghi thang trong hinh. {page} la nen trang giay, doi theo giao dien toi.
 _PAGE = ('<path d="M12 5h17l10 10v27a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" fill="{page}" stroke="#9aa5b4" '
          'stroke-width="1.5" stroke-linejoin="round"/>'
          '<path d="M29 5v8a2 2 0 0 0 2 2h8" fill="#e7ebf0" stroke="#9aa5b4" stroke-width="1.5" stroke-linejoin="round"/>')
@@ -130,7 +130,7 @@ SHELL = {
     "users": '<circle cx="31" cy="15" r="6.5" fill="#a5a8f3"/><path d="M22 39a13 13 0 0 1 22-9.4V39z" fill="#a5a8f3"/>'
              '<circle cx="18" cy="17" r="7.5" fill="#6b6fe8"/><path d="M3 42a15 15 0 0 1 30 0z" fill="#6b6fe8"/>',
 }
-# mau nhan duoi file (giong icon Office / PDF tren Windows)
+# Mau nhan duoi file, gan giong icon Office / PDF tren Windows
 _EXT_COLORS = [(re.compile(rf"(?:{rx})"), col) for rx, col in (
     (r"xlsx?|xlsm|xlsb|csv|ods", "#1d6f42"), (r"docx?|rtf|odt", "#2b579a"), (r"pptx?|odp", "#c43e1c"), (r"pdf", "#d93025"),
     (r"zip|rar|7z|tar|gz|bkup|iso", "#a16207"), (r"jpe?g|png|gif|bmp|webp|svg|heic|tiff?", "#7c3aed"),
@@ -139,13 +139,14 @@ _EXT_COLORS = [(re.compile(rf"(?:{rx})"), col) for rx, col in (
 
 
 def ext_color(ext):
-    """Mau nhan cho duoi file (chu thuong, khong dau cham); None = file thuong, khong co nhan."""
+    """Mau nhan cho duoi file (chu thuong, khong dau cham). None la file thuong, khong co nhan."""
     return next((col for rx, col in _EXT_COLORS if rx.fullmatch(ext or "")), None)
 
 
 def shell_pixmap(kind, size=48, ext="", ratio=2.0):
     """Bieu tuong co mau: folder / drive / pc / desktop / doc / file / download / image / user / users.
-    ext (chi voi kind="file"): ve them nhan mau co chu XLSX, PDF... Chu ve bang QPainter, khong chen ten file vao SVG."""
+
+    Voi kind="file", ext la chu tren nhan mau (XLSX, PDF...). Chu ve bang QPainter, khong chen ten file vao SVG."""
     col = ext_color(ext) if kind == "file" and ext else None
     tag = ext.upper()[:4] if col else ""
     dark = theme.current.name == "dark"
@@ -167,7 +168,7 @@ def shell_pixmap(kind, size=48, ext="", ratio=2.0):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(col))
             p.drawRoundedRect(box, 2 * k, 2 * k)
-            if size >= 32:  # icon nho (danh sach chi tiet): chi dai mau, chu qua nho khong doc duoc
+            if size >= 32:  # icon nho (danh sach chi tiet) chi co dai mau, vi chu qua nho khong doc duoc
                 f = QFont()
                 f.setFamilies(theme.FONT_FAMILIES)
                 f.setBold(True)
@@ -187,13 +188,13 @@ def shell_icon(kind, size=48, ext=""):
     if ic is None:
         ic = _cache[key] = QIcon()
         pm = shell_pixmap(kind, size, ext)
-        for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected):  # muc dang chon: giu nguyen mau, khong phu mau xam
+        for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected):  # muc dang chon van giu nguyen mau, khong bi phu xam
             ic.addPixmap(pm, mode)
     return ic
 
 
 def app_icon():
-    """Icon ung dung: khien navy + dau check."""
+    """Icon ung dung: khien xanh navy co dau check."""
     ic = QIcon()
     for size in (16, 24, 32, 48, 64, 128, 256):
         s = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'

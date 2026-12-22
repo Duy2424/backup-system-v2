@@ -1,5 +1,5 @@
-"""Canh bao va su kien (xem, xac nhan binh thuong / su co), cai dat Telegram (chi admin) va webhook /api/notify cho
-script tren may quan tri / server."""
+"""Canh bao va su kien (xem, xac nhan binh thuong / su co), cai dat Telegram (chi admin), webhook /api/notify cho script
+tren may quan tri va server."""
 import re
 
 from flask import Blueprint, g, jsonify, request
@@ -12,7 +12,7 @@ from server.routes.serializers import event_out
 bp = Blueprint("notifications", __name__)
 
 
-# --- su kien / thong bao
+# --- su kien
 
 @bp.get("/api/ui/events")
 @ui_auth()
@@ -33,7 +33,7 @@ def ui_event_ack(eid):
     if verdict not in database.ACK_VALUES:
         raise ApiError(400, "Chọn 'binh_thuong' hoặc 'su_co'", "bad_verdict")
     ev = database.ack_event(eid, verdict, g.user["username"])
-    notify.after_web_ack(ev)  # bo nut tren tin Telegram tuong ung (neu da gui)
+    notify.after_web_ack(ev)  # bo nut tren tin Telegram tuong ung, neu da gui
     return jsonify({"event": event_out(ev)})
 
 
@@ -88,10 +88,10 @@ def ui_telegram_test():
     return jsonify({"ok": True, "event": event_out(database.get_event(ev["id"]))})
 
 
-# --- webhook thong bao
-# python -m core verify|backup --notify-url http://127.0.0.1:5000/api/notify?token=<token webhook - app: Cai dat>
-# Token tai khoan chi con dung o day (script tren may quan tri / server), khong dung cho agent.
-# verify_sql_restore.ps1 -NotifyUrl ...   -> ghi su kien + Telegram
+# --- webhook: ghi su kien va bao Telegram
+#   python -m core verify|backup --notify-url http://127.0.0.1:5000/api/notify?token=<token webhook, xem o app: Cai dat>
+#   verify_sql_restore.ps1 -NotifyUrl ...
+# Token tai khoan chi dung duoc o day, cho script tren may quan tri / server, khong dung cho agent.
 
 @bp.post("/api/notify")
 def api_notify():
@@ -103,6 +103,6 @@ def api_notify():
         raise ApiError(400, "Cần JSON", "bad_json")
     try:
         ev = notify.from_webhook(payload, user_id=user["id"])
-    except (TypeError, AttributeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
+    except (TypeError, AttributeError, ValueError, OverflowError):  # OverflowError khi JSON co Infinity
         raise ApiError(400, "Nội dung thông báo không hợp lệ", "bad_payload") from None
     return jsonify({"ok": True, "event_id": ev["id"]})

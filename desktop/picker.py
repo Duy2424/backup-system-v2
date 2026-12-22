@@ -1,10 +1,11 @@
 """
-Hop chon thu muc / file TREN MAY TRAM (khong phai may dang chay app), kieu cua so Open cua Windows: nut lui / tien /
-len, thanh dia chi bam tung cap (bam vao cho trong de go duong dan), o tim trong thu muc, khung trai loi tat, luoi bieu
-tuong lon hoac danh sach chi tiet, o duong dan va nut Chon / Huy o duoi.
+Hop chon thu muc / file tren may tram (khong phai may dang chay app), lam theo cua so Open cua Windows: nut lui / tien /
+len, thanh dia chi bam tung cap, o tim trong thu muc, khung loi tat ben trai, luoi bieu tuong hoac danh sach chi tiet, o
+duong dan va nut Chon / Huy o duoi.
 
-Danh sach lay qua kenh dieu khien nguoc: app -> server -> agent (long-poll). May tram khong mo cong nao, chay qua NAT /
-Tailscale. Hop Open that cua Windows chi duyet duoc o dia cua chinh may dang chay app nen khong dung duoc o day.
+Danh sach lay qua kenh dieu khien nguoc: app hoi server, server hoi agent dang giu long-poll. May tram khong mo cong nao
+nen chay duoc qua NAT hay Tailscale. Hop Open that cua Windows chi duyet duoc o dia cua may dang chay app nen khong dung
+duoc o day.
 """
 import re
 
@@ -19,14 +20,14 @@ from desktop import fmt, icons, tasks, theme
 from desktop.widgets import Dialog, button, copy_text, fit_to_screen, hline, label, plain_tip, tool_button
 from shared.text import fold, natural
 
-VIEW_KEY = "picker/view"  # "icons" | "details" - nho cach xem lan truoc
+VIEW_KEY = "picker/view"  # "icons" hoac "details", nho cach xem lan truoc
 LIST_TIMEOUT = 25
 QUICK_KIND = {"desktop": "desktop", "doc": "doc", "download": "download", "image": "image", "user": "user",
               "users": "users", "drive": "drive"}
 _DRIVE = re.compile(r"[A-Za-z]:\\?")
 
 
-# --- ham thuan (khong dung Qt) - dung chung cho hien thi va kiem thu
+# --- ham thuan, khong dung Qt
 def ext_of(name):
     m = re.search(r"\.([0-9A-Za-z]{1,6})$", name or "")
     return m.group(1).lower() if m else ""
@@ -54,7 +55,8 @@ def type_of(e):
 
 
 def crumbs_of(path):
-    """'C:\\Users\\Duy' -> [('C:\\', 'C:\\'), ('Users', 'C:\\Users'), ('Duy', 'C:\\Users\\Duy')]; '/home/a' tuong tu."""
+    """Tach duong dan thanh cac cap: 'C:\\Users\\Duy' ra [('C:\\', 'C:\\'), ('Users', 'C:\\Users'), ('Duy',
+    'C:\\Users\\Duy')]. '/home/a' cung vay."""
     if not path:
         return []
     win = bool(re.match(r"[A-Za-z]:", path))
@@ -71,7 +73,7 @@ def crumbs_of(path):
 
 
 def parent_of(p):
-    """Thu muc cha tinh tu duong dan ("" = danh sach o dia); dung khi agent chua tra ve parent."""
+    """Thu muc cha tinh tu duong dan, "" la danh sach o dia. Dung khi agent chua tra ve parent."""
     if not p:
         return None
     t = p.rstrip("\\/")
@@ -88,7 +90,7 @@ def norm(p):
     return (p or "").rstrip("\\/").lower()
 
 
-SORTS = (  # theo cot: Ten / Ngay sua / Loai / Kich thuoc; trung thi theo ten
+SORTS = (  # theo cot Ten, Ngay sua, Loai, Kich thuoc; bang nhau thi theo ten
     lambda e: e["_n"],
     lambda e: (e.get("mtime") or "", e["_n"]),
     lambda e: (fold(type_of(e)), e["_n"]),
@@ -97,20 +99,20 @@ SORTS = (  # theo cot: Ten / Ngay sua / Loai / Kich thuoc; trung thi theo ten
 
 
 def sort_entries(items, col=0, desc=False):
-    """Thu muc luon dung truoc file (nhu Explorer), moi nhom sap theo cot da chon."""
+    """Thu muc luon dung truoc file nhu Explorer, trong moi nhom thi sap theo cot da chon."""
     key = SORTS[col]
     dirs = sorted((e for e in items if e["dir"]), key=key, reverse=desc)
     return dirs + sorted((e for e in items if not e["dir"]), key=key, reverse=desc)
 
 
 def _sub16(text, start, length=None):
-    """Cat chuoi theo vi tri UTF-16 cua Qt (ten co emoji: 1 ky tu = 2 don vi)."""
+    """Cat chuoi theo vi tri UTF-16 cua Qt, vi mot emoji la 1 ky tu Python nhung 2 don vi UTF-16."""
     b = text.encode("utf-16-le")
     return b[2 * start:None if length is None else 2 * (start + length)].decode("utf-16-le", errors="replace")
 
 
 def wrap_lines(text, font, width, max_lines=2):
-    """Chia ten thanh toi da max_lines dong, ngat ca giua tu dai (nhu Explorer); con thua thi dong cuoi them "…"."""
+    """Chia ten thanh toi da max_lines dong, ngat ca giua tu dai nhu Explorer. Con thua thi dong cuoi them "…"."""
     lay = QTextLayout(text, font)
     opt = QTextOption()
     opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
@@ -131,8 +133,8 @@ def wrap_lines(text, font, width, max_lines=2):
 
 
 class _TileDelegate(QStyledItemDelegate):
-    """O bieu tuong kieu Explorer: icon 48 o tren, ten toi da 2 dong (Qt chi ngat o khoang trang nen ten dai khong
-    dau cach bi cat con 1 dong)."""
+    """O bieu tuong kieu Explorer: icon 48 o tren, ten toi da 2 dong. Phai tu ngat dong vi Qt chi ngat o khoang trang,
+    ten dai khong dau cach se bi cat con 1 dong."""
     PAD, ICON, GAP = 5, 48, 4
 
     def __init__(self, parent, cell):
@@ -145,7 +147,7 @@ class _TileDelegate(QStyledItemDelegate):
     def paint(self, p, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
-        text, ic = opt.text, QIcon(opt.icon)  # chep: opt.icon tro thang vao option, gan lai ben duoi se mat
+        text, ic = opt.text, QIcon(opt.icon)  # chep ra truoc, vi opt.icon tro thang vao option, gan lai ben duoi la mat
         opt.text, opt.icon = "", QIcon()
         w = opt.widget
         (w.style() if w else QApplication.style()).drawControl(QStyle.CE_ItemViewItem, opt, p, w)  # nen hover / chon
@@ -206,13 +208,13 @@ class _AddrEdit(QLineEdit):
 
     def focusOutEvent(self, ev):
         super().focusOutEvent(ev)
-        if ev.reason() not in (Qt.ActiveWindowFocusReason, Qt.PopupFocusReason):  # doi cua so / menu chuot phai: giu
+        if ev.reason() not in (Qt.ActiveWindowFocusReason, Qt.PopupFocusReason):  # doi cua so, mo menu chuot phai: giu
             self.cancelled.emit()
 
 
 class _AddressBar(QFrame):
-    """Moi cap la mot nut bam duoc; bam vao cho trong -> o go duong dan (Enter: mo, Esc: thoi). Duong dan dai: an bot
-    cap dau, cac cap bi an nam trong nut «."""
+    """Moi cap la mot nut bam duoc, bam vao cho trong thi thanh o go duong dan (Enter de mo, Esc de thoi). Duong dan dai
+    thi an bot cap dau, cac cap bi an nam trong nut «."""
     navigate = Signal(str)
     reload = Signal()
 
@@ -222,7 +224,7 @@ class _AddressBar(QFrame):
         self.setToolTip("Bấm vào chỗ trống để gõ đường dẫn (Ctrl+L)")
         self.root_label = root_label
         self.path = ""
-        self.parts = []  # (dau ›, nut, chu, duong dan)
+        self.parts = []  # [(dau ›, nut, chu, duong dan)]
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 1, 2, 1)
         lay.setSpacing(2)
@@ -230,7 +232,7 @@ class _AddressBar(QFrame):
         pc.setPixmap(icons.shell_pixmap("pc", 18))
         lay.addWidget(pc)
         self.box = QWidget()
-        self.box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)  # khong doi rong hop theo duong dan
+        self.box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)  # khong keo rong hop theo duong dan
         self.box_lay = QHBoxLayout(self.box)
         self.box_lay.setContentsMargins(0, 0, 0, 0)
         self.box_lay.setSpacing(0)
@@ -253,13 +255,13 @@ class _AddressBar(QFrame):
         lay.addWidget(tool_button("refresh", "Tải lại (F5)", self.reload.emit))
 
     def set_path(self, path):
-        """Dung lai cac nut theo duong dan; tra ve ten cap cuoi (cho o tim)."""
+        """Dung lai cac nut theo duong dan. Tra ve ten cap cuoi, de ghi vao o tim."""
         self.path = path or ""
         self.end_edit(fit=False)
         while self.box_lay.count() > 1:  # giu nut « o dau
             w = self.box_lay.takeAt(1).widget()
             if w:
-                w.hide()  # an ngay (deleteLater cho vong su kien), co the dang trong tin hieu clicked cua chinh no
+                w.hide()  # an ngay vi deleteLater con cho vong su kien; nut nay co the dang phat tin hieu clicked
                 w.deleteLater()
         self.parts = []
         segs = [(self.root_label, "")] + [(drive_label(t) if i == 0 and _DRIVE.fullmatch(t) else t, p)
@@ -296,7 +298,7 @@ class _AddressBar(QFrame):
         for i, (s, b, _t, _p) in enumerate(self.parts):
             b.setVisible(i >= k)
             if s:
-                s.setVisible(i > k)  # khong de "« ›"
+                s.setVisible(i > k)  # de khong ra "« ›"
         self.more.setVisible(k > 0)
         menu = self.more.menu()
         menu.clear()
@@ -338,7 +340,7 @@ class SearchEdit(QLineEdit):
     down = Signal()
 
     def keyPressEvent(self, ev):
-        if ev.key() == Qt.Key_Escape and self.text():  # lan dau: xoa tu khoa; lan nua moi dong hop
+        if ev.key() == Qt.Key_Escape and self.text():  # lan dau xoa tu khoa, bam lan nua moi dong hop
             ev.accept()
             self.clear()
             return
@@ -353,7 +355,7 @@ class SearchEdit(QLineEdit):
 class RemoteFolderDialog(Dialog):
     def __init__(self, parent, api, agent_id, agent_name, title="Chọn thư mục", initial="", allow_files=False,
                  pick=True):
-        """pick=False: chi xem (trang May tram) - khong co gi de "Chọn", nhan dup vao file khong dong hop."""
+        """pick=False la chi xem (trang May tram): khong co nut "Chọn", nhan dup vao file khong dong hop."""
         super().__init__(parent)
         self.api, self.agent_id, self.allow_files, self.pick = api, agent_id, allow_files, pick
         self.root_label = agent_name or "Máy trạm"
@@ -538,9 +540,10 @@ class RemoteFolderDialog(Dialog):
 
     # --- tai danh sach
     def _go(self, path, push=True, reselect=None, fallback=False, keep_name=None, focus_view=None):
-        """fallback: duong dan ban dau la file / chua ton tai -> mo thu muc cha va chon san no (nhu hop Open)."""
+        """Mo thu muc `path`. fallback: duong dan ban dau la file hoac chua ton tai thi mo thu muc cha va chon san no,
+        nhu hop Open."""
         path = (path or "").strip()
-        if push and not (self.hi >= 0 and self.hist[self.hi] == path):  # nhan dup khung trai = click + activated
+        if push and not (self.hi >= 0 and self.hist[self.hi] == path):  # nhan dup khung trai phat ca click va activated
             del self.hist[self.hi + 1:]
             self.hist.append(path)
             self.hi = len(self.hist) - 1
@@ -566,15 +569,15 @@ class RemoteFolderDialog(Dialog):
         url = f"/api/ui/agents/{self.agent_id}/fs/list"
         tasks.run(lambda: self.api.get(url, {"path": path}, timeout=LIST_TIMEOUT),
                   lambda d: self._loaded(seq, path, reselect, fallback, keep_name, d),
-                  lambda e: self._failed(seq, path, False, keep_name, e), owner=self)  # loi mang / API: bao luon
+                  lambda e: self._failed(seq, path, False, keep_name, e), owner=self)  # loi mang / API thi bao luon
 
     def _loaded(self, seq, path, reselect, fallback, keep_name, d):
-        if seq != self._seq:  # nguoi dung da di cho khac trong luc cho
+        if seq != self._seq:  # trong luc cho, nguoi dung da di cho khac
             return
         if d.get("error"):
             return self._failed(seq, path, fallback, keep_name, d["error"])
         if d.get("current") is not None:
-            self.current = d["current"]  # agent chuan hoa duong dan (vd d:/ketoan -> d:\ketoan)
+            self.current = d["current"]  # agent chuan hoa duong dan, vd d:/ketoan thanh d:\ketoan
         self.hist[self.hi] = self.current
         self.parent_path = d.get("parent")
         items = [dict(f, dir=True) for f in d.get("folders") or []]
@@ -588,7 +591,7 @@ class RemoteFolderDialog(Dialog):
         self._mark_nav()
         self._render(keep=reselect)
         e = self.shown[self.sel] if self.sel >= 0 else None
-        # chon san muc vua roi (len cha / lui); duong dan ban dau chua ton tai: giu nguyen chu nguoi dung da go
+        # Chon san muc vua roi khi len cha hoac lui. Duong dan ban dau chua ton tai thi giu nguyen chu nguoi dung da go.
         self.name.setText(e["path"] if e and (e["dir"] or self.allow_files) else keep_name or self.current)
         self._sync()
 
@@ -596,7 +599,7 @@ class RemoteFolderDialog(Dialog):
         if seq != self._seq:
             return
         up = parent_of(path) if fallback else None
-        if up is not None and norm(up) != norm(path):  # lui dan toi cap con ton tai (danh sach o dia luon co)
+        if up is not None and norm(up) != norm(path):  # lui dan toi cap con ton tai, cung lam la ve danh sach o dia
             return self._go(up, push=False, reselect=path, fallback=True, keep_name=keep_name or path,
                             focus_view=self._focus_view)
         self._focus_view = False
@@ -621,14 +624,14 @@ class RemoteFolderDialog(Dialog):
         self.msg.setProperty("err", err)
         theme.repolish(self.msg)
         self.stack.setCurrentWidget(self.msg)
-        if inside:  # dang o vung danh sach thi giu focus o day (Backspace van len thu muc cha)
+        if inside:  # dang o vung danh sach thi giu focus o day, de Backspace van len thu muc cha
             self.msg.setFocus()
 
     def _icon(self, e, size):
         return icons.shell_icon(kind_of(e), size, "" if e["dir"] else ext_of(e["name"]))
 
     def _render(self, keep=None):
-        """Loc + sap xep roi ve lai; keep: duong dan can giu chon (mac dinh: muc dang chon)."""
+        """Loc, sap xep roi ve lai. keep la duong dan can giu chon, mac dinh la muc dang chon."""
         if keep is None and 0 <= self.sel < len(self.shown):
             keep = self.shown[self.sel]["path"]
         f = fold(self.filter)
@@ -644,7 +647,7 @@ class RemoteFolderDialog(Dialog):
         else:
             self._fill_table()
         self._status()
-        if self._focus_view:  # vua mo thu muc tu vung danh sach / thanh dia chi: dua focus ve danh sach
+        if self._focus_view:  # vua mo thu muc tu danh sach hay thanh dia chi: dua focus ve danh sach
             (self._active_view() if self.shown else self.msg).setFocus()
             self._focus_view = False
 
@@ -818,7 +821,7 @@ class RemoteFolderDialog(Dialog):
             return
         p = self.parent_path if self.parent_path is not None else parent_of(self.current)
         if p is not None:
-            self._go(p, reselect=self.current)  # len cha: chon san thu muc vua roi (nhu Explorer)
+            self._go(p, reselect=self.current)  # len cha thi chon san thu muc vua roi, nhu Explorer
 
     def _reload(self):
         self._go(self.current, push=False)

@@ -1,4 +1,5 @@
-"""Du lieu phan Mang tren server: profile mang, router MikroTik (mat khau SSH ma hoa AES-256-GCM), ban sao luu router."""
+"""Du lieu phan Mang tren server: profile mang, router MikroTik (mat khau SSH ma hoa AES-256-GCM), ban sao luu
+router."""
 import base64
 import difflib
 import hashlib
@@ -24,11 +25,11 @@ _ALIAS_RE = re.compile(r'^[^"&|<>^%\r\n]{1,128}$')
 
 
 class InputError(ValueError):
-    """Du lieu nguoi dung nhap khong hop le (server tra 400 kem thong bao nay)."""
+    """Du lieu nguoi dung nhap khong hop le, server tra 400 kem thong bao nay."""
 
 
 class NameTaken(Exception):
-    """Da co profile cung ten (khong phan biet hoa thuong) - server tra 409."""
+    """Da co profile cung ten (khong phan biet hoa thuong), server tra 409."""
 
 
 # --- ma hoa mat khau router
@@ -70,14 +71,14 @@ def _mask_prefix(v):
     if not s:
         return 24, "255.255.255.0"
     try:
-        n = ipaddress.ip_network(f"0.0.0.0/{s}")  # ca "24" lan "255.255.255.0"
+        n = ipaddress.ip_network(f"0.0.0.0/{s}")  # nhan ca "24" lan "255.255.255.0"
     except ValueError:
         raise InputError(f"Subnet mask không hợp lệ: {v}") from None
     return n.prefixlen, str(n.netmask)
 
 
 def _items(value, what):
-    """Danh sach doi tuong tu form / file nhap: sai kieu -> bao loi nhap lieu (400), khong loi 500."""
+    """Danh sach doi tuong tu form hoac file nhap. Sai kieu thi bao loi nhap lieu (400), khong de thanh loi 500."""
     if value in (None, ""):
         return []
     if not isinstance(value, list) or not all(isinstance(x, dict) for x in value) or len(value) > 256:
@@ -88,12 +89,12 @@ def _items(value, what):
 def _metric(v, what):
     try:
         return max(1, min(int(v or 1), 9999))
-    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
+    except (TypeError, ValueError, OverflowError):  # OverflowError khi JSON co Infinity
         raise InputError(f"{what}: metric phải là số") from None
 
 
 def manual_state(data):
-    """Form nhap tay tren app -> state cung dinh dang voi system_state.capture_system_state()."""
+    """Doi form nhap tay tren app thanh state cung dinh dang voi system_state.capture_system_state()."""
     adapters, comps = [], []
     for i, a in enumerate(_items(data.get("adapters"), "Danh sách card mạng"), 1):
         name = str(a.get("name") or "").strip()
@@ -131,7 +132,8 @@ def manual_state(data):
 
 
 def clean_state(state):
-    """Profile chup tu agent / nhap file: bo phan khong dung (Wi-Fi co mat khau, bang route dang chay rat dai)."""
+    """Bo phan khong dung khoi profile chup tu agent hoac nhap file: Wi-Fi co mat khau, bang route dang chay thi rat
+    dai."""
     if not isinstance(state, dict):
         raise InputError("Nội dung profile phải là một đối tượng JSON")
     st = {k: v for k, v in state.items() if k not in ("wifi",)}
@@ -145,7 +147,7 @@ def clean_state(state):
         st["router"] = {k: v for k, v in st["router"].items() if k != "route_print"}
     comps = [c for c in st.get("components") or [] if isinstance(c, str) and c in PROFILE_COMPONENTS] \
         if isinstance(st.get("components"), list) else []
-    if not comps:  # file JSON tu 'netplan export' cu: suy ra thanh phan tu khoa co mat
+    if not comps:  # file JSON cu cua 'netplan export': suy ra thanh phan tu cac khoa co mat
         comps = [c for c in PROFILE_COMPONENTS if c in st] + (["ipv4"] if st.get("adapters") else [])
         na = st.get("network_advanced") or {}
         comps += [c for c, k in (("route", "routing_table"), ("hosts", "hosts_file"), ("shares", "network_shares"),
@@ -171,7 +173,7 @@ def _l(v):
 
 
 def summarize(state):
-    """Tom tat de hien thi. Phong ho: profile cu / do ban loi ghi co the sai kieu - danh sach profile khong duoc loi."""
+    """Tom tat de hien thi. Profile cu hoac do ban loi ghi co the sai kieu, danh sach profile van phai hien duoc."""
     st = _d(state)
     ads = []
     for a in _l(st.get("adapters")):
@@ -198,8 +200,8 @@ def profile_out(p, full=False):
 
 
 def _by_name(r):
-    """Sap ten nhu nguoi doc ("Tầng 2" truoc "Tầng 10"); ORDER BY name COLLATE NOCASE thi nguoc lai va day ten bat dau
-    bang chu co dau ("Đà Nẵng") xuong cuoi danh sach."""
+    """Sap ten nhu nguoi doc, "Tầng 2" truoc "Tầng 10". ORDER BY name COLLATE NOCASE lam nguoc lai va day ten bat dau
+    bang chu co dau ("Đà Nẵng") xuong cuoi."""
     return natural(r["name"]), r["name"] or "", r["id"]
 
 
@@ -231,7 +233,8 @@ def check_name(name):
 
 
 def save_profile(user_id, name, state, source, description="", host=None, profile_id=None, rename=True):
-    """rename=True (ket qua chup tu may): trung ten -> them " (2)", " (3)"...; False (tao tu app): trung -> NameTaken."""
+    """Luu profile. Trung ten ma rename=True (ket qua chup tu may) thi them " (2)", " (3)"..., False (tao tu app) thi
+    nem NameTaken."""
     st = clean_state(state)
     now = database.now_iso()
     with database.get_db() as conn:
@@ -239,8 +242,8 @@ def save_profile(user_id, name, state, source, description="", host=None, profil
             conn.execute("UPDATE network_profiles SET state=?, components=?, source=?, host=?, updated_at=? WHERE id=?",
                          (json.dumps(st, ensure_ascii=False), json.dumps(st["components"]), source, host, now, profile_id))
             return profile_id
-        # kiem tra ten + chen trong CUNG 1 giao dich ghi: truoc day 2 yeu cau cung ten cung luc (bam tao 2 lan, 2 may
-        # chup cung 1 profile) deu qua buoc kiem tra roi va rang buoc UNIQUE -> loi 500 / mat ket qua chup
+        # Kiem tra ten va chen trong cung mot giao dich ghi. Tach ra thi hai yeu cau cung ten cung luc (bam tao hai lan,
+        # hai may chup cung mot profile) deu qua buoc kiem tra roi vap rang buoc UNIQUE, mat ket qua chup.
         conn.execute("BEGIN IMMEDIATE")
         base, i = name, 2
         while conn.execute("SELECT 1 FROM network_profiles WHERE user_id=? AND name=? COLLATE NOCASE",
@@ -265,7 +268,7 @@ def update_profile_meta(pid, name=None, description=None):
         args.append(description)
     if sets:
         with database.get_db() as conn:
-            if name is not None:  # doi ten: kiem tra trung + ghi nguyen tu (2 profile doi cung 1 ten cung luc)
+            if name is not None:  # doi ten: kiem tra trung va ghi trong mot giao dich
                 conn.execute("BEGIN IMMEDIATE")
                 r = conn.execute("SELECT user_id FROM network_profiles WHERE id=?", (pid,)).fetchone()
                 if r and conn.execute("SELECT 1 FROM network_profiles WHERE user_id=? AND name=? COLLATE NOCASE "
@@ -351,7 +354,7 @@ def create_router(user_id, d, secret):
                 " VALUES (?, ?, 'mikrotik', ?, ?, ?, ?, ?)",
                 (user_id, d["name"], d["host"], d["port"], d["username"], seal(d["password"], secret),
                  database.now_iso()))
-        except sqlite3.IntegrityError:  # hai yeu cau cung ten cung luc
+        except sqlite3.IntegrityError:  # hai yeu cau cung ten den cung luc
             raise InputError(f"Đã có thiết bị tên '{d['name']}'") from None
         return cur.lastrowid
 
@@ -360,7 +363,7 @@ def update_router(rid, d, secret):
     r = get_router(rid)
     sets = {"name": d["name"], "host": d["host"], "port": d["port"], "username": d["username"]}
     if (r["host"], r["port"]) != (d["host"], d["port"]):
-        sets["host_key"] = None  # doi dia chi -> ghi nhan lai khoa SSH
+        sets["host_key"] = None  # doi dia chi thi ghi nhan lai khoa SSH
     if d.get("password"):
         sets["password_sealed"] = seal(d["password"], secret)
     with database.get_db() as conn:
@@ -372,7 +375,7 @@ def update_router(rid, d, secret):
 
 
 def set_router_seen(rid, info):
-    """Lan ket noi thanh cong: luu thong tin + khoa SSH (lan dau)."""
+    """Ket noi thanh cong: luu thong tin router, lan dau thi luu ca khoa SSH."""
     info = dict(info) if isinstance(info, dict) else {}
     hk = info.pop("host_key", None)
     hk = hk if isinstance(hk, str) and len(hk) <= 4096 else None
@@ -388,7 +391,7 @@ def delete_router(rid):
 
 
 def conn_params(r, secret):
-    """Thong tin ket noi gui cho agent (chi luc agent nhan job, khong luu trong bang jobs)."""
+    """Thong tin ket noi gui cho agent. Chi gui luc agent nhan job, khong luu trong bang jobs."""
     return {"host": r["host"], "port": r["port"], "username": r["username"],
             "password": unseal(r.get("password_sealed"), secret), "host_key": r.get("host_key")}
 
@@ -400,7 +403,7 @@ def router_dir(user_id, rid):
 
 
 def _write_new(path, data):
-    """Kho chi them: khong bao gio ghi de file da co."""
+    """Kho chi them, khong bao gio ghi de file da co."""
     with open(path, "xb") as f:
         f.write(data)
         f.flush()
@@ -468,7 +471,7 @@ def read_rsc(b):
 
 
 def diff_rsc(old_text, new_text, old_label, new_label):
-    """So sanh 2 ban xuat (bo dong ngay gio dau file). Tra ve {added, removed, diff}."""
+    """So sanh hai ban xuat, bo dong ngay gio dau file. Tra ve {added, removed, diff}."""
     from agent.mikrotik import strip_export_header
     a = strip_export_header(old_text).splitlines()
     b = strip_export_header(new_text).splitlines()

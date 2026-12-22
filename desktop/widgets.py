@@ -20,8 +20,8 @@ from desktop import fmt, icons, theme
 
 # --- chu
 def plain_tip(text):
-    """Tooltip hien dung tung ky tu: Qt tu doan HTML cho tooltip (khong tat duoc) -> chu ma Qt se coi la HTML (vd
-    ten may "<b>x</b>" do agent khai) thi boc HTML da escape, giu xuong dong; chu thuong giu nguyen."""
+    """Tooltip hien dung tung ky tu. Qt tu doan HTML cho tooltip va khong tat duoc, nen chu nao Qt se coi la HTML (vd
+    ten may "<b>x</b>" do agent khai) thi escape roi boc HTML, giu xuong dong. Chu thuong giu nguyen."""
     if not text:
         return ""
     text = str(text)
@@ -30,13 +30,13 @@ def plain_tip(text):
     return "<p style='white-space:pre-wrap'>" + html.escape(text) + "</p>"
 
 
-_BREAK, _JOIN = "\u200b", "\u2060"  # ky tu an: duoc xuong dong o day / khong xuong dong o day
+_BREAK, _JOIN = "\u200b", "\u2060"  # ky tu an: cho xuong dong o day, cam xuong dong o day
 _SEPS = "\\/_-.,;:=&?@"
 
 
 def soft_wrap(text):
-    """Cho xuong dong giua chuoi dai khong co khoang trang (duong dan, dia chi, ten file): QLabel chi ngat o khoang
-    trang nen duong dan dai bi cat mat o mep khung. Ngat sau dau phan cach, khong tach "C:" khoi "\\"."""
+    """Cho xuong dong giua chuoi dai khong co khoang trang (duong dan, dia chi, ten file). QLabel chi ngat o khoang
+    trang nen duong dan dai se bi cat mat o mep khung. Ngat sau dau phan cach, khong tach "C:" khoi "\\"."""
     out = []
     for tok in re.split(r"(\s+)", text):
         if len(tok) < 25 or tok.isspace():
@@ -55,8 +55,8 @@ def soft_wrap(text):
 
 
 class Label(QLabel):
-    """Nhan chu: chu dai xuong dong duoc (soft_wrap) nhung text() va chep ra clipboard luon la chu goc - truoc day
-    duong dan chep tu app mang theo ky tu an, dan vao Explorer bi bao khong ton tai."""
+    """Nhan chu dai xuong dong duoc (soft_wrap), nhung text() va chep ra clipboard luon la chu goc. Chep kem ky tu an
+    thi duong dan dan vao Explorer se bi bao khong ton tai."""
 
     def setText(self, text):
         self._raw = "" if text is None else str(text)
@@ -86,9 +86,10 @@ class Label(QLabel):
 
 
 def label(text="", role=None, wrap=False, select=False, rich=False):
-    """Mac dinh CHU THUAN: QLabel tu doan "co the la HTML" nen ten may / duong dan / loi do agent khai (vd
-    "<a href=...>Bam de cap nhat</a>", "<img ...>") tung hien thanh lien ket, anh, chu khong lo. rich=True chi cho
-    chu cua chinh app (phan dong phai html.escape)."""
+    """Tao nhan, mac dinh la chu thuan. QLabel tu doan HTML nen ten may, duong dan hay loi do agent khai (vd "<a
+    href=...>Bam de cap nhat</a>", "<img ...>") co the hien thanh lien ket, anh, chu khong lo.
+
+    rich=True chi danh cho chu cua chinh app, phan dong phai qua html.escape."""
     lb = Label()
     lb.setTextFormat(Qt.RichText if rich else Qt.PlainText)
     if role:
@@ -109,7 +110,7 @@ def hline():
 
 
 def boxed(lay):
-    """Boc layout trong 1 widget KHONG le: QWidget tu them ~9 px moi phia lam cac the lech hang nhau."""
+    """Boc layout trong mot widget khong le. QWidget tu them ~9 px moi phia, lam cac the lech hang nhau."""
     lay.setContentsMargins(0, 0, 0, 0)
     w = QWidget()
     w.setLayout(lay)
@@ -118,8 +119,8 @@ def boxed(lay):
 
 # --- nut
 class Button(QPushButton):
-    """Enter bam nut dang co focus. Trong hop thoai, Enter o o nhap chi bam nut da chon ro bang setDefault(): de Qt tu
-    chon thi no lay nut DAU TIEN - go xong thong tin router / nguoi dung roi Enter la bam "Huỷ", mat het."""
+    """Enter bam nut dang co focus. Trong hop thoai, Enter o o nhap chi bam nut da dat setDefault(). De Qt tu chon thi
+    no lay nut dau tien: go xong thong tin router hay nguoi dung roi Enter la bam "Huỷ", mat het."""
 
     def __init__(self, text=""):
         super().__init__(text)
@@ -176,14 +177,14 @@ def set_busy(btn, on, text="Đang xử lý…"):
 
 
 def set_ready(btns, on, why=""):
-    """Bat / tat nut theo du lieu vua tai; why: goi y khi re chuot vao nut dang tat. Nut dang gui thi set_busy giu."""
+    """Bat / tat nut theo du lieu vua tai. why la goi y khi re chuot vao nut dang tat. Nut dang gui thi set_busy giu."""
     for b in btns:
         if b.property("_label") is None:
             b.setEnabled(on)
             b.setToolTip("" if on else why)
 
 
-# --- nhan trang thai (luon kem chu, khong chi mau)
+# --- nhan trang thai, luon kem chu chu khong chi co mau
 class Pill(QLabel):
     def __init__(self, text="", kind=""):
         super().__init__(text)
@@ -200,8 +201,8 @@ class Pill(QLabel):
 
 
 class Lazy(tuple):
-    """O bang ve bang CellDelegate (khong tao QWidget): Lazy(("pill", text, kind, tip)) | Lazy(("bar", value, kind,
-    width)). Bang hang nghin dong ve, lam moi va cuon nhanh; o khong doi thi khong ve lai."""
+    """O bang do CellDelegate ve, khong tao QWidget: Lazy(("pill", text, kind, tip)) hoac Lazy(("bar", value, kind,
+    width)). Nho vay bang hang nghin dong ve, lam moi va cuon nhanh, o khong doi thi khong ve lai."""
 
 
 def pill_cell(text, kind="", tip=None):
@@ -252,7 +253,7 @@ def agent_pill_cell(a):
     return pill_cell(*_agent_state(a))
 
 
-# --- the (card)
+# --- the
 class Card(QFrame):
     def __init__(self, title=None, actions=(), subtitle=None, padding=16):
         super().__init__()
@@ -284,14 +285,14 @@ class Card(QFrame):
         outer.addWidget(self.body, 1)
 
     def add(self, w, stretch=0):
-        if isinstance(w, QPushButton):  # nut le trong the: canh trai, khong keo het chieu ngang
+        if isinstance(w, QPushButton):  # nut le trong the thi canh trai, khong keo het chieu ngang
             self.lay.addWidget(w, stretch, Qt.AlignLeft)
         else:
             self.lay.addWidget(w, stretch)
         return w
 
     def set_flush(self):
-        """Noi dung sat mep (bang); chua vai px tren / duoi de bang khong de len goc bo tron cua the."""
+        """Noi dung sat mep (bang). Chua vai px tren / duoi de bang khong de len goc bo tron cua the."""
         self.lay.setContentsMargins(1, 0 if self.head else 6, 1, 8)
         return self
 
@@ -351,8 +352,8 @@ class Banner(QFrame):
 
     def set(self, kind, title, text="", icon_name=None):
         self.setProperty("kind", kind)
-        # QSS "#banner[kind=err] #bannerTitle" phu thuoc thuoc tinh cua KHUNG: Qt khong tu ap lai cho nhan con -> phai
-        # ve lai ca nhan, neu khong tieu de giu mau cua lan dat dau tien (banner do ma tieu de mau xanh "info")
+        # Mau tieu de lay theo thuoc tinh cua khung (QSS "#banner[kind=err] #bannerTitle") ma Qt khong tu ap lai cho
+        # nhan con. Phai ve lai ca nhan, khong thi banner do ma tieu de van mau xanh cua lan dat truoc.
         for w in (self, self.title, self.text):
             theme.repolish(w)
         col = theme.color({"ok": "ok", "warn": "warn", "err": "err"}.get(kind, "info"))
@@ -387,8 +388,8 @@ class EmptyState(QWidget):
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 28, 24, 28)
-        # Can giua bang khoang gian tren / duoi, khong dat alignment cho layout hay doan chu: Qt tinh chieu cao chu theo
-        # be rong ca khung nhung chi cho chu be rong goi y (hep hon) -> chu xuong 2 dong, dong cuoi bi cat
+        # Can giua bang khoang gian tren / duoi. Dat alignment cho layout hay doan chu thi Qt tinh chieu cao theo be
+        # rong ca khung nhung lai cho chu be rong hep hon, chu xuong 2 dong va dong cuoi bi cat.
         lay.addStretch(1)
         ic = QLabel()
         ic.setPixmap(icons.pixmap(icon_name, theme.color("ink-3"), 32))
@@ -409,7 +410,7 @@ class EmptyState(QWidget):
         self._first = (title, text)
 
     def show_for(self, filtered):
-        """Rong vi chua co gi (chu + nut goc) hay vi bo loc / o tim khong khop muc nao."""
+        """Noi ro vi sao rong: chua co gi (chu va nut goc), hay bo loc / o tim khong khop muc nao."""
         title, text = ("Không có mục nào khớp bộ lọc", "") if filtered else self._first
         self.title.setText(title)
         self.text.setText(text)
@@ -438,15 +439,16 @@ def set_progress(bar, value, kind=None):
 
 
 def disk_kind(used):
-    """Thanh dung luong o dia: do khi day tren 90%."""
+    """Thanh dung luong o dia chuyen do khi day tren 90%."""
     return "err" if used > 90 else None
 
 
 def fit_to_screen(win, width, height, margin=0.9, minimum=None):
-    """resize(width, height) nhung khong vuot vung lam viec cua man hinh (tru thanh tac vu) - man hinh 768 dong /
-    zoom 150% khong day nut cuoi hop thoai ra ngoai man hinh. minimum=(w, h): kich thuoc nho nhat, cung khong vuot
-    vung lam viec (laptop 1920x1080 zoom 150% chi con ~1280x672 - toi thieu 1100x680 day thanh trang thai xuong
-    duoi thanh tac vu)."""
+    """Dat kich thuoc cua so nhung khong vuot vung lam viec cua man hinh (tru thanh tac vu), de man hinh 768 dong hay
+    zoom 150% khong day nut cuoi hop thoai ra ngoai.
+
+    minimum=(w, h) la kich thuoc nho nhat, cung khong duoc vuot vung lam viec: laptop 1920x1080 zoom 150% chi con
+    ~1280x672, toi thieu 1100x680 se day thanh trang thai xuong duoi thanh tac vu."""
     par = win.parentWidget()
     scr = (par.screen() if par is not None else None) or QGuiApplication.primaryScreen()
     geo = scr.availableGeometry() if scr is not None else None
@@ -461,8 +463,8 @@ def fit_to_screen(win, width, height, margin=0.9, minimum=None):
 
 
 def clear_layout(lay):
-    """Xoa het noi dung layout, ke ca widget nam trong layout con. Chi deleteLater() layout con thi widget ben trong
-    (cha la widget chua layout) van con, nam nguyen cho cu -> chu cu de len chu moi."""
+    """Xoa het noi dung layout, ke ca widget nam trong layout con. Chi deleteLater() layout con thi widget ben trong van
+    con nam nguyen cho cu (cha cua no la widget chua layout), chu cu de len chu moi."""
     while lay.count():
         it = lay.takeAt(0)
         w, sub = it.widget(), it.layout()
@@ -483,10 +485,11 @@ def scroll(widget):
 
 
 class ListDetail(QSplitter):
-    """Danh sach (trai) + the chi tiet cuon duoc (phai) cua trang May tram, Tac vu, Ban sao luu, Canh bao. Cua so hep
-    thi the chi tiet co ve muc nho nhat truoc roi danh sach moi bi ep - truoc day danh sach chiu het: ten may con
-    "Kế toán -…", cot noi dung con "…". Nguoi dung da tu keo vach chia thi giu theo ho."""
-    LIST = 640                          # danh sach duoc rong toi muc nay truoc khi the chi tiet rong them
+    """Danh sach ben trai va the chi tiet cuon duoc ben phai, dung cho trang May tram, Tac vu, Ban sao luu, Canh bao.
+
+    Cua so hep thi the chi tiet co ve muc nho nhat truoc roi danh sach moi bi ep, khong thi ten may chi con "Kế toán
+    -…", cot noi dung con "…". Nguoi dung da tu keo vach chia thi giu theo ho."""
+    LIST = 640                          # danh sach rong toi muc nay roi the chi tiet moi rong them
     LEAST, BEST, MOST = 340, 400, 460   # be rong the chi tiet
 
     def __init__(self, left):
@@ -500,7 +503,7 @@ class ListDetail(QSplitter):
         self.body = QVBoxLayout(self.card)
         self.body.setContentsMargins(18, 16, 18, 16)
         area = scroll(self.card)
-        area.setMinimumWidth(self.LEAST + 14)  # chua cho thanh cuon doc: khong thi hien them thanh cuon ngang
+        area.setMinimumWidth(self.LEAST + 14)  # chua cho thanh cuon doc, khong thi hien them thanh cuon ngang
         self.addWidget(area)
         self.setStretchFactor(0, 1)
         self._dragged = False
@@ -524,8 +527,10 @@ def first_online(agents):
 
 
 def fill_combo(combo, items, select=...):
-    """items: [(nhan, du_lieu)]. Chi dung lai danh sach khi no thuc su doi (lam moi dinh ky khong dong menu dang mo,
-    khong lam mat lua chon). select: du lieu can chon (mac dinh giu lua chon hien tai). Tra ve True neu da dung lai."""
+    """items la [(nhan, du_lieu)]. select la du lieu can chon, mac dinh giu lua chon hien tai. Tra ve True neu da dung
+    lai danh sach.
+
+    Chi dung lai khi danh sach that su doi, de lam moi dinh ky khong dong menu dang mo hay lam mat lua chon."""
     cur = combo.currentData() if select is ... else select
     old = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
     changed = old != list(items)
@@ -541,12 +546,12 @@ def fill_combo(combo, items, select=...):
 
 # --- bang
 CELL_PAD = 16  # le trai + phai cua o bang: padding QTableView::item trong theme.QSS (5 + 8) + CELL_TEXT_X
-CELL_TEXT_X = 3  # Qt tu chua 3 px truoc chu cua o -> nhan, thanh tien do lui bang the cho thang hang voi chu va tieu de
-CELL_ROLE = Qt.UserRole + 41  # du lieu o ve bang CellDelegate: ("pill", text, kind, tip) | ("bar", value, kind, width)
-PILL_FONT_PT, PILL_PAD_X, PILL_PAD_Y = 9, 9, 2  # nhu #pill trong theme.QSS
+CELL_TEXT_X = 3  # Qt chua san 3 px truoc chu cua o, nhan va thanh tien do cung lui vao tung ay cho thang hang
+CELL_ROLE = Qt.UserRole + 41  # du lieu o do CellDelegate ve, dang nhu Lazy
+PILL_FONT_PT, PILL_PAD_X, PILL_PAD_Y = 9, 9, 2  # giong #pill trong theme.QSS
 
 
-_PILL_FM = {}  # font goc -> (font nhan, QFontMetrics): khong tao lai moi lan ve / do
+_PILL_FM = {}  # {font goc: (font nhan, QFontMetrics)}, khoi tao lai moi lan ve / do
 
 
 def _pill_font(base):
@@ -560,8 +565,8 @@ def _pill_font(base):
 
 
 class CellDelegate(QStyledItemDelegate):
-    """Ve nhan trang thai / thanh tien do thang trong o bang, cung mau voi Pill / progress() - truoc day moi o la 1
-    QWidget (hang nghin widget, bang 1000 dong dung hinh ~1 giay moi lan ve lai)."""
+    """Ve nhan trang thai / thanh tien do thang trong o bang, cung mau voi Pill va progress(). Dat QWidget vao tung o
+    thi bang 1000 dong co hang nghin widget, moi lan ve lai dung hinh ~1 giay."""
 
     def paint(self, p, opt, index):
         spec = index.data(CELL_ROLE)
@@ -569,7 +574,7 @@ class CellDelegate(QStyledItemDelegate):
             return super().paint(p, opt, index)
         o = QStyleOptionViewItem(opt)
         self.initStyleOption(o, index)
-        o.text = ""  # nen o (chon, xen ke dong) do style ve; noi dung ve ben duoi
+        o.text = ""  # style ve nen o (chon, xen ke dong), noi dung ve ben duoi
         st = o.widget.style() if o.widget is not None else QApplication.style()
         st.drawControl(QStyle.CE_ItemViewItem, o, p, o.widget)
         r = QRectF(opt.rect).adjusted(CELL_PAD / 2, 0, -CELL_PAD / 2, 0)
@@ -608,8 +613,8 @@ class CellDelegate(QStyledItemDelegate):
 
 
 class _Cell(QWidget):
-    """O chua widget (pill, nut): QTableView tinh do rong cot theo sizeHint cua widget nhung lai tru padding cua o khi
-    dat widget vao -> cong bu phan padding de chu khong bi cat."""
+    """O chua widget (nhan, nut). QTableView tinh do rong cot theo sizeHint cua widget nhung luc dat widget vao lai tru
+    padding cua o, nen phai cong bu de chu khong bi cat."""
 
     def sizeHint(self):
         s = super().sizeHint()
@@ -617,7 +622,7 @@ class _Cell(QWidget):
 
 
 def _sig(c):
-    """Dau van tay cua 1 o de biet o co doi khong (lam moi dinh ky ma du lieu y nguyen -> khong ve lai)."""
+    """Dau van tay cua mot o. Lam moi dinh ky ma dau van tay y nguyen thi khong ve lai."""
     if isinstance(c, Lazy):
         return c
     if isinstance(c, QProgressBar):
@@ -625,12 +630,12 @@ def _sig(c):
     if isinstance(c, QLabel):
         return ("lbl", c.text(), c.property("kind"), c.toolTip())
     if isinstance(c, QWidget):
-        return ("w", id(c))  # widget khac: khong so sanh duoc -> luon dat lai
+        return ("w", id(c))  # widget khac thi khong so sanh duoc, luon dat lai
     return c
 
 
 def _level(widths, budget):
-    """Muc cat chung sao cho cac cot vua `budget`: cot dai nhat bi cat truoc, cot ngan hon muc thi giu nguyen."""
+    """Muc cat chung de cac cot vua `budget`: cot dai nhat bi cat truoc, cot ngan hon muc thi giu nguyen."""
     widths = sorted(widths, reverse=True)
     rest = sum(widths)
     for k, w in enumerate(widths, 1):
@@ -641,18 +646,20 @@ def _level(widths, budget):
 
 
 class Table(QTableWidget):
-    """Bang chi doc: cot co ten, dong mang theo id (giu dong dang chon khi lam moi).
-    Lam moi dinh ky: du lieu khong doi -> khong dung toi bang; chi vai dong doi (tien do...) -> chi ve lai cac dong
-    do; giu vi tri cuon va dong dang chon. Bang hang nghin dong: do rong cot chi tinh tren 100 dong dau."""
+    """Bang chi doc: cot co ten, dong mang theo id de giu dong dang chon khi lam moi.
+
+    Lam moi dinh ky ma du lieu khong doi thi khong dong toi bang, chi vai dong doi (tien do...) thi chi ve lai cac dong
+    do, vi tri cuon va dong dang chon van giu. Bang hang nghin dong thi do rong cot chi tinh tren 100 dong dau."""
     activated_id = Signal(object)
-    NARROW = 130    # cot hep (so, ngay gio, trang thai) giu nguyen; cot dai hon the (ten may, ten lich) rut gon duoc
+    NARROW = 130    # cot hep (so, ngay gio, trang thai) giu nguyen, cot dai hon the (ten may, ten lich) rut gon duoc
     SHORTEST = 96   # rut gon toi day la cung
     USEFUL = 120    # cot gian hep hon the thi chi con "…"
 
     def __init__(self, columns, stretch=None, optional=(), whole=(), min_stretch=150):
-        """stretch: cot gian lap day bang, giu it nhat min_stretch. optional: cot phu, an dan (cot dau danh sach an
-        truoc) khi bang hep - man hinh 1366 / zoom 150% khong day cot Trang thai ra ngoai; cot gian ma nam trong
-        optional thi cung an khi chi con cho cho "…". whole: cot dai nhung khong duoc rut gon (vd tan suat lich)."""
+        """stretch: cot gian lap day bang, giu it nhat min_stretch.
+        optional: cot phu, an dan khi bang hep (cot dau danh sach an truoc) de man hinh 1366 hay zoom 150% khong day cot
+        Trang thai ra ngoai. Cot gian ma nam trong day thi cung an khi chi con cho cho "…".
+        whole: cot dai nhung khong duoc rut gon, vd tan suat lich."""
         super().__init__(0, len(columns))
         self.setHorizontalHeaderLabels(columns)
         self.verticalHeader().hide()
@@ -668,14 +675,14 @@ class Table(QTableWidget):
         hh.setHighlightSections(False)
         hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
-        hh.setResizeContentsPrecision(100)  # khong do moi dong khi bang lon (ResizeToContents mac dinh do het)
+        hh.setResizeContentsPrecision(100)  # ResizeToContents mac dinh do moi dong, bang lon se cham
         self.verticalHeader().setResizeContentsPrecision(100)  # sizeHintForColumn doc so dong o header doc
         if stretch is not None:
             hh.setSectionResizeMode(stretch, QHeaderView.Stretch)
         self._stretch, self._optional, self._whole = stretch, tuple(optional), tuple(whole)
         self._min_stretch = min_stretch
-        self._natural = None            # be rong tu nhien (theo noi dung) tung cot, do lai khi noi dung doi
-        self._head = {}                 # be rong tieu de tung cot (cot dang an giu so do luc con hien)
+        self._natural = None            # be rong theo noi dung cua tung cot, do lai khi noi dung doi
+        self._head = {}                 # be rong tieu de tung cot, cot dang an thi giu so do luc con hien
         self._fit_timer = QTimer(self, singleShot=True, interval=0, timeout=self._fit_columns)
         self._ids = []
         self._sigs = []
@@ -683,7 +690,7 @@ class Table(QTableWidget):
         self.cellDoubleClicked.connect(lambda r, _c: self.activated_id.emit(self._ids[r] if r < len(self._ids) else None))
 
     def fit_rows(self, most):
-        """Cao vua du so dong (toi da `most`): bang nam trong trang cuon khong co them thanh cuon rieng giua trang."""
+        """Cao vua du so dong, toi da `most`, de bang nam trong trang cuon khong co them thanh cuon rieng."""
         self.setMinimumHeight(self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth()
                               + min(self.rowCount(), most) * self.verticalHeader().defaultSectionSize())
 
@@ -699,8 +706,8 @@ class Table(QTableWidget):
 
     def _measure(self):
         hh = self.horizontalHeader()
-        # cot dang an: Qt tra goi y 0 -> giu so do luc con hien. Truoc day lay 0: cot phu tuong vua -> hien -> chat
-        # -> an lai, bat / tat moi lan du lieu doi
+        # Cot dang an thi Qt goi y be rong 0, nen phai giu so do luc con hien. Lay 0 thi cot phu tuong nhu vua, hien ra
+        # lai chat, an di, cu bat tat moi lan du lieu doi.
         for i in range(self.columnCount()):
             if not hh.isSectionHidden(i):
                 self._head[i] = hh.sectionSizeHint(i)
@@ -709,20 +716,20 @@ class Table(QTableWidget):
         return self._natural
 
     def _fit_columns(self):
-        """An cot phu theo thu tu uu tien cho toi khi vua; van thieu cho thi rut gon cot chu dai (cot dai nhat truoc),
-        cot hep - ngay gio, trang thai - khong bao gio bi cat."""
+        """An cot phu theo thu tu uu tien cho toi khi vua. Van thieu cho thi rut gon cot chu dai, cot dai nhat truoc.
+        Cot hep nhu ngay gio, trang thai khong bao gio bi cat."""
         avail = self.viewport().width()
         if self._stretch is None or avail <= 0:
             return
         st, nat = self._stretch, self._natural or self._measure()
-        room = max(self._min_stretch, self._head.get(st, 0))  # cot gian khong hep hon tieu de cua chinh no
+        room = max(self._min_stretch, self._head.get(st, 0))  # cot gian khong hep hon tieu de cua no
         hide = set()
         for i in self._optional:
             if i != st and room + sum(w for c, w in nat.items() if c not in hide) > avail:
                 hide.add(i)
         shown = [i for i in nat if i not in hide]
         long = [i for i in shown if nat[i] > self.NARROW and i not in self._whole]
-        free = avail - sum(nat[i] for i in shown if i not in long)  # phan cho cot chu dai + cot gian
+        free = avail - sum(nat[i] for i in shown if i not in long)  # phan cho cot chu dai va cot gian
         if st in self._optional and free - sum(min(nat[i], self.NARROW) for i in long) < self.USEFUL:
             hide.add(st)
             room = 0
@@ -768,15 +775,17 @@ class Table(QTableWidget):
 
     @contextmanager
     def _bulk(self):
-        """Cap nhat nhieu o: tam tat ve va tu do do rong cot. Cot ResizeToContents do lai SAU MOI setItem (~100 dong x
-        so cot lan sizeHint) -> bang 500 dong dang hien ve lai mat ~25 giay; tat roi bat lai = do 1 lan."""
+        """Cap nhat nhieu o mot luc: tam tat ve va tu do do rong cot, xong moi bat lai. Khong tat thi cot
+        ResizeToContents do lai sau tung setItem (~100 dong x so cot lan sizeHint), bang 500 dong dang hien ve lai mat
+        ~25 giay."""
         hh = self.horizontalHeader()
         auto = [i for i in range(self.columnCount()) if hh.sectionResizeMode(i) == QHeaderView.ResizeToContents]
         for i in auto:
             hh.setSectionResizeMode(i, QHeaderView.Fixed)
         self.setUpdatesEnabled(False)
-        # chen / xoa dong phia tren dong dang chon lam no doi vi tri -> itemSelectionChanged moi lan; trang dung lai
-        # khung chi tiet moi lan (do: 33 lan ~6 ms trong 1 lan lam moi). fill() bao 1 lan o cuoi neu that su doi.
+        # Chen / xoa dong phia tren dong dang chon lam no doi vi tri va phat itemSelectionChanged, moi lan nhu vay trang
+        # dung lai khung chi tiet (do duoc 33 lan ~6 ms trong mot lan lam moi). fill() bao mot lan o cuoi neu that su
+        # doi.
         blocked = self.blockSignals(True)
         try:
             yield
@@ -791,21 +800,22 @@ class Table(QTableWidget):
         return sid, (self._sigs[self._ids.index(sid)] if sid is not None else None)
 
     def _sel_notify(self, before):
-        """Dong dang chon doi (dong khac, het chon, hay noi dung dong do doi) -> bao 1 lan."""
+        """Bao mot lan neu dong dang chon doi: sang dong khac, het chon, hay noi dung dong do doi."""
         if self._sel_state() != before:
             self.itemSelectionChanged.emit()
 
     def fill(self, rows):
-        """rows: [(id, [o1, o2, ...])]; o la str | (text, tooltip) | Lazy (pill_cell / bar_cell - nen dung cho bang
-        lam moi dinh ky) | QWidget. Tra ve so dong da ve lai.
-        Lam moi: so dong cu / moi theo id - dong moi chen vao, dong mat di bi xoa, dong doi noi dung ve lai, dong y
-        nguyen khong dung toi (ban sao luu moi o dau bang 500 dong: ve 1 dong, khong ve lai 500)."""
+        """rows la [(id, [o1, o2, ...])], moi o la str, (text, tooltip), Lazy hoac QWidget. Bang lam moi dinh ky nen
+        dung Lazy (pill_cell / bar_cell). Tra ve so dong da ve lai.
+
+        So dong cu voi moi theo id: dong moi thi chen, dong mat di thi xoa, dong doi noi dung thi ve lai, dong y nguyen
+        thi de yen. Co ban sao luu moi o dau bang 500 dong thi chi ve 1 dong."""
         ids = [r[0] for r in rows]
         sigs = [tuple(_sig(c) for c in cells) for _rid, cells in rows]
         before = self._sel_state()
         if self._ids and len(set(ids)) == len(ids):
             ops = difflib.SequenceMatcher(None, self._ids, ids, autojunk=False).get_opcodes()
-            work = sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")  # xoa + chen
+            work = sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")  # xoa va chen
             work += sum(1 for tag, i1, i2, j1, _j2 in ops if tag == "equal"
                         for k in range(i2 - i1) if sigs[j1 + k] != self._sigs[i1 + k])
             if work <= max(20, len(rows) // 4):
@@ -837,7 +847,7 @@ class Table(QTableWidget):
             self._fit_timer.start()
 
     def _patch(self, ops, rows, sigs):
-        """Ap thay doi theo id: tu duoi len (chi so dong phia tren chua doi)."""
+        """Ap thay doi theo id, lam tu duoi len de chi so cac dong phia tren chua doi."""
         for tag, i1, i2, j1, j2 in reversed(ops):
             if tag == "equal":
                 for k in range(i2 - i1):
@@ -855,10 +865,10 @@ class Table(QTableWidget):
             self._set_cell(i, j, c)
 
 
-# --- thong bao noi: goc duoi phai cua so chinh, hoac tren hang nut cua hop thoai dang mo
+# --- thong bao noi o goc duoi phai cua so chinh, hoac tren hang nut cua hop thoai dang mo
 class Toast(QFrame):
-    MAX_VISIBLE = 4  # nhieu hon thi dong cai cu nhat - khong phu kin cua so
-    LINE = 26        # cao 1 hang = nut dong: bieu tuong, dong chu dau va nut thang hang nhau
+    MAX_VISIBLE = 4  # nhieu hon thi dong cai cu nhat, khong phu kin cua so
+    LINE = 26        # cao 1 hang bang nut dong, de bieu tuong, dong chu dau va nut thang hang nhau
 
     def __init__(self, parent, message, kind="ok", timeout=None):
         super().__init__(parent)
@@ -881,7 +891,7 @@ class Toast(QFrame):
         close.setFixedHeight(self.LINE)
         lay.addWidget(close, 0, Qt.AlignTop)
         self.eff = QGraphicsOpacityEffect(self)
-        self.eff.setOpacity(1.0)  # mac dinh cua Qt la 0,7: thong bao mo, chu / nut phia sau lo qua (thay tren man that)
+        self.eff.setOpacity(1.0)  # mac dinh cua Qt la 0,7, chu va nut phia sau lo qua thong bao
         self.setGraphicsEffect(self.eff)
         self.anim = QPropertyAnimation(self.eff, b"opacity", self)
         self.anim.setDuration(160)
@@ -890,7 +900,8 @@ class Toast(QFrame):
         self.bump(timeout)
 
     def fit(self, most):
-        """Rong theo noi dung (300 .. `most`), cao dung so dong: sizeHint cua nhan tu xuong dong tinh thua chieu cao."""
+        """Rong theo noi dung (300 .. `most`), cao dung so dong. Phai tu tinh vi sizeHint cua nhan tu xuong dong bao
+        thua chieu cao."""
         fm = self.text.fontMetrics()
         chrome = self.sizeHint().width() - self.text.sizeHint().width()
         want = chrome + 6 + max(fm.horizontalAdvance(ln) for ln in self.message.split("\n"))
@@ -898,7 +909,7 @@ class Toast(QFrame):
         self.resize(w, self.heightForWidth(w))
 
     def bump(self, timeout=None):
-        """Cung thong bao lap lai (vd moi lan lam moi deu loi): giu 1 cai va dem lai gio, khong chong them."""
+        """Cung mot thong bao lap lai, vd moi lan lam moi deu loi: giu mot cai va dem lai gio, khong chong them."""
         self.timer.start(timeout or (8000 if self.kind == "err" else 4500))
 
     def dismiss(self):
@@ -928,11 +939,11 @@ def restack_toasts(win):
 
 
 def _toast_host():
-    """Hop thoai dang mo (thong bao o cua so chinh bi no che, nguoi dung bam nut ma tuong khong co gi xay ra), khong
-    co thi cua so chinh."""
+    """Noi hien thong bao: hop thoai dang mo, khong co thi cua so chinh. Hien o cua so chinh khi co hop thoai thi bi no
+    che, nguoi dung bam nut ma tuong khong co gi xay ra."""
     from desktop.mainwindow import MainWindow  # tranh vong import
     w = QApplication.activeModalWidget()
-    while isinstance(w, (QMessageBox, QFileDialog)):  # hop nho cua Qt / Windows: lay hop thoai da mo no
+    while isinstance(w, (QMessageBox, QFileDialog)):  # hop nho cua Qt / Windows thi lay hop thoai da mo no
         w = w.parentWidget() and w.parentWidget().window()
     if isinstance(w, QDialog) and w.isVisible():
         return w
@@ -941,7 +952,8 @@ def _toast_host():
 
 
 def toast(message, kind="ok", timeout=None, host=None):
-    """Thong bao noi tu tat - goi tu bat ky man hinh nao. host: cua so hien (mac dinh noi nguoi dung dang thao tac)."""
+    """Thong bao noi tu tat, goi duoc tu bat ky man hinh nao. host la cua so hien no, mac dinh la noi nguoi dung dang
+    thao tac."""
     win = host or _toast_host()
     if win is None:
         return
@@ -959,8 +971,8 @@ def toast(message, kind="ok", timeout=None, host=None):
 
 # --- hop thoai
 class Dialog(QDialog):
-    """Hop thoai dong lai la huy han. Qt giu moi hop da dong (ca danh sach trong no) toi khi cua so cha dong: mo hop chon
-    thu muc 40 lan ton them gan 200 MB."""
+    """Hop thoai dong lai la huy han. Qt giu moi hop da dong, ca danh sach trong no, toi khi cua so cha dong: mo hop
+    chon thu muc 40 lan ton them gan 200 MB."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -968,8 +980,8 @@ class Dialog(QDialog):
 
 
 def _msgbox(parent, title, icon):
-    """Hop thong bao hien CHU THUAN: QMessageBox mac dinh doan HTML va tu mo lien ket ra trinh duyet - ten may
-    "<a href='...'>Bam de cap nhat</a>" do agent khai tung thanh lien ket bam duoc trong hop "Go may?"."""
+    """Hop thong bao hien chu thuan. QMessageBox mac dinh doan HTML va tu mo lien ket ra trinh duyet, nen ten may "<a
+    href='...'>Bam de cap nhat</a>" do agent khai se thanh lien ket bam duoc trong hop "Go may?"."""
     box = QMessageBox(parent)
     box.setWindowTitle(title)
     box.setIcon(icon)
@@ -997,14 +1009,14 @@ def confirm(parent, title, message, items=None, confirm_label="Đồng ý", dang
     yes = box.addButton(confirm_label, QMessageBox.AcceptRole)
     no = box.addButton(cancel_label, QMessageBox.RejectRole)
     yes.setProperty("kind", "danger-solid" if danger else "primary")
-    theme.repolish(yes)  # addButton da ve nut theo kieu thuong: khong ve lai thi nut nguy hiem khong do
+    theme.repolish(yes)  # addButton da ve nut theo kieu thuong, khong ve lai thi nut nguy hiem khong do
     box.setDefaultButton(no if danger else yes)
     box.exec()
     return box.clickedButton() is yes
 
 
 def choose(parent, title, message, options, danger=False):
-    """Hop chon 1 trong nhieu cach: options = [(khoa, nhan)]. Tra ve khoa hoac None (Huy)."""
+    """Hop chon mot trong nhieu cach, options la [(khoa, nhan)]. Tra ve khoa, None neu bam Huy."""
     box = _msgbox(parent, title, QMessageBox.Warning if danger else QMessageBox.Question)
     box.setText(message)
     btns = {}
@@ -1053,7 +1065,7 @@ def copy_text(text, what="Đã chép"):
 
 
 def kv_grid(pairs, label_width=150):
-    """Luoi nhan - gia tri (chi doc, chon de chep duoc)."""
+    """Luoi nhan va gia tri, chi doc nhung boi den de chep duoc."""
     w = QWidget()
     g = QGridLayout(w)
     g.setContentsMargins(0, 0, 0, 0)

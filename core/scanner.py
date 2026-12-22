@@ -1,4 +1,5 @@
-"""Quet thu muc cho v2 (ho tro duong dan > 260 ky tu). FileCache dung lai danh sach mau cua file khong doi."""
+"""Quet thu muc cho v2, doc duoc duong dan dai hon 260 ky tu. FileCache cho dung lai danh sach mau cua file khong
+doi."""
 import os
 import stat as _stat
 from dataclasses import dataclass
@@ -9,9 +10,9 @@ from shared.snapshot import ExcludeMatcher, is_link, long_path, root_names, stri
 
 @dataclass
 class Entry:
-    path: str  # "<ten goc>/con/file.txt" (luon dung '/')
-    type: str  # "file" | "dir"
-    abs: str  # duong dan tuyet doi binh thuong (khong co \\?\)
+    path: str  # "<ten goc>/con/file.txt", luon dung dau '/'
+    type: str  # "file" hoac "dir"
+    abs: str  # duong dan tuyet doi, khong kem tien to \\?\ o dau
     size: int
     mtime_ns: int
     attrs: int
@@ -25,7 +26,7 @@ class Entry:
 
 
 def make_matcher(extra_patterns=()):
-    """Bo loc mac dinh cua he thong + mau them (ap cho ca file lan thu muc)."""
+    """Bo loc mac dinh cua he thong cong them cac mau rieng, ap cho ca file lan thu muc."""
     m = ExcludeMatcher.from_config(config)
     for p in extra_patterns:
         m.dirs.append(p.lower())
@@ -39,7 +40,7 @@ def _entry(rel, abs_path, st, typ):
 
 
 def scan(paths, matcher=None, on_error=None):
-    """Sinh Entry theo thu tu tat dinh (thu muc truoc noi dung cua no, ten sap xep)."""
+    """Sinh Entry theo thu tu co dinh: thu muc truoc noi dung cua no, ten da sap xep."""
     matcher = matcher or make_matcher()
     for base, name in zip(paths, root_names(paths)):
         lp = long_path(base)
@@ -74,7 +75,7 @@ def scan(paths, matcher=None, on_error=None):
                 except OSError as err:
                     if on_error:
                         on_error(strip_long(e.path), err)
-            # thu muc: yield entry roi day vao stack (dao nguoc de giu thu tu ten khi pop)
+            # Thu muc thi yield ngay roi day vao stack theo chieu nguoc, de luc lay ra van dung thu tu ten.
             for e in subdirs:
                 try:
                     yield _entry(f"{rel_d}/{e.name}", e.path, e.stat(follow_symlinks=False), "dir")
@@ -85,7 +86,7 @@ def scan(paths, matcher=None, on_error=None):
 
 
 class FileCache:
-    """path -> (size, mtime_ns, chunks) cua snapshot truoc."""
+    """{path: (size, mtime_ns, chunks)} cua snapshot truoc."""
 
     def __init__(self, tree=()):
         self._m = {e["path"]: e for e in tree if e.get("type") == "file"}
@@ -98,7 +99,7 @@ class FileCache:
         return len(self._m)
 
     def match(self, entry):
-        """Ban ghi cua snapshot truoc neu file khong doi (cung path + size + mtime_ns)."""
+        """Ban ghi cua snapshot truoc neu file khong doi (cung path, size, mtime_ns)."""
         e = self._m.get(entry.path)
         if e and e.get("size") == entry.size and e.get("mtime_ns") == entry.mtime_ns:
             return e

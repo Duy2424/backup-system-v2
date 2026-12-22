@@ -1,9 +1,9 @@
 """
-Sao luu file bang cach chep nguyen file/thu muc ra noi nguoi dung chon.
+Sao luu bang cach chep nguyen file / thu muc ra noi nguoi dung chon.
 
 replace: chep vao ten tam roi moi doi ten, loi giua chung khong mat ban cu.
 new: giu ban cu, ban moi them ngay gio vao ten (baocao_20261212_153000.docx).
-Khoi phuc chi ghi file thieu hoac khac; file thua chi xoa khi bat delete_extra.
+Khoi phuc chi ghi file thieu hoac khac. File thua chi bi xoa khi bat delete_extra.
 """
 import logging
 import os
@@ -18,18 +18,18 @@ from shared.snapshot import is_link, is_link_path, long_path, strip_long
 log = logging.getLogger("agent.copy")
 
 MODES = ("replace", "new")
-SKIPPED_KEPT = 100  # so muc khong doc duoc ghi kem moi ban sao (de khoi phuc khong xoa nham chung)
-RENAME_WAITS = (0.1, 0.3, 0.8, 2.0)  # giay: ca thu muc vua chep xong hay bi trinh diet virus giu trong chop mat
-STALE_TMP = 24 * 3600  # giay: ban chep do cu hon the nay la cua lan chay da chet (mat dien, agent bi tat)
+SKIPPED_KEPT = 100  # so muc khong doc duoc ghi kem moi ban sao, de khoi phuc khong xoa nham chung
+RENAME_WAITS = (0.1, 0.3, 0.8, 2.0)  # giay; thu muc vua chep xong hay bi trinh diet virus giu trong chop mat
+STALE_TMP = 24 * 3600  # giay; ban chep do cu hon the nay la cua lan chay da chet (mat dien, agent bi tat)
 _LEFTOVER = re.compile(r"\..+\.bks-(tmp|old)-[0-9a-f]{6}")
 
 
 class CopyError(ValueError):
-    """Loi do lua chon cua nguoi dung (duong dan sai, dich trung nguon...)."""
+    """Loi do lua chon cua nguoi dung, vd duong dan sai, dich trung nguon."""
 
 
 def _norm(p):
-    """Duong dan that (theo junction / o subst), de so sanh hai duong dan."""
+    """Duong dan that (theo junction, o subst), de so sanh hai duong dan."""
     return os.path.normcase(strip_long(os.path.realpath(strip_long(p)))).rstrip("\\/")
 
 
@@ -39,7 +39,7 @@ def _inside(child, parent):
 
 
 def _names(sources):
-    """Ten o noi luu cho tung (duong dan, la_thu_muc). Hai nguon trung ten -> them ~2, ~3 de khong de len nhau."""
+    """Ten o noi luu cho tung (duong dan, la thu muc). Hai nguon trung ten thi them ~2, ~3 de khong de len nhau."""
     out, used = [], set()
     for path, is_dir in sources:
         base = os.path.basename(path.rstrip("\\/")) or "o_dia"
@@ -58,7 +58,7 @@ def _stamp(now=None):
 
 
 def unique_name(folder, name, is_dir, now=None):
-    """baocao.docx -> baocao_20261212_153000.docx (them _2, _3... neu van trung)."""
+    """baocao.docx thanh baocao_20261212_153000.docx, van trung thi them _2, _3..."""
     stem, ext = (name, "") if is_dir else os.path.splitext(name)
     base = f"{stem}_{_stamp(now)}"
     cand, i = f"{base}{ext}", 2
@@ -72,7 +72,7 @@ def _looks_like_file(dest):
 
 
 def plan_copy(sources, dest, mode="replace", now=None):
-    """Tinh dich cho tung nguon (chua chep gi). Tra ve [{source, kind, target, existed}] va loi tung muc."""
+    """Tinh dich cho tung nguon, chua chep gi. Tra ve [{source, kind, target, existed}] va loi tung muc."""
     if mode not in MODES:
         raise CopyError(f"Chế độ không hợp lệ: {mode}")
     if not dest or not os.path.isabs(dest):
@@ -85,8 +85,8 @@ def plan_copy(sources, dest, mode="replace", now=None):
         raise CopyError(f"Nơi lưu {dest} là một file - hãy chọn thư mục")
     folder = os.path.dirname(dest) if exact_file else dest
     items, errors = [], []
-    # dat ten cho ca nguon dang vang mat (o USB chua cam): khong thi ten cua no roi vao tay nguon khac va ban sao tot
-    # cua no bi thay mat
+    # Dat ten cho ca nguon dang vang mat, vd o USB chua cam. Neu khong, ten cua no roi vao tay nguon khac va ban sao tot
+    # cua no bi thay mat.
     names = [os.path.basename(dest)] if exact_file else _names([(s, os.path.isdir(long_path(s))) for s in srcs])
     for s, name in zip(srcs, names):
         if not os.path.exists(long_path(s)):
@@ -103,15 +103,17 @@ def plan_copy(sources, dest, mode="replace", now=None):
         if _norm(target) == _norm(s):
             raise CopyError(f"Nơi lưu trùng với chính nguồn {s} - hãy chọn thư mục khác")
         inner = next((x for x in srcs if existed and _inside(x, target)), None)
-        if inner:  # vd chep D:\\Du_an\\Du_an ra D:\\ : "ban cu" bi thay the lai chinh la thu muc chua nguon
+        if inner:  # vd chep D:\\Du_an\\Du_an ra D:\\ thi "ban cu" sap bi thay lai chinh la thu muc chua nguon
             raise CopyError(f"Nguồn {inner} nằm trong {target}, là thư mục sẽ bị thay thế - hãy chọn nơi lưu khác")
         items.append({"source": s, "kind": "folder" if is_dir else "file", "target": target, "existed": existed})
     return items, errors
 
 
 def _walk_files(root, errors):
-    """[(rel, abs, size)] cua moi file trong root. Khong di vao junction / symlink (vong lap, du lieu ngoai thu muc
-    nguon). errors nhan them {"path", "error", "rel"}; ca thu muc khong liet ke duoc thi kem "dir": True."""
+    """[(rel, abs, size)] cua moi file trong root. Khong di vao junction / symlink vi co the lap vong hoac ra ngoai thu
+    muc nguon.
+
+    errors nhan them {"path", "error", "rel"}, ca thu muc khong liet ke duoc thi kem "dir": True."""
     out, stack = [], [("", long_path(root))]
     while stack:
         rel_dir, cur = stack.pop()
@@ -139,8 +141,8 @@ def _walk_files(root, errors):
 
 
 def _source_failed(e, src):
-    """Loi do chinh file nguon (vua bi xoa, dang bi khoa, het quyen, cung tu hong, trinh diet virus chan): bo qua file
-    do. Loi khac la cua noi luu (day, bi rut): phai dung, ban cu con nguyen."""
+    """Loi nay co phai do chinh file nguon khong (vua bi xoa, dang bi khoa, het quyen, cung tu hong, trinh diet virus
+    chan). Phai thi bo qua file do. Loi khac la cua noi luu (day, bi rut): phai dung, ban cu con nguyen."""
     return isinstance(e.filename, str) and strip_long(e.filename) == strip_long(src)
 
 
@@ -176,8 +178,8 @@ def _discard(p):
 
 
 def _keep_previous(it, rel, tmp):
-    """Muc nay khong doc duoc lan nay: dua ban cua lan sao luu truoc sang ban moi (file, hoac ca thu muc con). Khong
-    giu duoc thi nem loi - thay ban cu luc nay la mat ban tot cuoi cung."""
+    """Muc nay lan nay khong doc duoc: dua ban cua lan sao luu truoc sang ban moi, co the la mot file hoac ca thu muc
+    con. Khong giu duoc thi nem loi, vi thay ban cu luc nay la mat ban tot cuoi cung."""
     prev = os.path.join(long_path(it["target"]), rel)
     if not it["existed"] or not os.path.exists(long_path(prev)):
         return
@@ -192,14 +194,16 @@ def _keep_previous(it, rel, tmp):
         out = os.path.join(tmp, r)
         os.makedirs(long_path(os.path.dirname(out)), exist_ok=True)
         try:
-            os.link(long_path(p), long_path(out))  # khong ton cho, khong phai chep lai
+            os.link(long_path(p), long_path(out))  # hard link nen khong ton cho, khong phai chep lai
         except OSError:  # o dia khong co hard link (exFAT, o mang)
             copy_file(p, out)
 
 
 def _clean_leftovers(folder, items):
-    """Lan truoc bi tat ngang (mat dien, agent bi dung). Bi dung dung luc doi ten: ban cu con nam o ten tam -> tra ve
-    cho. Con lai la ban chep do / ban cu da bi thay: xoa, khong thi moi lan mat dien lai ton them mot ban."""
+    """Don do con sot khi lan truoc bi tat ngang (mat dien, agent bi dung).
+
+    Bi tat dung luc doi ten thi ban cu con nam o ten tam, tra no ve cho. Con lai la ban chep do hoac ban cu da bi thay,
+    xoa di de moi lan mat dien khong ton them mot ban."""
     try:
         found = [n for n in os.listdir(long_path(folder)) if _LEFTOVER.fullmatch(n)]
     except OSError:
@@ -211,7 +215,7 @@ def _clean_leftovers(folder, items):
         try:
             if ".bks-old-" in n:
                 if it is None and len(head) >= TMP_HEAD:
-                    continue  # ten da bi cat, khong biet la ban cu cua muc nao: khong dung toi
+                    continue  # ten da bi cat, khong biet la ban cu cua muc nao nen khong dong toi
                 target = it["target"] if it else os.path.join(folder, head)
                 if not os.path.lexists(long_path(target)):
                     os.rename(long_path(p), long_path(target))
@@ -228,7 +232,7 @@ def _clean_leftovers(folder, items):
 
 
 def _put_in_place(tmp, it):
-    """Dua ban vua chep xong vao cho. Ban cu chi bi xoa khi ban moi da nam dung cho; loi giua chung thi tra lai."""
+    """Dua ban vua chep xong vao cho. Ban cu chi bi xoa khi ban moi da nam dung cho, loi giua chung thi tra lai."""
     target = it["target"]
     if not os.path.lexists(long_path(target)):
         retry_locked(os.rename, long_path(tmp), long_path(target), waits=RENAME_WAITS)
@@ -251,8 +255,9 @@ def _put_in_place(tmp, it):
 
 
 def _copy_item(it, files, errs, tmp, prog):
-    """Chep 1 muc ra ten tam. files: ket qua _walk_files; errs: muc khong doc duoc (them vao tai cho).
-    Tra ve (so file, so byte), hoac None neu khong doc duoc gi tu nguon - ban cu phai duoc giu nguyen."""
+    """Chep mot muc ra ten tam. files la ket qua _walk_files, errs la cac muc khong doc duoc (them vao tai cho).
+
+    Tra ve (so file, so byte). None nghia la khong doc duoc gi tu nguon, khi do phai giu nguyen ban cu."""
     if any(e.get("dir") and not e["rel"] for e in errs):
         return None  # khong liet ke duoc chinh thu muc nguon
     copied = cbytes = 0
@@ -283,8 +288,10 @@ def _copy_item(it, files, errs, tmp, prog):
 
 def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=None):
     """
-    Chep tung nguon ra dest. progress_cb(pct, msg) co the nem ngoai le (Huy) -> don file tam, ban cu con nguyen.
-    Nguon khong doc duoc: giu nguyen ban cu cua no, chep tiep nguon khac; khong chep duoc gi thi nem CopyError.
+    Chep tung nguon ra dest.
+
+    progress_cb(pct, msg) co the nem ngoai le (Huy), khi do don file tam va ban cu con nguyen. Nguon khong doc duoc thi
+    giu ban cu cua no roi chep tiep nguon khac. Khong chep duoc gi thi nem CopyError.
     Tra ve {dest, mode, items:[{source, kind, target, replaced, files, bytes, skipped}], files, bytes, skipped:[...],
     failed:[nguon khong co trong ban sao nay]}
     """
@@ -314,13 +321,13 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
                        f" - {'thay thế bản cũ' if mode == 'replace' else 'lưu thành bản mới'}")
     out, n_files, n_bytes = [], 0, 0
     for it, files, errs in work:
-        tmp = long_path(temp_name(it["target"], "bks-tmp"))  # dang \\?\: ten nhu "bao cao.", "nul" chep dung file
+        tmp = long_path(temp_name(it["target"], "bks-tmp"))  # dang \\?\ de ten nhu "bao cao.", "nul" chep dung file
         try:
             done = _copy_item(it, files, errs, tmp, prog)
             if done:
                 _put_in_place(tmp, it)
         finally:
-            _discard(tmp)  # loi / huy / khong doc duoc nguon; chep xong thi ten tam khong con
+            _discard(tmp)  # loi, huy hoac khong doc duoc nguon; chep xong thi ten tam khong con
         skipped += [{"path": e["path"], "error": e["error"]} for e in errs]
         if not done:
             failed.append({"path": it["source"], "error": errs[-1]["error"]})
@@ -354,8 +361,8 @@ def _same(a_size, a_mtime, b_path):
 
 
 def _extra_files(it, dst_root, have, errs):
-    """File co o may that ma khong co trong ban sao. Tra ve (danh sach, ly_do_khong_xoa | None).
-    Khong chac file nao da duoc sao luu thi khong xoa gi."""
+    """File co o may that ma khong co trong ban sao. Tra ve (danh sach, ly do khong xoa hoac None). Khong chac file nao
+    da duoc sao luu thi khong xoa gi."""
     if errs:
         return [], f"giữ lại file thừa vì không đọc hết được bản sao {it['target']}"
     if it.get("skipped_more"):
@@ -371,9 +378,10 @@ def _extra_files(it, dst_root, have, errs):
 
 def restore_copies(items, target_dir=None, delete_extra=False, dry_run=False, progress_cb=None):
     """
-    Chep nguoc ban sao ve. items = danh sach 'items' luc sao luu.
-    Tra ve summary {to_add, to_overwrite, to_delete, unchanged, missing:[...]}, kem errors / delete_errors /
-    delete_skipped (ly do khong xoa file thua) neu co.
+    Chep nguoc ban sao ve. items la danh sach 'items' luc sao luu.
+
+    Tra ve summary {to_add, to_overwrite, to_delete, unchanged, missing:[...]}, neu co thi kem errors, delete_errors va
+    delete_skipped (ly do khong xoa file thua).
     """
     items = items or []
     names = _names([(str(it.get("source") or it.get("target") or "?"), it.get("kind") == "folder") for it in items])
@@ -413,8 +421,8 @@ def restore_copies(items, target_dir=None, delete_extra=False, dry_run=False, pr
         prog = _Progress(sum(p[3] for p in todo), progress_cb, 5, 90)
         for _, src, dst, size in todo:
             try:
-                copy_file(src, dst, prog, atomic=True)  # ngat giua chung: file dich con nguyen ban cu
-            except OSError as e:  # 1 file loi (dang mo, het quyen...) khong dung ca lan khoi phuc
+                copy_file(src, dst, prog, atomic=True)  # ngat giua chung thi file dich van la ban cu
+            except OSError as e:  # mot file loi (dang mo, het quyen...) khong dung ca lan khoi phuc
                 errors.append({"path": strip_long(dst), "error": str(e)})
                 prog(size)
         for p in deletes:

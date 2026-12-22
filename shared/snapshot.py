@@ -1,4 +1,4 @@
-"""Quet thu muc, tao manifest va so sanh (thieu / du / khac / giong). Chi bam file khi size hoac mtime doi."""
+"""Quet thu muc, tao manifest va so sanh (thieu, du, khac, giong). Chi bam lai file khi size hoac mtime doi."""
 import fnmatch
 import hashlib
 import os
@@ -8,13 +8,14 @@ from datetime import datetime
 
 HASH_BUF = 1024 * 1024
 _IS_WINDOWS = os.name == "nt"
-# symlink / junction / mount point: khong bao gio di vao (vong lap, o dia khac, du lieu ngoai thu muc nguon).
-# Thu muc OneDrive (reparse tag cloud) van duoc quet binh thuong.
+# Symlink, junction va mount point thi khong bao gio di vao: co the lap vong, sang o dia khac, hoac ra ngoai thu muc
+# nguon.
+# Thu muc OneDrive (reparse tag cloud) van quet binh thuong.
 _LINK_TAGS = {getattr(_stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003), getattr(_stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C)}
 
 
 def is_link(entry):
-    """DirEntry la symlink hoac junction NTFS (Python 3.11: is_symlink() = False voi junction)."""
+    """DirEntry co phai symlink hoac junction NTFS khong. Python 3.11: is_symlink() tra False voi junction."""
     if entry.is_symlink():
         return True
     try:
@@ -24,7 +25,7 @@ def is_link(entry):
 
 
 def is_link_path(path):
-    """Nhu is_link nhung theo duong dan."""
+    """Nhu is_link nhung nhan duong dan."""
     try:
         st = os.lstat(path)
     except OSError:
@@ -36,7 +37,7 @@ _LONG, _LONG_UNC = "\\\\?\\", "\\\\?\\UNC\\"
 
 
 def long_path(p):
-    """Them tien to \\\\?\\ de vuot gioi han 260 ky tu tren Windows. Da co tien to thi giu nguyen tung ky tu."""
+    """Them tien to \\\\?\\ de vuot gioi han 260 ky tu tren Windows. Da co tien to thi giu nguyen."""
     p = os.fspath(p)
     if not _IS_WINDOWS or p.startswith(_LONG):
         return p
@@ -51,33 +52,36 @@ def _bare(p):
 
 
 def strip_long(p):
-    """Bo tien to \\\\?\\ de hien ra / luu lai. Giu tien to neu thieu no thi Windows hieu thanh file KHAC: ten ket thuc
-    bang dau cham, dau cach ("bao cao." -> "bao cao"), ten thiet bi ("nul") - NAS, WSL, Git Bash tao duoc ten nhu vay."""
+    """Bo tien to \\\\?\\ de hien ra hoac luu lai.
+
+    Giu tien to neu thieu no thi Windows hieu thanh file khac. Do la ten ket thuc bang dau cham hay dau cach ("bao cao."
+    thanh "bao cao") va ten thiet bi ("nul"); NAS, WSL, Git Bash tao duoc nhung ten nhu vay."""
     q = _bare(p)
     return q if q == p or long_path(q) == p else p
 
 
 def path_key(p):
-    """De so 2 duong dan co cung la mot file: tuyet doi, bo tien to \\\\?\\, khong phan biet hoa thuong (Windows)."""
+    """De so hai duong dan co phai cung mot file: tuyet doi, bo tien to \\\\?\\, khong phan biet hoa thuong tren
+    Windows."""
     p = os.fspath(p)
     return os.path.normcase(_bare(p) if p.startswith(_LONG) else os.path.abspath(p))
 
 
 def tar_name(rel):
-    """Ten ghi vao file tar. Ten tren NTFS co the chua nua ky tu UTF-16 (ten bi cat ngang emoji), tar khong nhan: doi sang
-    dang byte ma tar giu nguyen duoc; real_name() doi nguoc lai."""
+    """Ten ghi vao file tar. Ten tren NTFS co the chua nua ky tu UTF-16 (ten bi cat ngang emoji) ma tar khong nhan, nen
+    doi sang dang byte tar giu nguyen duoc. real_name() doi nguoc lai."""
     return rel if rel.isascii() else rel.encode("utf-8", "surrogatepass").decode("utf-8", "surrogateescape")
 
 
 def real_name(name):
     try:
         return name if name.isascii() else name.encode("utf-8", "surrogateescape").decode("utf-8", "surrogatepass")
-    except UnicodeError:  # ban sao luu cu: ten da duoc ghi theo cach khac
+    except UnicodeError:  # ban sao luu cu ghi ten theo cach khac
         return name
 
 
 class ExcludeMatcher:
-    """So khop glob khong phan biet hoa thuong theo TEN file/thu muc (khong phai chuoi con)."""
+    """So khop glob theo ten file / thu muc, khong phan biet hoa thuong, khong so chuoi con."""
 
     def __init__(self, dir_patterns=(), file_patterns=(), abs_paths=(), appdata_dir_patterns=()):
         self.dirs = [p.lower() for p in dir_patterns]
@@ -91,18 +95,18 @@ class ExcludeMatcher:
                    getattr(config, "EXCLUDE_APPDATA_DIRS", ()))
 
     def skip_dir(self, name, path=None, rel=None):
-        """rel = "<ten goc>/.../<name>": duong dan cua thu muc trong phan duoc chon sao luu."""
+        """rel = "<ten goc>/.../<name>", la duong dan cua thu muc trong phan duoc chon sao luu."""
         n = name.lower()
         if any(fnmatch.fnmatchcase(n, p) for p in self.dirs):
             return True
         if path is not None and path_key(path) in self.abs:
             return True
-        # ten bo nho dem chung chung (Temp, Cache, Packages...): chi bo qua khi nam trong mot thu muc AppData THUOC
-        # phan duoc chon sao luu - khong xet noi dat nguon (TEMP cua Windows cung nam trong AppData)
+        # Ten bo nho dem chung chung (Temp, Cache, Packages...) chi bo qua khi nam trong mot thu muc AppData thuoc phan
+        # duoc chon sao luu. Khong xet noi dat nguon, vi TEMP cua Windows cung nam trong AppData.
         if rel and self.appdata_dirs and any(fnmatch.fnmatchcase(n, p) for p in self.appdata_dirs):
             parts = rel.lower().split("/")[:-1]
             if parts:
-                parts[0] = re.sub(r"~\d+$", "", parts[0])  # goc trung ten duoc dat "AppData~2"
+                parts[0] = re.sub(r"~\d+$", "", parts[0])  # goc trung ten duoc dat la "AppData~2"
             return "appdata" in parts
         return False
 
@@ -112,7 +116,7 @@ class ExcludeMatcher:
 
 
 def root_names(paths):
-    """Ten goc cho tung duong dan (trung ten -> them ~2, ~3) de rel path khong dung nhau."""
+    """Ten goc cho tung duong dan. Trung ten thi them ~2, ~3 de rel path khong dung nhau."""
     seen, out = {}, []
     for p in paths:
         base = os.path.basename(os.path.normpath(p)) or os.path.splitdrive(p)[0].rstrip(":") or "root"
@@ -124,8 +128,9 @@ def root_names(paths):
 
 def scan_files(paths, matcher=None, on_error=None):
     """
-    Sinh (rel, abs_path, stat) cho moi file thuong. rel = "<ten goc>/<duong dan con>" dang '/'.
-    abs_path la duong dan binh thuong (khong co tien to \\\\?\\).
+    Sinh (rel, abs_path, stat) cho moi file thuong.
+
+    rel = "<ten goc>/<duong dan con>", dung dau '/'. abs_path la duong dan binh thuong, khong co tien to \\\\?\\.
     """
     matcher = matcher or ExcludeMatcher()
     for base, name in zip(paths, root_names(paths)):
@@ -164,7 +169,7 @@ def scan_files(paths, matcher=None, on_error=None):
 
 
 def hash_file(path, chunk_size=HASH_BUF):
-    """SHA-256 hex cua file, None neu khong doc duoc."""
+    """SHA-256 (hex) cua file, None neu khong doc duoc."""
     h = hashlib.sha256()
     try:
         with open(long_path(path), "rb") as f:
@@ -177,8 +182,10 @@ def hash_file(path, chunk_size=HASH_BUF):
 
 def create_snapshot(paths, matcher, reference=None):
     """
-    Manifest cua `paths`. `reference` (snapshot khac): file cung size + mtime voi
-    reference thi lay lai hash cu, khong doc file (nhanh khi restore so sanh).
+    Manifest cua `paths`.
+
+    `reference` la mot snapshot khac: file co size va mtime giong trong do thi lay lai hash cu, khong doc file. Nho vay
+    so sanh luc khoi phuc nhanh hon.
     """
     ref_files = (reference or {}).get("files", {})
     snap = {"created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -202,10 +209,10 @@ def _same_mtime(a, b):
 
 def compare_snapshots(backup_snap, current_snap):
     """
-    missing  : co trong backup, hien tai khong co -> them lai
-    extra    : hien tai co, backup khong co        -> (tuy chon) xoa
-    modified : co ca 2 nhung khac noi dung         -> ghi de
-    same     : giong nhau
+    missing   co trong ban sao luu ma may khong co: them lai
+    extra     co tren may ma ban sao luu khong co: xoa neu nguoi dung chon
+    modified  ca hai deu co nhung khac noi dung: ghi de
+    same      giong nhau
     """
     b, c = backup_snap["files"], current_snap["files"]
     missing = sorted(set(b) - set(c))

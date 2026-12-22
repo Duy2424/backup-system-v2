@@ -1,8 +1,8 @@
 """
-Client API cua app quan tri: dang nhap bang phien (cookie) + ma CSRF.
+Client API cua app quan tri, dang nhap bang phien (cookie) kem ma CSRF.
 
-Moi luong (QThreadPool) co requests.Session rieng nhung dung CHUNG mot hu cookie, nen goi song song an toan
-(vd trang Tong quan dang tu lam moi trong khi hop thoai duyet thu muc dang cho may agent tra loi).
+Moi luong cua QThreadPool co requests.Session rieng nhung dung chung mot hu cookie nen goi song song an toan, vd trang
+Tong quan dang tu lam moi trong khi hop thoai duyet thu muc cho may agent tra loi.
 """
 import threading
 from datetime import datetime, timezone
@@ -27,7 +27,8 @@ class ApiError(Exception):
 
 
 def normalize_url(url):
-    """'100.64.1.2:5000' -> 'http://100.64.1.2:5000'; bo / cuoi. Sai dang -> ValueError (thong bao tieng Viet)."""
+    """Them http:// neu thieu va bo / cuoi, vd '100.64.1.2:5000' thanh 'http://100.64.1.2:5000'. Sai dang thi nem
+    ValueError kem thong bao tieng Viet."""
     u = (url or "").strip().rstrip("/")
     if not u:
         raise ValueError("Nhập địa chỉ server, vd http://may-chu.tailnet.ts.net:5000")
@@ -42,12 +43,12 @@ def normalize_url(url):
 class Api:
     def __init__(self, base_url, verify=True, timeout=20):
         self.base = normalize_url(base_url)
-        self.verify = verify  # True | False | duong dan CA (Caddy tu ky)
+        self.verify = verify  # True, False, hoac duong dan CA khi Caddy tu ky
         self.timeout = timeout
         self.jar = RequestsCookieJar()
         self.csrf = ""
         self.session_info = None
-        self.on_auth_lost = None  # goi khi server tra 401 (phien het han) - app hien lai hop dang nhap
+        self.on_auth_lost = None  # goi khi server tra 401 (phien het han), app hien lai hop dang nhap
         self._local = threading.local()
 
     # --- thong tin phien
@@ -104,8 +105,8 @@ class Api:
         if not r.ok:
             raise self._error(r, path, data)
         if not isinstance(data, dict) and r.content.strip():
-            # 200 ma khong phai JSON object: dia chi tro vao web khac (dang nhap Wi-Fi, trang quan tri router, proxy...)
-            # - truoc day coi nhu {} -> dang nhap "thanh cong", bao "Da ket noi" va moi trang trong tron
+            # Tra 200 ma khong phai JSON object la dia chi tro nham sang web khac: trang dang nhap Wi-Fi, trang quan tri
+            # router, proxy... Coi nhu {} thi app se bao da ket noi roi trang nao cung trong tron.
             raise ApiError(0, f"{self.host} không phải server sao lưu (trả về trang web khác thay vì dữ liệu). "
                               "Kiểm tra lại địa chỉ / cổng, hoặc mạng đang yêu cầu đăng nhập Wi-Fi.", "not_api")
         return data if data is not None else {}
@@ -140,7 +141,7 @@ class Api:
 
     def login(self, username, password):
         d = self.post("/api/ui/login", {"username": username, "password": password})
-        if not d.get("csrf"):  # server that luon tra csrf; thieu = khong phai server sao luu (hoac ban qua cu)
+        if not d.get("csrf"):  # server sao luu luon tra csrf; thieu la server khac, hoac ban qua cu
             raise ApiError(0, f"{self.host} không trả lời như server sao lưu - kiểm tra lại địa chỉ / cổng", "not_api")
         self.csrf, self.session_info = d.get("csrf", ""), d
         return d

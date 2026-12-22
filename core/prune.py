@@ -1,11 +1,11 @@
 """
-Don kho theo chinh sach giu ban (mac dinh 24 gio / 7 ngay / 4 tuan / 3 thang).
+Don kho theo chinh sach giu ban, mac dinh 24 gio / 7 ngay / 4 tuan / 3 thang.
 
-Chay tren may giu kho, khi API kho dang dung. Thu tu: chep blob con dung sang pack moi -> xoa snapshot het han
--> xoa pack thua -> dung lai index va kiem tra snapshot con giu. Dung giua chung chi de lai pack mo coi.
+Chay tren may giu kho, sau khi tat API kho. Trinh tu: chep blob con dung sang pack moi, xoa snapshot het han, xoa pack
+thua, roi dung lai index va kiem tra cac snapshot con giu. Bi ngat giua chung thi chi con thua vai pack mo coi.
 
-Khoa doc quyen (core/locks.py): tu choi neu dich vu API kho dang chay hoac co ban sao luu dang ghi thang vao thu
-muc kho; trong luc don, ban sao luu moi bi tu choi. Ke hoach lap truoc khi khoa duoc kiem tra lai truoc khi xoa.
+Prune lay khoa doc quyen (core/locks.py) nen khong chay duoc khi API kho dang bat hoac dang co ban sao luu ghi thang vao
+thu muc kho. Trong luc don, ban sao luu moi bi tu choi. Ke hoach lap truoc khi co khoa duoc xet lai truoc khi xoa.
 """
 import os
 from dataclasses import dataclass, field
@@ -28,7 +28,7 @@ _BUCKET = {
 
 
 class AdminLocalRepo(LocalRepo):
-    """LocalRepo + quyen xoa. CHI dung trong cong cu don chay cuc bo, khong bao gio qua API."""
+    """LocalRepo co them quyen xoa. Chi cong cu don kho chay cuc bo moi duoc dung, khong bao gio qua API."""
 
     def _rm(self, p):
         try:
@@ -46,7 +46,7 @@ class AdminLocalRepo(LocalRepo):
 
 
 def select_keep(snaps, policy=None):
-    """snaps: list tu Repository.list_snapshots(). Tra ve (keep: {id: [ly do]}, forget: [id])."""
+    """snaps lay tu Repository.list_snapshots(). Tra ve (keep: {id: [ly do]}, forget: [id])."""
     policy = POLICY_DEFAULT if policy is None else policy
     keep, groups = {}, {}
     for s in snaps:
@@ -57,7 +57,8 @@ def select_keep(snaps, policy=None):
     for items in groups.values():
         items.sort(key=made_at, reverse=True)
         keep.setdefault(items[0]["id"], []).append("mới nhất")
-        # may tram het pin CMOS, dong ho lui ve nam cu: ban vua sao luu trong nhu cu nhat va tung bi don mat
+        # Giu ca ban ma kho nhan sau cung. May tram het pin CMOS thi dong ho lui ve nam cu, ban vua sao luu trong nhu cu
+        # nhat va se bi don mat.
         last = max(items, key=lambda s: epoch(s.get("received")))
         if last is not items[0]:
             keep.setdefault(last["id"], []).append("kho nhận sau cùng")
@@ -82,10 +83,10 @@ class PrunePlan:
     keep: dict
     forget: list
     delete_packs: list = field(default_factory=list)  # khong con mau nao duoc dung
-    repack: dict = field(default_factory=dict)  # pack -> [chunk id con dung]
+    repack: dict = field(default_factory=dict)  # {pack: [chunk id con dung]}
     bytes_free: int = 0
     bytes_repack: int = 0
-    snapshots: frozenset = frozenset()  # snapshot co trong kho luc lap ke hoach
+    snapshots: frozenset = frozenset()  # cac snapshot co luc lap ke hoach
 
 
 def plan_prune(repo, policy=None, repack_threshold=0.3):
@@ -100,8 +101,8 @@ def plan_prune(repo, policy=None, repack_threshold=0.3):
         except (IntegrityError, RepoError, ValueError) as e:
             unreadable.append(f"{sid[:12]}: {e}")
     if unreadable:
-        # snapshot duoc giu nhung khong biet no can mau nao (vd ban phan mem moi hon ghi): don luc nay se xoa /
-        # gom lai pack cua no = mat ban sao luu hop le. Dung han, khong doan.
+        # Snapshot duoc giu nhung khong biet no can mau nao, vd do ban phan mem moi hon ghi. Don tiep se xoa mat pack
+        # cua no, nen dung han o day.
         raise RepoError(
             f"Dừng dọn kho: không đọc được {len(unreadable)} snapshot ({'; '.join(unreadable[:3])}) nên không biết "
             "chúng cần mẩu dữ liệu nào - dọn lúc này có thể xoá dữ liệu của chúng. Snapshot phiên bản mới hơn: nâng "
@@ -124,7 +125,7 @@ def plan_prune(repo, policy=None, repack_threshold=0.3):
 
 
 def run_prune(repo, plan, log=print):
-    """Thuc hien plan (sau khi da xem chay thu). Tra ve so byte da giai phong."""
+    """Thuc hien plan (nen xem chay thu truoc). Tra ve so byte da giai phong."""
     be = repo.backend
     if not isinstance(be, AdminLocalRepo):
         be = AdminLocalRepo(be.root)
@@ -136,7 +137,7 @@ def run_prune(repo, plan, log=print):
             raise RepoError("Kho đã có snapshot mới từ lúc lập kế hoạch dọn - chạy lại lệnh dọn kho")
         be._index = None
         before = sum(be._pack_path(p).stat().st_size for p in be.list_packs())
-        # 1. chep blob con dung sang pack moi (khong giai ma: blob giu nguyen, index ma hoa lai)
+        # 1. Chep blob con dung sang pack moi. Blob giu nguyen, chi ma hoa lai index.
         for pid, live in plan.repack.items():
             data = be.get_pack(pid)
             entries = {e.id.hex(): e for e in packer.verify_pack(data, pid, repo.keys, read_data=False)}
@@ -151,15 +152,15 @@ def run_prune(repo, plan, log=print):
             new_id, new_data, _ = w.finish()
             be.put_pack(new_id, new_data)
             log(f"Chép lại pack {pid[:12]}: giữ {len(live)} mẩu -> {new_id[:12]}")
-        # 2. snapshot het han
+        # 2. Xoa snapshot het han
         for sid in plan.forget:
             be.delete_snapshot(sid)
             log(f"Xoá snapshot {sid[:12]}")
-        # 3. pack khong con dung + pack da chep lai
+        # 3. Xoa pack khong con dung va pack da chep lai
         for pid in plan.delete_packs + list(plan.repack):
             be.delete_pack(pid)
         log(f"Xoá {len(plan.delete_packs) + len(plan.repack)} pack")
-        # 4. kiem tra lai (van giu khoa doc quyen: dung ban kiem tra khong lay khoa dung chung)
+        # 4. Kiem tra lai. Van dang giu khoa doc quyen nen goi ban kiem tra khong lay khoa dung chung.
         be._index = None
         rep = repo._check(read_data=False, progress=None)
         if rep["errors"]:

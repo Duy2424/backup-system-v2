@@ -1,8 +1,8 @@
 """
 Ma hoa file .bkup.
 
-BKP2: AES-256-GCM theo doan 1 MiB, nonce = prefix || so thu tu doan, AAD co co "doan cuoi",
-nen sua 1 byte hay cat bot duoi file deu bi phat hien. BKUP (AES-CBC cu) chi con de giai ma ban cu.
+BKP2 dung AES-256-GCM theo doan 1 MiB. Nonce la prefix ghep voi so thu tu doan, AAD co co "doan cuoi", nen sua mot byte
+hay cat bot duoi file deu bi phat hien. BKUP (AES-CBC cu) chi con de giai ma ban cu.
 """
 import io
 import os
@@ -23,7 +23,7 @@ HEADER_LEN = 16
 
 
 class IntegrityError(ValueError):
-    """Du lieu backup bi sua/hong hoac sai khoa."""
+    """File sao luu bi sua, bi hong, hoac sai khoa."""
 
 
 def _key_v2(key_str):
@@ -40,7 +40,7 @@ def _key_v1(key_str):
 # --- ghi
 
 class EncryptWriter(io.RawIOBase):
-    """File-like chi ghi: moi byte ghi vao duoc ma hoa roi day xuong `sink.write`."""
+    """File-like chi ghi. Byte nao ghi vao cung duoc ma hoa roi day xuong `sink.write`."""
 
     def __init__(self, sink, key_str):
         super().__init__()
@@ -66,7 +66,7 @@ class EncryptWriter(io.RawIOBase):
         if self.closed:
             raise ValueError("write tren writer da dong")
         self._buf += b
-        # Giu lai toi thieu 1 byte de doan cuoi khong bao gio rong tru khi file rong
+        # Giu lai it nhat 1 byte de doan cuoi khong rong, tru khi ca file rong
         while len(self._buf) > SEG_SIZE:
             self._seal(self._buf[:SEG_SIZE], last=False)
             del self._buf[:SEG_SIZE]
@@ -79,7 +79,7 @@ class EncryptWriter(io.RawIOBase):
             super().close()
 
     def abandon(self):
-        """Dong ma KHONG ghi doan cuoi (khi pipeline loi) - file khong bao gio hop le."""
+        """Dong ma khong ghi doan cuoi khi pipeline loi, file do khong bao gio hop le."""
         self._buf = bytearray()
         io.RawIOBase.close(self)
 
@@ -143,7 +143,7 @@ class _DecryptV2(io.RawIOBase):
 
 
 class _DecryptV1(io.RawIOBase):
-    """Dinh dang cu: magic | size u64 | IV 16 | AES-CBC (padding 0). Khong co xac thuc."""
+    """Dinh dang cu: magic | size u64 | IV 16 | AES-CBC (padding 0), khong co xac thuc."""
 
     def __init__(self, src, key_str):
         super().__init__()
@@ -180,7 +180,7 @@ class _DecryptV1(io.RawIOBase):
 
 
 def open_decrypt_stream(src, key_str):
-    """Tra ve file-like doc plaintext (tu nhan dien BKP2 / BKUP cu)."""
+    """Tra ve file-like doc plaintext. Tu nhan ra BKP2 hay BKUP cu."""
     magic = src.read(4)
     if magic == MAGIC_V2:
         rest = src.read(HEADER_LEN - 4)
@@ -213,7 +213,7 @@ def decrypt_file(in_path, out_path, key_str):
 
 
 def encrypt_file_legacy(in_path, out_path, key_str):
-    """Ghi theo dinh dang cu BKUP (chi dung cho test tuong thich)."""
+    """Ghi theo dinh dang BKUP cu, de thu lai viec doc ban sao luu cu."""
     iv = os.urandom(16)
     enc = Cipher(algorithms.AES(_key_v1(key_str)), modes.CBC(iv)).encryptor()
     size = os.path.getsize(in_path)

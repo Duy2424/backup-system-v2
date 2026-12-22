@@ -1,4 +1,4 @@
-"""Cai dat: tai khoan (doi mat khau, token), nguoi dung, Telegram, thong tin server + dia chi cong khai, giao dien."""
+"""Cai dat: tai khoan (doi mat khau, token), nguoi dung, Telegram, thong tin server va dia chi cong khai, giao dien."""
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QRadioButton,
                                QTabWidget, QVBoxLayout, QWidget)
@@ -54,7 +54,7 @@ class SettingsPage(Page):
 
     def build(self):
         tabs = QTabWidget()
-        # cuon duoc: man hinh thap (laptop zoom 150%) truoc day ep cac o mat khau det lai, khong doc / go duoc
+        # Cuon duoc, khong thi man hinh thap (laptop zoom 150%) ep cac o mat khau det lai, khong doc hay go duoc
         tabs.addTab(scroll(self._account_tab()), "Tài khoản")
         if self.api.is_admin:
             tabs.addTab(self._users_tab(), "Người dùng")
@@ -62,7 +62,7 @@ class SettingsPage(Page):
         tabs.addTab(scroll(self._server_tab()), "Server")
         tabs.addTab(scroll(self._look_tab()), "Giao diện")
         self.lay.addWidget(tabs, 1)
-        # form con trong: luu luc nay la xoa cau hinh dang co tren server
+        # Form con trong, luu luc nay la xoa cau hinh dang co tren server
         self.save_btns = (self.b_tg, self.b_pub) if self.api.is_admin else ()
         set_ready(self.save_btns, False, "Chưa tải xong cấu hình từ server")
 

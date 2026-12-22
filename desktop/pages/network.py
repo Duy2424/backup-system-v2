@@ -1,6 +1,6 @@
 """
-Mang & router: profile cau hinh mang (chup tu may, nhap file, ap len may khac co chay thu + ghep card),
-router MikroTik (SSH, sao luu .rsc/.backup, xem / so sanh cau hinh, khoi phuc).
+Mang va router: profile cau hinh mang (chup tu may, nhap file, ap len may khac co chay thu va ghep card), router
+MikroTik (SSH, sao luu .rsc/.backup, xem, so sanh cau hinh, khoi phuc).
 """
 import json
 import os
@@ -17,7 +17,8 @@ SOURCE = {"capture": "Chụp từ máy", "manual": "Nhập tay", "import": "Nh�
 
 
 def _save(path, data):
-    """Ghi nguyen byte ra file nguoi dung chon. Loi -> cau tieng Viet, khong phai "[Errno 13] Permission denied"."""
+    """Ghi nguyen byte ra file nguoi dung chon. Loi thi bao bang tieng Viet, khong phai "[Errno 13] Permission
+    denied"."""
     try:
         with open(path, "wb") as f:
             f.write(data)
@@ -55,7 +56,7 @@ def text_dialog(parent, title, text, save_name=None):
 
 
 def _agent_combo(agents, host=None):
-    """host: ten may (hostname) nen chon san neu con; khong thi may truc tuyen dau tien."""
+    """host la hostname cua may nen chon san neu con, khong thi chon may truc tuyen dau tien."""
     cb = QComboBox()
     live = [a for a in agents if not a.get("disabled")]
     if len(live) != 1:
@@ -68,7 +69,8 @@ def _agent_combo(agents, host=None):
 
 
 def _adapter_text(a):
-    """(ten card, dia chi) de hien thi. Profile cu / chup tu may loi co the thieu ten hoac prefix: khong hien "None"."""
+    """Tra ve (ten card, dia chi) de hien thi. Profile cu hoac chup tu may loi co the thieu ten hay prefix, khong duoc
+    hien "None"."""
     if a.get("dhcp"):
         addr = "DHCP"
     else:
@@ -138,11 +140,11 @@ class ApplyDialog(FormDialog):
             mf = QFormLayout()
             for a in ads:
                 name, addr = _adapter_text(a)
-                if not name:  # card khong ten (profile loi): agent khong ghep duoc -> khong hien o ghep
+                if not name:  # card khong ten (profile loi) thi agent khong ghep duoc, bo qua
                     continue
                 ed = QLineEdit()
                 ed.setPlaceholderText(name)
-                mf.addRow(label(f"{name}  ({addr})"), ed)  # ten card do agent khai: chu thuan
+                mf.addRow(label(f"{name}  ({addr})"), ed)  # ten card do agent khai, hien chu thuan
                 self.maps[name] = ed
             v.addLayout(mf)
         self.dry = QCheckBox("Chạy thử - chỉ liệt kê thay đổi, không áp")
@@ -245,7 +247,7 @@ class NetworkPage(Page):
         self.ptable.itemSelectionChanged.connect(self._psel)
         self.ptable.activated_id.connect(lambda _i: self.view_profile())
         c.add(self.ptable, 1)
-        self.pempty = EmptyState("network", "Chưa có profile mạng", " ")  # chu tuy da co may tram chua, xem refresh
+        self.pempty = EmptyState("network", "Chưa có profile mạng", " ")  # chu doi tuy da co may tram chua, xem refresh
         self.pempty.hide()
         c.add(self.pempty)
         pl.addWidget(c, 1)
@@ -416,7 +418,7 @@ class NetworkPage(Page):
         want = (r["id"], (r.get("last_backup") or {}).get("id")) if r else None
         if want != self._rb_for:
             if not (want and self._rb_for and want[0] == self._rb_for[0]):
-                self._rb_fill([])  # sang router khac: khong de ban cua router truoc nam duoi ten router nay
+                self._rb_fill([])  # sang router khac thi khong de ban cua router truoc nam lai duoi ten moi
             self._rb_for = want
             if r:
                 self.load("rb", lambda: self.api.get(f"/api/ui/net/routers/{r['id']}/backups"),
@@ -424,7 +426,7 @@ class NetworkPage(Page):
         self._bsel()
 
     def _rb_failed(self, e):
-        self._rb_for = None  # lan lam moi sau tai lai
+        self._rb_for = None  # de lan lam moi sau tai lai
         if getattr(e, "status", None) != 401 and not self._offline(e):
             toast(str(e), "err")
 

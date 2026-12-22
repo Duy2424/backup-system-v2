@@ -1,17 +1,18 @@
 """
-Ban sao BAT BIEN cua kho v2 len cloud chuan S3 co Object Lock
-(AWS S3, Backblaze B2, Wasabi, Cloudflare R2, MinIO tu dung).
+Ban sao kho v2 tren cloud chuan S3 co Object Lock, da len la khong sua xoa duoc (AWS S3, Backblaze B2, Wasabi,
+Cloudflare R2, MinIO tu dung).
 
-  - Chi THEM: file nao cloud chua co thi day len, khong bao gio xoa hay ghi de. Pack / snapshot / key dat ten theo
-    SHA-256 noi dung nen cung ten = cung noi dung. File hong trong kho (noi dung khac ten) khong bao gio duoc day len:
-    da khoa tren cloud thi khong thay lai duoc. "Kiem tra" doi chieu du file + kich thuoc.
-  - Moi file day len kem Object Lock (COMPLIANCE/GOVERNANCE, giu N ngay): ke ca lo khoa truy cap cloud cung khong
-    xoa duoc truoc han -> ransomware xoa ban sao luu that bai.
-  - Thu tu: config, keys, packs, snapshots SAU CUNG (snapshot chi xuat hien khi moi pack no can da nam tren cloud).
-  - Sau khi day: HEAD tung file moi, so kich thuoc + MD5 (ETag).
-  - Dung lai tu cloud (DR): tai ca prefix ve mot thu muc, kiem SHA-256 tung file -> chay `python -m kho` tren do.
+  - Chi them: file nao cloud chua co thi day len, khong xoa hay ghi de. Pack, snapshot, key dat ten theo SHA-256 noi
+    dung nen cung ten la cung noi dung. File hong trong kho (noi dung khac ten) khong duoc day len, vi da khoa tren
+    cloud thi khong thay lai duoc. "Kiem tra" doi chieu du file va kich thuoc.
+  - Moi file day len kem Object Lock (COMPLIANCE hoac GOVERNANCE, giu N ngay). Ransomware co lay duoc khoa truy cap
+    cloud cung khong xoa duoc truoc han.
+  - Thu tu day: config, keys, packs roi moi toi snapshots, de snapshot chi xuat hien khi moi pack no can da nam tren
+    cloud.
+  - Day xong thi HEAD tung file moi, so kich thuoc va MD5 (ETag).
+  - Dung lai tu cloud (DR): tai ca prefix ve mot thu muc, kiem SHA-256 tung file, roi chay `python -m kho` tren do.
 
-Cau hinh luu trong bang settings (cloud_*); secret key ma hoa AES-GCM bang khoa cua server.
+Cau hinh luu trong bang settings (cloud_*), secret key ma hoa AES-GCM bang khoa cua server.
 """
 import base64
 import hashlib
@@ -39,8 +40,9 @@ LOCK_MODES = ("COMPLIANCE", "GOVERNANCE", "NONE")
 DEFAULTS = {"endpoint": "", "region": "us-east-1", "bucket": "", "prefix": "kho", "access_key": "",
             "lock_mode": "COMPLIANCE", "retention_days": 30, "enabled": False, "time": "02:30", "verify_tls": True,
             "path_style": True, "workers": 4}
-# file hop le cua kho tren cloud (dung bo cuc _inventory day len). Ten object khac (co '..', dau gach nguoc, thu muc la) khong
-# bao gio duoc ghi xuong dia khi dung lai kho - bucket bi chiem / dung chung khong duoc ghi file ra ngoai thu muc dich
+# File hop le cua kho tren cloud, dung bo cuc _inventory day len. Object ten khac (co '..', dau gach nguoc, thu muc la)
+# khong duoc ghi xuong dia khi dung lai kho, de bucket bi chiem hay dung chung khong ghi duoc file ra ngoai thu muc
+# dich.
 KHO_REL = re.compile(r"^(?:config|keys/[0-9a-f]{64}|snapshots/[0-9a-f]{64}|packs/([0-9a-f]{2})/\1[0-9a-f]{62})$")
 BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]$")
 HISTORY_MAX = 20
@@ -100,7 +102,7 @@ def configured(s=None):
 
 
 def _clean(data):
-    """Kiem tra + chuan hoa du lieu form. Tra ve dict cac truong hop le."""
+    """Kiem tra va chuan hoa du lieu form. Tra ve dict cac truong hop le."""
     out = {}
     if "endpoint" in data:
         ep = str(data.get("endpoint") or "").strip().rstrip("/")
@@ -135,7 +137,7 @@ def _clean(data):
     if "retention_days" in data:
         try:
             d = int(data.get("retention_days"))
-        except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity trong JSON
+        except (TypeError, ValueError, OverflowError):  # OverflowError khi JSON co Infinity
             raise CloudError("Số ngày giữ phải là số") from None
         if not 1 <= d <= 3650:
             raise CloudError("Số ngày giữ từ 1 đến 3650")
@@ -216,7 +218,7 @@ def _k(s, rel):
     return f"{s['prefix']}/{rel}" if s["prefix"] else rel
 
 
-# --- trang thai chay (1 viec mot luc)
+# --- trang thai chay, moi luc chi mot viec
 _lock = threading.Lock()
 _run = {"op": None, "running": False, "done": 0, "total": 0, "bytes": 0, "total_bytes": 0, "started": None,
         "message": "", "by": None}
@@ -237,7 +239,7 @@ def _history():
 
 
 def _last():
-    """Ket qua lan day gan nhat (None = chua day lan nao)."""
+    """Ket qua lan day gan nhat, None neu chua day lan nao."""
     return database.load_json(database.get_setting("cloud_last"))
 
 
@@ -271,7 +273,7 @@ def _next_auto(s):
     now = datetime.now()
     t = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
     if t <= now:
-        # da qua gio hom nay: da chay -> mai; chua chay -> chay bu ngay (trong vong 30 giay)
+        # Da qua gio hom nay: chay roi thi hen mai, chua chay thi chay bu ngay (trong vong 30 giay)
         t = t + timedelta(days=1) if database.get_setting("cloud_auto_day") == now.strftime("%Y-%m-%d") else now
     return t.astimezone().isoformat(timespec="seconds")
 
@@ -295,12 +297,13 @@ def _source_desc():
 
 
 def _inventory(src):
-    """-> [(rel_path, fetch_fn)] theo thu tu day: config, keys, packs, snapshots (sau cung).
-    Liet ke snapshot TRUOC pack: ban sao luu ghi xong giua hai lan liet ke thi pack cua no da co tren dia (snapshot
-    luon ghi sau cung), nen khong bao gio day len cloud mot snapshot thieu pack."""
+    """Tra ve [(rel_path, fetch_fn)] theo thu tu day: config, keys, packs, snapshots.
+
+    Liet ke snapshot truoc pack. Ban sao luu ghi xong giua hai lan liet ke thi pack cua no da co tren dia (snapshot luon
+    ghi sau cung), nen khong co chuyen day len cloud mot snapshot thieu pack."""
     try:
         src.get_config()
-    except Exception:  # noqa: BLE001 - kho chua init
+    except Exception:  # noqa: BLE001 - kho chua khoi tao
         raise CloudError("Kho v2 chưa khởi tạo (chưa có config) - chưa có gì để đẩy lên cloud", 409, "kho_empty") from None
     snaps = [sn["id"] if isinstance(sn, dict) else sn for sn in src.list_snapshots()]
     items = [("config", src.get_config)]
@@ -327,7 +330,7 @@ def _remote_index(cli, s):
 
 
 def _intact(rel, data):
-    """Noi dung dung voi ten (SHA-256); config thi phai doc duoc."""
+    """Noi dung co dung voi ten (SHA-256) khong. Rieng config thi phai doc duoc."""
     return _config_ok(data) if rel == "config" else hashlib.sha256(data).hexdigest() == rel.rsplit("/", 1)[-1]
 
 
@@ -335,7 +338,7 @@ def _put(cli, s, rel, data):
     if not _intact(rel, data):
         raise CloudError(f"{rel}: file trong kho đã hỏng (nội dung khác SHA-256) - không đẩy lên cloud, hãy chạy "
                          "Kiểm tra kho")
-    md5 = hashlib.md5(data)  # noqa: S324 - Content-MD5 bat buoc cho PUT co Object Lock, khong dung cho bao mat
+    md5 = hashlib.md5(data)  # noqa: S324 - PUT co Object Lock bat buoc Content-MD5, khong dung cho bao mat
     kw = {"Bucket": s["bucket"], "Key": _k(s, rel), "Body": data, "ContentMD5": base64.b64encode(md5.digest()).decode(),
           "ContentType": "application/octet-stream"}
     if s["lock_mode"] != "NONE":
@@ -352,7 +355,7 @@ def _put(cli, s, rel, data):
 
 
 def _retention(cli, s, rel):
-    """Che do khoa + han giu cua 1 file tren cloud. HEAD truoc (re, moi dich vu S3 deu tra header khoa),
+    """Che do khoa va han giu cua mot file tren cloud. Hoi HEAD truoc vi nhe va dich vu S3 nao cung tra header khoa,
     khong co thi hoi GetObjectRetention."""
     key = _k(s, rel)
     try:
@@ -370,7 +373,7 @@ def _finish(op, t0, by, status, message, extra=None, level=None, notify_title=No
            "finished_at": database.now_iso(), "by": by, **(extra or {})}
     try:
         _record(res)
-    except Exception:  # noqa: BLE001 - CSDL dang khoa...: van phai nha co "dang chay" ben duoi
+    except Exception:  # noqa: BLE001 - vd CSDL dang khoa, van phai nha co "dang chay" ben duoi
         log.exception("Không lưu được kết quả cloud")
     _set(running=False, message=message)
     try:
@@ -392,7 +395,7 @@ def _begin(op, by):
 
 
 def _start(op, by, fn, *args):
-    """Chay 1 viec cloud o luong nen. Viec do vang loi giua chung cung phai nha co "dang chay"."""
+    """Chay mot viec cloud o luong nen. Viec do vang loi giua chung cung phai nha co "dang chay"."""
     def run():
         try:
             fn(*args, by)
@@ -410,7 +413,7 @@ def _start(op, by, fn, *args):
 
 # --- day len
 def sync(secret, by="lịch"):
-    """Day cac file kho moi len cloud (chay dong bo). Tra ve ket qua."""
+    """Day cac file kho moi len cloud, chay dong bo. Tra ve ket qua."""
     t0 = time.monotonic()
     s = load_settings()
     errors, uploaded, nbytes, skipped = [], 0, 0, 0
@@ -473,7 +476,7 @@ def start_sync(secret, by="?"):
     return _start("sync", by, sync, secret)
 
 
-# --- kiem tra: moi file kho da co tren cloud, dung kich thuoc
+# --- kiem tra: moi file kho da co tren cloud va dung kich thuoc
 def verify(secret, by="?"):
     t0 = time.monotonic()
     s = load_settings()
@@ -488,7 +491,7 @@ def verify(secret, by="?"):
             if rel not in remote:
                 missing.append(rel)
             _set(done=i)
-        # kho la thu muc: so them kich thuoc tung pack (re, khong tai ve)
+        # Kho la thu muc thi so them kich thuoc tung pack, khong phai tai ve
         if hasattr(src, "_pack_path"):
             for rel, r in remote.items():
                 if rel.startswith("packs/"):
@@ -522,7 +525,7 @@ def start_verify(secret, by="?"):
 
 # --- ket noi / bucket
 def test_connection(override, secret):
-    """Thu ket noi bang cau hinh da luu (hoac `override` chua luu tu form)."""
+    """Thu ket noi bang cau hinh da luu, hoac bang `override` lay tu form chua luu."""
     s = load_settings()
     if override:
         s.update(_clean(override))
@@ -576,7 +579,7 @@ def create_bucket(secret):
     if s["region"] and s["region"] != "us-east-1":
         kw["CreateBucketConfiguration"] = {"LocationConstraint": s["region"]}
     try:
-        # us-east-1 (va MinIO) tra 200 khi tao lai bucket cua chinh minh -> hoi truoc, khong thi tuong da tao moi
+        # us-east-1 va MinIO tra 200 khi tao lai bucket cua chinh minh, nen phai hoi truoc, khong thi tuong vua tao moi
         cli.head_bucket(Bucket=s["bucket"])
     except Exception as e:  # noqa: BLE001
         if _code(e) not in ("404", "NoSuchBucket", "NotFound"):
@@ -602,8 +605,10 @@ def create_bucket(secret):
 
 
 def test_delete(secret):
-    """Bai thu bat bien: day 1 file thu (khoa 1 ngay) roi xoa DUNG phien ban do -> phai bi tu choi.
-    Dung file thu rieng nen neu bucket khong khoa thi cung khong mat du lieu kho."""
+    """Thu xem cloud co that su khong cho xoa: day mot file thu (khoa 1 ngay) roi xoa dung phien ban do, phai bi tu choi
+    moi dat.
+
+    Dung file thu rieng nen bucket khong khoa thi cung khong mat du lieu kho."""
     s = load_settings()
     if s["lock_mode"] == "NONE":
         raise CloudError("Đang chọn chế độ khoá NONE - không có gì để thử", 409, "no_lock")
@@ -644,7 +649,7 @@ def test_delete(secret):
             "mode": s["lock_mode"]}
 
 
-# --- dung lai kho tu cloud (DR, K4)
+# --- dung lai kho tu cloud (DR)
 def _config_ok(data):
     from core.errors import RepoError
     from core.repoconfig import parse_config
@@ -656,7 +661,7 @@ def _config_ok(data):
 
 
 def _fetch(cli, s, rel, size, target_dir):
-    """Tai 1 file kho ve. Tra ve so byte da ghi, None neu da co san, False neu noi dung hong (khong ghi)."""
+    """Tai mot file kho ve. Tra ve so byte da ghi, None neu da co san, False neu noi dung hong (khong ghi)."""
     dest = os.path.join(target_dir, *rel.split("/"))
     if rel != "config" and os.path.isfile(dest) and os.path.getsize(dest) == size:
         return None
@@ -694,8 +699,8 @@ def restore(secret, target_dir, by="?"):
              message=f"Tải {vn_int(len(rels))} file từ cloud về {target_dir}")
         snaps = [r for r in rels if r.startswith("snapshots/")]
         with ThreadPoolExecutor(max_workers=int(s.get("workers") or 4)) as ex:
-            # config truoc (thu muc dich la kho khac thi dung ngay), snapshot sau cung (dut giua chung: khong co
-            # snapshot nao thieu pack)
+            # config tai truoc, thu muc dich la kho khac thi dung ngay. Snapshot tai sau cung, dut giua chung cung khong
+            # co snapshot nao thieu pack.
             for group in (["config"], [r for r in rels if r.startswith(("keys/", "packs/"))], snaps):
                 futs = {ex.submit(_fetch, cli, s, rel, remote[rel]["size"], target_dir): rel for rel in group}
                 try:
@@ -704,7 +709,7 @@ def restore(secret, target_dir, by="?"):
                         if got is None:
                             skipped += 1
                         elif got is False:
-                            bad.append(futs[f])  # ten = SHA-256 noi dung: khong khop -> khong ghi
+                            bad.append(futs[f])  # noi dung khong khop ten (SHA-256) thi khong ghi
                         else:
                             n += 1
                             nbytes += got
@@ -747,7 +752,7 @@ _sched_started = False
 
 
 def tick(secret, now=None):
-    """Den gio (HH:MM) va hom nay chua chay -> day len. Tra ve True neu da bat dau."""
+    """Toi gio (HH:MM) ma hom nay chua chay thi day len. Tra ve True neu da bat dau."""
     s = load_settings()
     if not s["enabled"] or not configured(s):
         return False

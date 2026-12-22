@@ -1,7 +1,8 @@
 """
-Xem file trong mot ban sao luu kho v2 va tai ve tung file / thu muc.
-Server khong giu mat khau kho: mot agent dang truc tuyen mo snapshot va chi giai ma DANH SACH (ten, kich thuoc,
-ngay sua). Noi dung van ma hoa trong kho va cloud; chi giai ma khi tai ve, tren may nhan file.
+Xem file trong mot ban sao luu kho v2 va tai ve tung file, thu muc.
+
+Server khong giu mat khau kho nen nho mot agent dang truc tuyen mo snapshot. Agent chi giai ma danh sach (ten, kich
+thuoc, ngay sua). Noi dung file van ma hoa trong kho va cloud, chi giai ma khi tai ve, tren may nhan file.
 """
 from html import escape
 
@@ -16,7 +17,7 @@ from desktop.picker import SearchEdit, pick_remote
 from desktop.widgets import Banner, button, confirm, fit_to_screen, label, plain_tip, toast, tool_button
 
 PAGE = 300
-BROWSE_TIMEOUT = 130  # server cho agent toi 120 giay (lan dau mo ban lon); cho them chut cho duong mang
+BROWSE_TIMEOUT = 130  # giay; server cho agent toi 120 giay (lan dau mo ban lon), them mot chut cho duong mang
 LAST_TARGET = "browse/last_target"
 
 
@@ -26,10 +27,10 @@ class BrowseDialog(FormDialog):
         self.api, self.b = api, b
         self.agents = [a for a in agents if not a.get("disabled")]
         self.job = None
-        self.path, self.query = "", ""   # thu muc dang xem ("" = goc) / tu khoa tim theo ten
+        self.path, self.query = "", ""   # thu muc dang xem ("" la goc) va tu khoa tim theo ten
         self.rows, self.total, self.reader = [], 0, ""
-        self.by_path = {}                 # duong dan -> muc cua danh sach dang hien
-        self.picked = {}                  # duong dan -> muc da chon (giu khi chuyen thu muc / tim)
+        self.by_path = {}                 # {duong dan: muc}, cua danh sach dang hien
+        self.picked = {}                  # {duong dan: muc da chon}, giu ca khi chuyen thu muc hay tim
         self._seq = 0                     # chi nhan ket qua cua lan hoi moi nhat
         self.st = QSettings()
 
@@ -54,7 +55,7 @@ class BrowseDialog(FormDialog):
         self.crumbs.setTextFormat(Qt.RichText)
         self.crumbs.linkActivated.connect(self._crumb)
         bar.addWidget(self.crumbs, 1)
-        self.search = SearchEdit()  # Esc: xoa tu khoa truoc, lan nua moi dong hop
+        self.search = SearchEdit()  # Esc xoa tu khoa truoc, bam lan nua moi dong hop
         self.search.setPlaceholderText("Tìm theo tên trong thư mục này")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(280)
@@ -73,7 +74,7 @@ class BrowseDialog(FormDialog):
         hd.setSectionResizeMode(0, QHeaderView.Stretch)
         hd.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         hd.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.tree.itemActivated.connect(self._enter)  # nhan dup / Enter: mo thu muc
+        self.tree.itemActivated.connect(self._enter)  # nhan dup hoac Enter thi mo thu muc
         self.tree.itemChanged.connect(self._checked)
         v.addWidget(self.tree, 1)
 
@@ -86,7 +87,7 @@ class BrowseDialog(FormDialog):
         more.addWidget(self.more_btn)
         v.addLayout(more)
 
-        dest = QGridLayout()  # 2 hang: ten may dai khong lan cho o duong dan
+        dest = QGridLayout()  # 2 hang de ten may dai khong lan cho cua o duong dan
         dest.setHorizontalSpacing(10)
         dest.setVerticalSpacing(8)
         dest.setColumnStretch(1, 1)
@@ -146,7 +147,7 @@ class BrowseDialog(FormDialog):
                   lambda d: self._loaded(seq, append, d), lambda e: self._failed(seq, append, e), owner=self)
 
     def _loaded(self, seq, append, d):
-        if seq != self._seq:  # nguoi dung da chuyen thu muc / tim tu khac trong luc cho
+        if seq != self._seq:  # trong luc cho, nguoi dung da chuyen thu muc hoac tim tu khac
             return
         new = d.get("entries") or []
         self.rows = self.rows + new if append else list(new)
@@ -181,7 +182,7 @@ class BrowseDialog(FormDialog):
 
     def _item(self, e):
         is_dir = e.get("type") == "dir"
-        # ket qua tim: hien duong dan tinh tu thu muc dang xem de biet file nam o dau
+        # Ket qua tim thi hien duong dan tinh tu thu muc dang xem, de biet file nam o dau
         name = e["path"][len(self.path) + 1 if self.path else 0:] if self.query else e["name"]
         if e.get("system"):
             name += "  (cấu hình hệ thống)"
@@ -202,7 +203,7 @@ class BrowseDialog(FormDialog):
         return it
 
     def _render(self, new=None):
-        self.tree.blockSignals(True)  # setCheckState khi dung danh sach khong phai la nguoi dung bam
+        self.tree.blockSignals(True)  # setCheckState luc dung danh sach khong phai la nguoi dung bam
         if new is None:
             self.tree.clear()
             self.by_path = {}
@@ -260,7 +261,7 @@ class BrowseDialog(FormDialog):
             self._open(e["path"])
 
     def _into_list(self):
-        """Mui ten xuong trong o tim: sang danh sach ket qua."""
+        """Bam mui ten xuong trong o tim thi sang danh sach ket qua."""
         self.tree.setFocus()
         if self.rows and self.tree.currentItem() is None:
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
@@ -284,7 +285,7 @@ class BrowseDialog(FormDialog):
         self._sync()
 
     def _check_all(self):
-        on = not all(e["path"] in self.picked for e in self.rows)  # da chon het -> bam lan nua la bo chon
+        on = not all(e["path"] in self.picked for e in self.rows)  # da chon het thi bam lan nua la bo chon
         for e in self.rows:
             if on:
                 self.picked[e["path"]] = e

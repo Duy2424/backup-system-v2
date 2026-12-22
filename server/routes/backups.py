@@ -1,4 +1,4 @@
-"""Ban sao luu: danh sach, tao sao luu, khoi phuc / tai ve tung muc (kho v2) va xem file trong ban sao luu qua mot
+"""Ban sao luu: danh sach, tao sao luu, khoi phuc hoac tai ve tung muc (kho v2), xem file trong ban sao luu qua mot
 agent dang truc tuyen."""
 import time
 
@@ -9,7 +9,7 @@ from server.routes.common import (ApiError, _body, _components, _copy_options, _
                                   ui_auth)
 from server.routes.serializers import backup_kind, backup_out
 
-BROWSE_TIMEOUT = 120.0  # lan dau mo snapshot lon qua proxy kho co the mat vai chuc giay; sau do agent giu danh muc
+BROWSE_TIMEOUT = 120.0  # giay; lan dau mo snapshot lon qua proxy co the mat vai chuc giay, sau do agent giu danh muc
 
 bp = Blueprint("backups", __name__)
 
@@ -17,8 +17,8 @@ bp = Blueprint("backups", __name__)
 @bp.get("/api/ui/backups")
 @ui_auth()
 def ui_backups():
-    """Moi nhat truoc, theo trang: limit (mac dinh 500, toi da 5000), offset; agent_id: chi ban cua may do;
-    total = tong so ban khop bo loc."""
+    """Moi nhat truoc, chia trang bang limit (mac dinh 500, toi da 5000) va offset. agent_id: chi lay ban cua may do.
+    total la tong so ban khop bo loc."""
     uid = g.user["id"]
     limit = _int(request.args.get("limit"), 500, 1, 5000)
     offset = _int(request.args.get("offset"), 0, 0, 2 ** 31)
@@ -60,14 +60,14 @@ def ui_restore(backup_id):
               "restore_system": bool(data.get("restore_system", True))}
     if data.get("include") is not None:
         return _download(b, data, params)
-    if backup_kind(b["filename"]) == "copy":  # ban sao chep: agent chep nguoc tu noi luu
+    if backup_kind(b["filename"]) == "copy":  # ban sao kieu chep file: agent chep nguoc tu noi luu
         params["copy_items"] = (backup_out(b).get("copy") or {}).get("items") or []
-    # mac dinh khoi phuc ve CHINH may da tao ban sao luu; chon may khac = dung lai tren may moi (K2)
+    # Mac dinh khoi phuc ve chinh may da tao ban sao luu. Chon may khac la dung lai tren may moi.
     return _new_job("restore", params, _target_agent(data, default=b.get("agent_id")), backup_id=backup_id)
 
 
 def _include_list(v):
-    """Cac muc chon de tai ve: duong dan trong ban sao luu (dau '/'), 1..1000 muc, khong '..'."""
+    """Cac muc chon de tai ve, la duong dan trong ban sao luu (dau '/'), 1..1000 muc, khong co '..'."""
     if not isinstance(v, list) or not v or len(v) > 1000:
         raise ApiError(400, "Danh sách mục cần tải không hợp lệ (1-1000 mục)", "bad_include")
     out = []
@@ -82,8 +82,10 @@ def _include_list(v):
 
 
 def _download(b, data, params):
-    """Tai ve cac file / thu muc chon trong app (ban kho v2): agent may nhan chi tai mau cua dung cac muc do, giai
-    ma tai may roi ghi vao thu muc dich. Server va cloud chi chuyen du lieu da ma hoa. Ghi nhat ky ai tai gi."""
+    """Tai ve cac file, thu muc chon trong app (ban kho v2) va ghi nhat ky ai tai gi.
+
+    Agent may nhan chi tai mau cua dung cac muc do, giai ma tai may roi ghi vao thu muc dich. Server va cloud chi chuyen
+    du lieu da ma hoa."""
     include = _include_list(data.get("include"))
     if backup_kind(b["filename"]) != "v2":
         raise ApiError(400, "Chỉ tải từng file được với bản sao lưu kho v2", "not_v2")
@@ -103,7 +105,7 @@ def _download(b, data, params):
 
 
 def _browse_agents(b, want=None):
-    """May se mo ban sao luu: may da tao ban nay truoc, roi may khac dang chay kho v2 (toi da 3 may)."""
+    """Cac may co the mo ban sao luu nay: may da tao ra no truoc, roi may khac dang chay kho v2, toi da 3 may."""
     agents = [a for a in database.list_agents(g.user["id"]) if not a.get("disabled")]
     if want:
         agents = [a for a in agents if str(a["id"]) == str(want)]
@@ -123,9 +125,10 @@ def _browse_agents(b, want=None):
 def ui_backup_files(backup_id):
     """
     Xem trong ban sao luu kho v2 co file gi: tung thu muc (path), tim theo ten (q), phan trang (offset, limit).
-    Server khong giu mat khau kho nen nho mot agent dang truc tuyen (uu tien may da tao ban nay) mo snapshot qua
-    kenh dieu khien - agent chi giai ma danh sach ten / kich thuoc / ngay sua, khong doc noi dung file; noi dung
-    van ma hoa trong kho va cloud, chi giai ma khi tai ve. Server khong luu lai danh sach.
+
+    Server khong giu mat khau kho nen nho mot agent dang truc tuyen mo snapshot qua kenh dieu khien, uu tien may da tao
+    ban nay. Agent chi giai ma danh sach ten, kich thuoc, ngay sua. Noi dung file van ma hoa trong kho va cloud, chi
+    giai ma khi tai ve. Server khong luu lai danh sach.
     """
     b = database.get_backup(backup_id)
     if not b or b["user_id"] != g.user["id"]:
@@ -139,7 +142,7 @@ def ui_backup_files(backup_id):
               "offset": _int(request.args.get("offset"), 0, 0, 10 ** 9),
               "limit": _int(request.args.get("limit"), 500, 1, 2000)}
     errors = []
-    deadline = time.monotonic() + BROWSE_TIMEOUT  # tong cho moi may thu, khong nhan 3: app chi cho ~2 phut
+    deadline = time.monotonic() + BROWSE_TIMEOUT  # tinh chung cho moi may thu, vi app chi cho ~2 phut
     for a in _browse_agents(b, request.args.get("agent_id")):
         name = database.agent_label(a)
         left = deadline - time.monotonic()
@@ -148,7 +151,7 @@ def ui_backup_files(backup_id):
             break
         try:
             res = rt().hub.call(a["id"], "v2.ls", params, timeout=left)
-        except RuntimeError as e:  # may tat giua chung / het gio / tra loi sai / kho cua may nay khong co ban nay -> may sau
+        except RuntimeError as e:  # may tat giua chung, het gio, tra loi sai, kho cua no khong co ban nay: thu may sau
             errors.append(f"{name}: {e}")
             continue
         if res.get("error") == "not_found":

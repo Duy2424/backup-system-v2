@@ -1,7 +1,7 @@
 """
-Chay job tu app quan tri bang kho v2 (bat bang ENGINE=v2 trong agent_config.txt).
+Chay job tu app quan tri bang kho v2, bat bang ENGINE=v2 trong agent_config.txt.
 
-Cau hinh he thong ghi ra v2_he_thong/system_state.json, nam cung snapshot voi du lieu.
+Cau hinh he thong ghi ra v2_he_thong/system_state.json va nam cung snapshot voi du lieu.
 """
 import json
 import logging
@@ -23,9 +23,9 @@ from shared.fileops import read_json, write_json
 log = logging.getLogger("agent.v2")
 PREFIX = "v2-"
 STATE_ROOT = "v2_he_thong"
-BROWSE_CACHE = 2  # so danh muc snapshot giu trong bo nho (snapshot bat bien theo ID)
-BROWSE_TTL = 600  # giay khong ai xem thi bo danh muc
-BROWSE_LIMIT = 2000  # muc toi da moi trang
+BROWSE_CACHE = 2  # so danh muc snapshot giu trong bo nho, snapshot khong doi nen giu theo ID duoc
+BROWSE_TTL = 600  # giay, khong ai xem nua thi bo danh muc
+BROWSE_LIMIT = 2000  # so muc toi da moi trang
 
 
 def _clamp(v, default, lo, hi):
@@ -40,19 +40,19 @@ def is_v2_name(name):
 
 
 def via_server(repo_setting):
-    """V2_REPO=server (hoac de trong): gui qua proxy kho cua server - 1 cong, xac thuc bang khoa cua may."""
+    """V2_REPO=server hoac de trong: gui qua proxy kho cua server, dung chung cong va khoa cua may."""
     return (repo_setting or "").strip().lower() in ("", "server")
 
 
 class V2Engine:
     def __init__(self, cfg=config, server_auth=None, server_verify=None):
-        """server_auth: ham tra ve header xac thuc cua may (dung khi V2_REPO=server)."""
+        """server_auth la ham tra ve header xac thuc cua may, can khi V2_REPO=server."""
         self.cfg = cfg
         self.server_auth, self.server_verify = server_auth, server_verify
-        # duyet ban sao luu (kenh dieu khien) chay o luong khac voi job: kho rieng + khoa rieng
+        # Viec duyet ban sao luu (kenh dieu khien) chay o luong khac voi job nen co kho va khoa rieng
         self._browse_lock = threading.Lock()
         self._browse_repo = None
-        self._indexes = OrderedDict()  # snapshot id -> (luc dung gan nhat, SnapshotIndex)
+        self._indexes = OrderedDict()  # {snapshot id: (luc dung gan nhat, SnapshotIndex)}
 
     def _limiter(self):
         if self.cfg.V2_LIMIT_SCHEDULE:
@@ -79,14 +79,16 @@ class V2Engine:
         return Repository.open(backend, password)
 
     def repo(self):
-        """Mo lai cho tung viec: agent chay nhieu thang, giua 2 lan sao luu kho co the vua duoc don, tao lai hay doi mat
-        khau. Dung ban mo tu truoc thi sao luu bao xong ma khong ai mo duoc."""
+        """Moi viec mo lai kho mot lan. Agent chay nhieu thang, giua hai lan sao luu kho co the da duoc don, tao lai hay
+        doi mat khau. Dung ban mo tu truoc thi co khi sao luu bao xong ma khong ai mo duoc."""
         return self._open()
 
     # --- duyet ban sao luu cho app quan tri
     def _index(self, sid):
-        """Danh muc snapshot. Kho mo rieng cho viec duyet: Repository / Keys khong dung chung giua cac luong (job sao
-        luu / khoi phuc co the dang chay song song); snapshot bat bien nen giu danh muc lai de duyet nhanh."""
+        """Danh muc cua snapshot, giu lai de lan sau duyet nhanh.
+
+        Kho mo rieng cho viec duyet, vi Repository va Keys khong dung chung giua cac luong duoc ma job sao luu / khoi
+        phuc co the dang chay song song."""
         with self._browse_lock:
             now = time.monotonic()
             for k in [k for k, (t, _) in self._indexes.items() if now - t > BROWSE_TTL]:
@@ -106,7 +108,7 @@ class V2Engine:
                         self._browse_repo = None
                         if reopened:
                             raise
-                        reopened = True  # kho mo tu truoc da cu (vua doi khoa may, kho tao lai): mo lai 1 lan
+                        reopened = True  # kho mo tu truoc da cu (vua doi khoa may, kho tao lai): mo lai mot lan
             self._indexes[sid] = (now, idx)
             while len(self._indexes) > BROWSE_CACHE:
                 self._indexes.popitem(last=False)
@@ -114,9 +116,11 @@ class V2Engine:
 
     def browse(self, params):
         """
-        Liet ke file trong mot ban sao luu: CHI giai ma danh sach (ten, kich thuoc, ngay sua), khong doc mau du lieu
-        nao. params: filename (v2-<id>), path ("" = goc), q (tim theo ten trong cay con), offset, limit.
-        Thu muc khong co -> {"error": "not_found"} (server tra 404, khong thu may khac).
+        Liet ke file trong mot ban sao luu. Chi giai ma danh sach (ten, kich thuoc, ngay sua), khong doc mau du lieu
+        nao.
+
+        params: filename (v2-<id>), path ("" la goc), q (tim theo ten trong cay con), offset, limit.
+        Khong co thu muc do thi tra {"error": "not_found"}, server doi thanh 404 va khong thu may khac.
         """
         p = params or {}
         name = p.get("filename") or ""
@@ -132,7 +136,7 @@ class V2Engine:
             return {"error": "not_found", "message": str(e)}
         src = {r["name"]: r["source"] for r in idx.roots}
         for e in res["entries"]:
-            if e["path"] in src:  # thu muc goc: kem duong dan tren may da sao luu
+            if e["path"] in src:  # thu muc goc thi kem duong dan tren may da sao luu
                 e["source"] = src[e["path"]]
             if e["path"] == STATE_ROOT or e["path"].startswith(STATE_ROOT + "/"):
                 e["system"] = True  # cau hinh he thong agent tu ghi kem, khong phai du lieu nguoi dung
@@ -145,7 +149,7 @@ class V2Engine:
         return d
 
     def backup(self, paths, components, progress_cb=None, capture_state=None, force=False):
-        """Tra ve payload backup_done cho server."""
+        """Tra ve payload backup_done de gui server."""
         from agent import system_state
         comps = list(components or config.BACKUP_COMPONENTS)
         want = (paths or config.DEFAULT_BACKUP_PATHS) if "files" in comps else []
@@ -163,8 +167,8 @@ class V2Engine:
             if progress_cb:
                 progress_cb(5 + int(90 * done / total) if total else 50, f"v2: {done / 1048576:,.0f}/{total / 1048576:,.0f} MB")
 
-        # nho ban truoc cua chinh may nay: kho chung cho nhieu may thi tim lai trong kho vua cham vua co the khong thay,
-        # ma khong co ban truoc thi khong so sanh duoc dau hieu ma doc
+        # Nho ban truoc cua chinh may nay. Kho chung cho nhieu may, tim lai trong kho vua cham vua co the khong thay, ma
+        # thieu ban truoc thi khong so sanh duoc dau hieu ma doc.
         last_file = os.path.join(self.cfg.WORK_DIR, "v2_last.json")
         last, key = read_json(last_file) or {}, "|".join([platform.node(), *map(os.path.abspath, sources)])
         res = self.repo().backup(sources, progress=progress, force=force, parent_hint=last.get(key))
@@ -185,15 +189,15 @@ class V2Engine:
         }
 
     def verify(self, sample=20):
-        """Khoi phuc thu vai file ngau nhien cua snapshot moi nhat, so SHA-256."""
+        """Khoi phuc thu vai file ngau nhien cua snapshot moi nhat va so SHA-256."""
         return self.repo().verify_restore(sample=sample, workdir=self.cfg.WORK_DIR)
 
     def check(self, full=False, progress=None):
-        """Kiem tra toan ven kho: nhanh (SHA-256 + cau truc) hoac day du (giai ma tung mau)."""
+        """Kiem tra toan ven kho. Nhanh thi xem SHA-256 va cau truc, day du thi giai ma tung mau."""
         return self.repo().check(read_data=full, progress=progress)
 
     def _saved_state(self, repo, sid):
-        """Cau hinh he thong nam trong ban sao luu (None neu khong co)."""
+        """Cau hinh he thong nam trong ban sao luu, None neu khong co."""
         tmp = tempfile.mkdtemp(prefix="bks-state-")
         try:
             repo.restore(sid, tmp, include=f"{STATE_ROOT}/system_state.json")
@@ -215,7 +219,7 @@ class V2Engine:
 
         dry = bool(params.get("dry_run"))
         incs = params.get("include") or None
-        if incs:  # tai ve cac muc chon trong app: ghi vao thu muc dich, giu cau truc tu thu muc chung cua cac muc
+        if incs:  # tai ve cac muc chon trong app, giu cau truc tu thu muc chung cua chung
             target = params.get("target_dir")
             if not target:
                 raise ValueError("Tải về từng mục cần thư mục đích")
@@ -231,7 +235,7 @@ class V2Engine:
             else:
                 st = repo.restore(sid, in_place=True, delete_extra=bool(params.get("delete_extra")), dry_run=dry,
                                   progress=progress)
-        except IntegrityError as e:  # vai file hong trong kho: file khac da ve, van ap cau hinh he thong roi moi bao loi
+        except IntegrityError as e:  # kho hong vai file: file khac da ve, ap cau hinh he thong xong moi bao loi
             damaged = e
         if params.get("restore_system", True) and not params.get("target_dir") and not dry:
             try:

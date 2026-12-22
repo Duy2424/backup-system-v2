@@ -1,4 +1,4 @@
-"""Route cua server theo nhom chuc nang (Flask blueprint); create_app (server/server.py) dang ky tat ca."""
+"""Route cua server, moi nhom chuc nang mot Flask blueprint. create_app (server/server.py) dang ky tat ca."""
 from server.routes import (
     accounts, agent_api, agents, backups, cloud, jobs, kho, network, notifications, overview, pages, schedules, storage,
 )

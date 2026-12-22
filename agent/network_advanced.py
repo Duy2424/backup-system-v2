@@ -1,4 +1,5 @@
-"""Route, hosts, rule tuong lua, SMB share, portproxy: doc ket qua netsh/route (du phong), khoi phuc va so sanh."""
+"""Route, hosts, rule tuong lua, SMB share, portproxy: doc ket qua netsh/route khi cmdlet khong dung duoc, khoi phuc va
+so sanh."""
 import json
 import logging
 import os
@@ -33,7 +34,7 @@ def parse_route_print(text):
 
 
 def parse_portproxy(text):
-    """Dong du lieu cua `netsh interface portproxy show all`: 4 cot dia chi/cong."""
+    """Dong du lieu cua `netsh interface portproxy show all` co 4 cot dia chi va cong."""
     out = []
     for line in text.splitlines():
         parts = line.split()
@@ -45,7 +46,7 @@ def parse_portproxy(text):
 
 
 def firewall_profiles_netsh():
-    """Du phong khi cmdlet firewall khong chay: doc `netsh advfirewall show allprofiles`."""
+    """Dung khi cmdlet firewall khong chay: doc `netsh advfirewall show allprofiles`."""
     res = {p: {"enabled": False, "inbound": "Block", "outbound": "Allow"} for p in ("Domain", "Private", "Public")}
     out, _ = run_cmd("netsh advfirewall show allprofiles")
     cur = None
@@ -73,7 +74,8 @@ def restore_routing_table(routes):
             log.warning("Bo qua route: %s", e)
             continue
         if dest and mask and gw:
-            # metric tu dong: `route print` ghi bang chu ("Default", theo ngon ngu Windows) -> bo, de Windows tu dat
+            # `route print` ghi metric tu dong bang chu ("Default", tuy ngon ngu Windows). Gap chu thi bo, de Windows tu
+            # dat.
             run_cmd(f"route add {dest} mask {mask} {gw}" + (f" metric {metric}" if metric.isdigit() else "") + " -p")
             log.info("Route %s/%s -> %s", dest, mask, gw)
 
@@ -97,7 +99,7 @@ def restore_hosts_file(content):
 
 
 class RuleNotRestorable(ValueError):
-    """Rule khong tao lai dung pham vi bang netsh duoc: bo qua, khong tao ban rong hon."""
+    """netsh khong tao lai dung pham vi cua rule nay duoc nen bo qua, khong tao mot ban rong hon."""
 
 
 _UNSUPPORTED = {"interfaces": "chỉ áp cho card mạng cụ thể", "package": "gắn với ứng dụng Store",
@@ -112,13 +114,13 @@ _IFTYPE = {"wireless": "wireless", "lan": "lan", "remoteaccess": "ras", "ras": "
 
 
 def _value(v):
-    """'' khi khong gioi han (Any / *)."""
+    """Tra ve '' neu khong gioi han (Any hoac *)."""
     s = "" if v is None else str(v).strip()
     return "" if s.lower() in ("", "any", "*") else s
 
 
 def _mask_to_cidr(tok):
-    """'10.0.0.0/255.0.0.0' (dang Windows tra ve) -> '10.0.0.0/8' (dang netsh chac chan nhan)."""
+    """Doi '10.0.0.0/255.0.0.0' Windows tra ve thanh '10.0.0.0/8', dang netsh chac chan nhan."""
     addr, sep, mask = tok.partition("/")
     if not sep or not _IPV4.match(mask):
         return tok
@@ -146,9 +148,10 @@ def _token_list(value, token_re, keywords, what):
 
 
 def firewall_add_command(r):
-    """Lenh netsh tao lai DUNG pham vi rule da chup. Thieu thong tin hoac netsh khong dien ta duoc thi
-    nem RuleNotRestorable: tao rule thieu chuong trinh / dia chi / profile la mo rong quyen (vd rule chi cho
-    python.exe thanh rule cho moi chuong trinh)."""
+    """Lenh netsh tao lai rule dung pham vi da chup.
+
+    Thieu thong tin hoac netsh khong dien ta duoc thi nem RuleNotRestorable. Rule thieu chuong trinh, dia chi hay
+    profile la mo rong quyen, vd rule chi cho python.exe thanh rule cho moi chuong trinh."""
     if r.get("fmt") != FIREWALL_RULE_FORMAT:
         raise RuleNotRestorable("bản sao lưu cũ không ghi chương trình, địa chỉ, profile của rule - "
                                 "sao lưu lại để áp được")
@@ -167,8 +170,8 @@ def firewall_add_command(r):
     proto = _PROTO_ALIAS.get(proto, proto)
     icmp = _value(r.get("icmp"))
     if proto in ("tcp", "udp"):
-        # Windows chi cho dat cong voi TCP/UDP (Get-NetFirewallPortFilter con bao "RPC" cho rule ICMP): giao thuc
-        # khac thi bo qua cot cong
+        # Windows chi cho dat cong voi TCP/UDP, giao thuc khac thi bo qua cot cong (Get-NetFirewallPortFilter van bao
+        # "RPC" cho rule ICMP).
         parts.append(f"protocol={proto}")
         lport = _token_list(r.get("localport"), _PORT_TOKEN, _LOCALPORT_KEYWORDS, "cổng")
         rport = _token_list(r.get("remoteport"), _PORT_TOKEN, set(), "cổng")
@@ -193,7 +196,7 @@ def firewall_add_command(r):
 
     program = _value(r.get("program"))
     if program:
-        # %SystemRoot%... -> duong dan that; bien khong biet con dau % thi safe_arg chan
+        # Doi %SystemRoot%... ra duong dan that. Bien khong biet thi con dau %, safe_arg se chan.
         parts.append(f'program="{safe_arg(os.path.expandvars(program))}"')
     service = str(r.get("service") or "").strip()
     if service:
@@ -236,11 +239,11 @@ def _by_name(rules):
 
 
 def plan_firewall_rules(rules, current=None):
-    """Nhom rule theo ten (netsh xoa theo ten nen phai tao lai ca nhom). Tra ve (can_ap, bo_qua, giu_nguyen):
-    - can_ap = [(ten, [lenh add], [lenh add rule hien tai de tra lai khi loi])];
-    - bo_qua = ["ten: ly do"]: CA NHOM bi bo qua, khong xoa gi, khi mot rule cua nhom (trong ban sao luu, hoac
-      dang co tren may neu biet current) khong tao lai dung pham vi duoc;
-    - giu_nguyen = so rule cua cac nhom giong het hien tai."""
+    """Gom rule theo ten, vi netsh xoa theo ten nen phai tao lai ca nhom. Tra ve (can_ap, bo_qua, giu_nguyen):
+    - can_ap: [(ten, [lenh add], [lenh add rule hien tai, de tra lai khi loi])]
+    - bo_qua: ["ten: ly do"]. Chi can mot rule cua nhom (trong ban sao luu, hoac dang co tren may neu biet current)
+      khong tao lai dung pham vi duoc la bo qua ca nhom, khong xoa gi.
+    - giu_nguyen: so rule cua cac nhom giong het hien tai"""
     have = _by_name(current)
     todo, skipped, unchanged = [], [], 0
     for key, grp in _by_name(rules).items():
@@ -264,9 +267,10 @@ def plan_firewall_rules(rules, current=None):
 
 
 def restore_firewall_rules(rules, current=None):
-    """Tao lai rule theo nhom ten: xoa moi rule cung ten roi them dung cac rule cua nhom trong ban sao luu, giu
-    du pham vi. Nhom khong tao lai dung duoc thi bo qua (khong xoa). Them loi giua chung thi tra lai rule cu
-    (khi biet current). Khong dong toi rule ten khac."""
+    """Tao lai rule theo nhom ten: xoa moi rule cung ten roi them lai cac rule cua nhom trong ban sao luu, giu du pham
+    vi. Rule ten khac khong bi dong toi.
+
+    Nhom khong tao lai dung duoc thi bo qua, khong xoa. Them loi giua chung thi tra lai rule cu neu biet current."""
     todo, skipped, unchanged = plan_firewall_rules(rules, current)
     added = failed = 0
     for name, cmds, back in todo:
@@ -298,7 +302,8 @@ def _share_key(s):
 
 
 def restore_network_shares(shares, current=None):
-    """Share da dung ten + thu muc (theo current) thi khong xoa roi tao lai: lam vay mat quyen truy cap da dat cho no."""
+    """Share da dung ten va thu muc (theo current) thi khong xoa roi tao lai, vi lam vay mat quyen truy cap da dat cho
+    no."""
     have = {_share_key(s): str(s.get("description") or "") for s in current or []}
     restored = 0
     for s in shares:
@@ -319,7 +324,7 @@ def restore_network_shares(shares, current=None):
                 log.warning("Bo qua share '%s': %s khong ton tai", name, path)
                 continue
             run_cmd(f"{cmd} /delete /y")
-            # dau \ cuoi (chia se ca o "D:\") phai gap doi, khong thi no nuot mat dau nhay dong
+            # Chia se ca o "D:\" thi dau \ cuoi phai gap doi, khong thi no nuot mat dau nhay dong.
             cmd += f'="{path}' + ('\\"' if path.endswith("\\") else '"')
         if desc or old is not None:
             cmd += f' /remark:"{desc}"'
@@ -341,11 +346,13 @@ def restore_port_proxy(proxies):
             log.info("Portproxy %s:%s -> %s:%s", la, lp, ca, cp)
 
 
-# --- go muc thua: co tren may ma ban sao luu khong co (ap lai cau hinh = dua ve dung ban sao luu)
+# --- go muc co tren may ma ban sao luu khong co, de cau hinh ve dung nhu luc sao luu
 
 def remove_extra_routes(routes, current):
-    """Route mac dinh 0.0.0.0 thuoc cau hinh IPv4 cua card: khong dong toi. Xoa theo dich + mask (xoa ca route
-    persistent khong con hoat dong) nen phai chay TRUOC khi them lai route cua ban sao luu."""
+    """Khong dong toi route mac dinh 0.0.0.0 vi no thuoc cau hinh IPv4 cua card.
+
+    Lenh xoa theo dich + mask, xoa ca route persistent khong con hoat dong, nen phai chay truoc khi them lai route cua
+    ban sao luu."""
     keep = {(r.get("destination"), r.get("mask"), r.get("gateway")) for r in routes}
     for r in current:
         if (r.get("destination"), r.get("mask"), r.get("gateway")) in keep or r.get("destination") == "0.0.0.0":
@@ -361,7 +368,8 @@ def remove_extra_routes(routes, current):
 
 
 def remove_extra_shares(shares, current):
-    """Chi bo chia se, thu muc van giu nguyen. Share he thong (ten ket thuc $) khong co trong ban chup."""
+    """Chi bo chia se, thu muc van con. Share he thong (ten ket thuc bang $) khong co trong ban chup nen khong bi dong
+    toi."""
     keep = {str(s.get("name", "")).lower() for s in shares}
     for s in current:
         try:
@@ -385,15 +393,17 @@ def remove_extra_port_proxy(proxies, current):
             log.warning("Bo qua portproxy: %s", e)
             continue
         if lp:
-            addr = f" listenaddress={la}" if la and la != "*" else ""  # '*' = tao khong kem listenaddress
+            addr = f" listenaddress={la}" if la and la != "*" else ""  # '*' nghia la luc tao khong kem listenaddress
             run_cmd(f"netsh interface portproxy delete v4tov4{addr} listenport={lp}")
             log.info("Go portproxy thua %s:%s", la, lp)
 
 
 def restore_network_advanced(na, current=None):
-    """Chi khoi phuc khoa CO trong ban backup. current: network_advanced dang co tren may (cung dinh dang ban chup):
-    nhom rule tuong lua giong het thi khong dong toi; route, share, portproxy co tren may ma ban sao luu khong co
-    thi go truoc khi them lai muc cua ban sao luu. Khong co current thi khong go gi."""
+    """Chi khoi phuc nhung khoa co trong ban sao luu.
+
+    current la network_advanced dang co tren may, cung dinh dang ban chup. Co no thi nhom rule tuong lua giong het duoc
+    de yen; route, share, portproxy ma ban sao luu khong co thi go truoc khi them lai. Khong co current thi khong go
+    gi."""
     if not na:
         return
     if not IS_WINDOWS:

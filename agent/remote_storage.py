@@ -1,4 +1,4 @@
-"""Gui va tai file .bkup voi server dang stream. Khong co ham xoa."""
+"""Gui va tai file .bkup voi server, truyen dan khong luu tam. Khong co ham xoa."""
 import hashlib
 import logging
 
@@ -15,7 +15,7 @@ class StorageError(RuntimeError):
 
 class RemoteStorageClient:
     def __init__(self, server_url, headers=None, timeout=(10, 300)):
-        """headers: header xac thuc cua may (X-Agent-Id/X-Agent-Key). Token tai khoan khong con dung duoc o day."""
+        """headers la header xac thuc cua may (X-Agent-Id, X-Agent-Key). Server khong nhan token tai khoan o day."""
         self.server_url = server_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
@@ -35,8 +35,8 @@ class RemoteStorageClient:
 
     def upload_stream(self, filename, chunks):
         """
-        Gui cac khoi bytes tu `chunks` len /api/storage/backups/<filename>.
-        Tra ve {"size", "sha256"} va kiem tra khop voi phia server.
+        Gui cac khoi bytes tu `chunks` len /api/storage/backups/<filename>. Tra ve {"size", "sha256"} sau khi doi chieu
+        voi server.
         """
         h = hashlib.sha256()
         sent = [0]
@@ -59,7 +59,7 @@ class RemoteStorageClient:
         return {"size": sent[0], "sha256": h.hexdigest()}
 
     def download_stream(self, filename):
-        """Response stream (dung .raw de doc). Nho dong lai sau khi dung."""
+        """Tra ve response dang stream, doc qua .raw. Dung xong nho dong lai."""
         r = self.session.get(self._url(f"/api/storage/backups/{filename}"), stream=True, timeout=self.timeout)
         if r.status_code != 200:
             text = r.text[:300]

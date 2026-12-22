@@ -6,12 +6,12 @@ from server import scheduler
 
 
 def ts(v):
-    """Chuan hoa moc thoi gian ve ISO 8601 co mui gio (du lieu cu cua v1 lan lon UTC/gio may)."""
+    """Dua moc thoi gian ve ISO 8601 co mui gio. Du lieu cu cua v1 lan lon UTC va gio may."""
     if not v:
         return None
     s = str(v)
     try:
-        if "T" not in s:  # CURRENT_TIMESTAMP cua SQLite = UTC
+        if "T" not in s:  # CURRENT_TIMESTAMP cua SQLite la gio UTC
             return datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).isoformat()
         d = datetime.fromisoformat(s)
         return (d if d.tzinfo else d.astimezone()).isoformat(timespec="seconds")
@@ -20,14 +20,14 @@ def ts(v):
 
 
 def job_out(j, names=None):
-    """names: {agent_id: ten hien thi} de app biet job chay / da chay tren may nao."""
+    """names la {agent_id: ten hien thi}, de app biet job chay tren may nao."""
     p = database.load_json(j.get("params")) or {}
     names = names or {}
     params = {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
                                 "target_dir", "restore_system", "schedule_id", "dest", "copy_mode",
                                 "profile_id", "profile_name", "name", "router_id", "router_name",
                                 "router_backup_id", "mode", "binary", "sample", "full") if k in p}
-    if p.get("include"):  # tai ve tung muc: danh sach co the dai - chi gui 20 muc dau + tong so
+    if p.get("include"):  # tai ve tung muc: danh sach co the dai nen chi gui 20 muc dau kem tong so
         params.update(include=p["include"][:20], include_count=len(p["include"]))
     return {"id": j["id"], "type": j["job_type"], "status": j["status"], "progress": j.get("progress") or 0,
             "message": j.get("message") or "", "backup_id": j.get("backup_id"),
@@ -45,7 +45,7 @@ def backup_kind(filename):
 
 def backup_out(b):
     ss = database.load_json(b.get("snapshot_summary")) or {}
-    ss = ss if isinstance(ss, dict) else {}  # ban ghi cu / hong: khong de 1 ban lam loi ca danh sach
+    ss = ss if isinstance(ss, dict) else {}  # ban ghi cu hoac hong, khong de mot ban lam loi ca danh sach
     return {"id": b["id"], "filename": b["filename"], "size": b.get("size") or 0, "status": b["status"],
             "created_at": ts(b.get("created_at")), "backup_type": b.get("backup_type"),
             "components": ss.get("components") or [], "files": ss.get("total_files"),
@@ -85,7 +85,8 @@ def agent_out(a, hub=None):
 
 
 def user_out(u, with_token=False):
-    """with_token: kem token tai khoan - chi con dung cho webhook /api/notify (script bao ket qua), KHONG cho agent."""
+    """with_token: kem token tai khoan. Token nay chi dung cho webhook /api/notify (script bao ket qua), khong dung cho
+    agent."""
     out = {"id": u["id"], "username": u["username"], "role": u["role"], "created_at": ts(u.get("created_at"))}
     if with_token:
         out["token"] = u["token"]
@@ -93,7 +94,7 @@ def user_out(u, with_token=False):
 
 
 def enroll_token_out(t):
-    """Ma dang ky (khong bao gio kem ma: ma chi tra ve 1 lan luc tao)."""
+    """Thong tin ma dang ky, khong kem ma vi ma chi tra ve mot lan luc tao."""
     return {"id": t["id"], "note": t.get("note"), "max_uses": t["max_uses"], "uses": t["uses"],
             "created_by": t.get("created_by"), "created_at": ts(t.get("created_at")),
             "expires_at": ts(t.get("expires_at")), "last_used_at": ts(t.get("last_used_at")),
@@ -101,7 +102,7 @@ def enroll_token_out(t):
 
 
 def agent_config_text(server_url, code, token=None):
-    """Noi dung agent_config.txt cho may moi (ASCII nhu file mau)."""
+    """Noi dung agent_config.txt cho may moi, ASCII nhu file mau."""
     note = ""
     if token:
         note = (f"# Ma dang ky dung duoc {token['max_uses']} may, het han {token['expires_at']}. Agent dang ky xong "

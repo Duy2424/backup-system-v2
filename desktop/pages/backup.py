@@ -1,6 +1,8 @@
 """
-Sao luu ngay: chon may, thanh phan (du lieu / cau hinh mang / he thong), nguon tren chinh may tram (duyet tu xa),
-noi luu: kho tap trung (ma hoa + khu trung lap + day cloud) hoac chep nguyen file ra o / NAS. Theo doi tien do ngay.
+Sao luu ngay: chon may, thanh phan (du lieu, cau hinh mang, he thong), nguon duyet tu xa tren chinh may tram va noi luu,
+roi theo doi tien do.
+
+Noi luu la kho tap trung (ma hoa, khu trung lap, day len cloud) hoac chep nguyen file ra o dia / NAS.
 """
 import json
 from html import escape
@@ -57,7 +59,7 @@ class BackupPage(Page):
         col = 0
         for gkey, gname in fmt.GROUPS:
             comps = [(c, lab, desc) for c, (lab, desc, grp) in fmt.COMPONENTS.items() if grp == gkey]
-            cols = 2 if len(comps) > 5 else 1  # nhom mang 10 muc: 1 cot cao gan het man hinh, day buoc 3-4 xuong khuat
+            cols = 2 if len(comps) > 5 else 1  # 10 muc mang xep 1 cot thi cao gan het man hinh, buoc 3-4 bi khuat
             per = -(-len(comps) // cols)
             grid.addWidget(label(gname.upper(), "tileLabel"), 0, col, 1, cols)
             for i, (c, lab, desc) in enumerate(comps):
@@ -172,8 +174,8 @@ class BackupPage(Page):
         self.load("agents", lambda: self.api.get("/api/ui/agents"), self._agents_ok)
 
     def _agents_ok(self, d):
-        # lan dau (danh sach rong) chua ai chon gi: currentData() = None trung voi muc "May bat ky" -> truoc day
-        # luon chon "May bat ky" du co san may cu the; nay mac dinh may dau tien (dang truc tuyen)
+        # Lan dau danh sach con rong nen currentData() la None, trung voi muc "May bat ky" du chua ai chon gi. Khi do
+        # chon may dau tien (dang truc tuyen).
         first = self.agent.count() == 0
         cur = self.agent.currentData()
         self.agents = [a for a in d.get("agents") or []]
@@ -267,14 +269,14 @@ class BackupPage(Page):
                                  f"({'lưu bản mới' if self.mode_new.isChecked() else 'thay thế bản cũ'}).")
             else:
                 parts.append(f"Dữ liệu: {len(paths)} thư mục → kho tập trung (mã hoá, khử trùng lặp).")
-        parts = [escape(p) for p in parts]  # noi luu do nguoi dung go, ten may do agent khai: khong la HTML
+        parts = [escape(p) for p in parts]  # noi luu do nguoi dung go, ten may do agent khai: khong duoc hieu la HTML
         if a:
             parts.insert(0, f"Máy: <b>{escape(a['name'])}</b>")
         self.summary.setText("<br>".join(parts))
-        # chua tai xong danh sach may (hoac chua co may nao): khong gui viec cho "may bat ky" ngoai y nguoi dung
+        # Chua tai xong danh sach may, hoac chua co may nao, thi khong gui viec cho "may bat ky" ngoai y nguoi dung
         self.go.setEnabled(ok and bool(self.agents) and not (a and a.get("disabled")))
 
-    # --- nguon / dich
+    # --- nguon va noi luu
     def _add_remote(self):
         a = self._agent()
         if not a:
@@ -326,7 +328,7 @@ class BackupPage(Page):
             toast(f"Đã tạo tác vụ sao lưu #{j['id']} cho {fmt.job_machine(j)}")
             self._show_job(j)
             self._job_timer.start()
-            # the Tien do nam duoi nut vua bam, thuong ngoai man hinh: keo toi de thay viec dang chay
+            # The Tien do nam duoi nut vua bam, thuong ngoai man hinh, nen keo toi do de thay viec dang chay
             QTimer.singleShot(0, lambda: self.area.ensureWidgetVisible(self.progress_card))
 
         def err(e):

@@ -1,6 +1,6 @@
 """
-Cloud bat bien (chi quan tri): ban sao cua kho tren S3 / MinIO / B2 / Wasabi co Object Lock.
-Cau hinh, thu ket noi, tao bucket co khoa, day len theo lich, kiem tra, thu xoa (phai bi tu choi), dung lai kho tu cloud.
+Ban sao cua kho tren cloud S3 / MinIO / B2 / Wasabi co Object Lock, chi danh cho quan tri: cau hinh, thu ket noi, tao
+bucket co khoa, day len theo lich, kiem tra, thu xoa (phai bi tu choi), dung lai kho tu cloud.
 """
 from PySide6.QtCore import QTime
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit, QSpinBox,
@@ -72,7 +72,7 @@ class CloudPage(Page):
         f.addRow("Secret key", self.sk)
         self.path_style = QCheckBox("Path-style (MinIO)")
         self.verify_tls = QCheckBox("Kiểm tra chứng chỉ HTTPS")
-        f.addRow("", self.path_style)  # moi o 1 dong: 2 o canh nhau lam trang phai cuon ngang o cua so hep
+        f.addRow("", self.path_style)  # moi o mot dong; 2 o canh nhau lam trang phai cuon ngang khi cua so hep
         f.addRow("", self.verify_tls)
         self.workers = QSpinBox()
         self.workers.setRange(1, 16)
@@ -136,7 +136,7 @@ class CloudPage(Page):
         self.b_verify = button("Kiểm tra cloud", "shield", on_click=lambda: self.start("verify"))
         self.b_del = button("Thử xoá bản đang khoá", "trash", on_click=self.test_delete)
         self.b_restore = button("Dựng lại kho từ cloud…", "download", on_click=self.restore)
-        # 2 nut moi hang: van vua man hinh laptop hep
+        # 2 nut moi hang de vua man hinh laptop hep
         for i, b in enumerate((self.b_sync, self.b_verify, self.b_del, self.b_restore)):
             b.setMinimumWidth(220)
             g.addWidget(b, i // 2, i % 2)
@@ -155,7 +155,7 @@ class CloudPage(Page):
         self.lay.addWidget(hist)
         self.lay.addStretch(1)
         self._filled = False
-        # form con trong: luu luc nay la xoa cau hinh dang co tren server
+        # Form con trong, luu luc nay la xoa cau hinh dang co tren server
         self.form_btns = (self.b_test, self.b_create, self.b_save)
         set_ready(self.form_btns, False, "Chưa tải xong cấu hình từ server")
 

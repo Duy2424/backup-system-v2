@@ -1,9 +1,10 @@
 """
-Sao luu / khoi phuc phan router cua may Windows.
+Sao luu va khoi phuc phan router cua may Windows.
 
   router  IP forwarding, NAT, ARP tinh, route IPv4/IPv6, RRAS
   wifi    cac profile Wi-Fi
   proxy   proxy WinHTTP va proxy cua nguoi dung
+
 Gia tri lay tu ban sao luu deu qua safe_arg truoc khi dua vao lenh.
 """
 import json
@@ -76,7 +77,8 @@ def _list(x):
 
 
 def parse_winhttp(text):
-    """`netsh winhttp show proxy` -> {direct, server, bypass} (ban tieng Anh; khong khop -> coi la truy cap thang)."""
+    """Doc `netsh winhttp show proxy` (ban tieng Anh) thanh {direct, server, bypass}. Khong khop thi coi la truy cap
+    thang."""
     m = re.search(r"Proxy Server\(s\)\s*:\s*(\S.*)", text or "")
     if not m:
         return {"direct": True, "server": "", "bypass": ""}
@@ -122,7 +124,7 @@ def capture(components):
 # --- khoi phuc
 
 def _ps_str(s):
-    """Chuoi PowerShell boc nhay don (khong mo rong bien)."""
+    """Chuoi PowerShell trong nhay don, bien khong duoc mo rong."""
     return "'" + str(s if s is not None else "").replace("'", "''") + "'"
 
 
@@ -261,7 +263,7 @@ def restore_proxy(proxy):
 
 
 def restore(state, current=None):
-    """Khoi phuc cac khoa router/wifi/proxy CO trong state."""
+    """Khoi phuc cac khoa router, wifi, proxy co trong state."""
     current = current or {}
     if not IS_WINDOWS:
         log.info("(bo qua - khong phai Windows) restore %s", [k for k in COMPONENTS if k in state])
@@ -282,7 +284,7 @@ def _fwd_map(router):
 
 
 def compare(b, c):
-    """Khac biet (chuoi) giua ban sao luu b va hien tai c, chi cho khoa co trong b."""
+    """Cac khac biet (chuoi) giua ban sao luu b va hien tai c, chi xet khoa co trong b."""
     diffs = []
     if "router" in b:
         br, cr = b["router"] or {}, c.get("router") or {}

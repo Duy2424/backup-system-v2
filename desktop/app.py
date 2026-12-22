@@ -1,5 +1,6 @@
 """
-Khoi dong app quan tri: dang nhap -> cua so chinh. Dang xuat / doi giao dien / doi tai khoan ma khong phai mo lai app.
+Khoi dong app quan tri: dang nhap roi mo cua so chinh. Dang xuat, doi giao dien, doi tai khoan khong phai mo lai app.
+
 Nhat ky: %APPDATA%\\BackupSystem\\Backup Console\\logs\\console.log
 """
 import argparse
@@ -30,7 +31,7 @@ def _setup_logging():
 
 
 def _windows_taskbar_id():
-    """Thanh tac vu Windows hien icon cua app thay vi icon Python."""
+    """De thanh tac vu Windows hien icon cua app thay vi icon Python."""
     if sys.platform == "win32":
         try:
             import ctypes
@@ -96,7 +97,8 @@ class Controller:
 
 
 def selftest(app, png=None, server=None):
-    """Kiem tra ban dong goi: nap du moi man hinh, ve hop dang nhap ra PNG, (tuy chon) ping server. 0 = dat."""
+    """Kiem tra ban dong goi: nap thu moi man hinh, ve hop dang nhap ra PNG, ping server neu co dia chi. Tra ve 0 la
+    dat."""
     import importlib
     import traceback
     try:
@@ -134,7 +136,7 @@ def main(argv=None):
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
     app.setApplicationVersion(config.VERSION)
-    app.setQuitOnLastWindowClosed(False)  # tu quan ly: dong cua so chinh = thoat; dang xuat = quay lai dang nhap
+    app.setQuitOnLastWindowClosed(False)  # tu quan ly: dong cua so chinh la thoat, con dang xuat thi ve lai dang nhap
     _setup_logging()
     theme.apply(app, args.theme or QSettings().value("ui/theme", "light"))
     app.setWindowIcon(icons.app_icon())

@@ -1,8 +1,6 @@
 """
-Duyet thu muc cua may agent cho app quan tri - goi qua kenh dieu khien nguoc (agent.control: fs.quick, fs.list).
-
-Cong HTTP 5001 kieu cu (server goi vao agent, xac thuc bang token tai khoan) da bo: may tram khong mo cong nao va
-khong giu token tai khoan.
+Duyet thu muc cua may agent cho app quan tri, goi qua kenh dieu khien nguoc (agent.control: fs.quick, fs.list). May tram
+khong mo cong nao va khong giu token tai khoan.
 """
 import logging
 import os
@@ -39,11 +37,11 @@ def get_quick_picks():
 
 
 def _protected(e):
-    """Windows: muc vua an vua he thong ($RECYCLE.BIN, System Volume Information, pagefile.sys, desktop.ini) - Explorer
-    luon an, khong ai chon de sao luu / luu vao. Muc chi an (AppData, ProgramData) van hien."""
+    """Muc vua an vua he thong ($RECYCLE.BIN, System Volume Information, pagefile.sys, desktop.ini) thi giau di nhu
+    Explorer, khong ai chon chung de sao luu hay luu vao. Muc chi an (AppData, ProgramData) van hien."""
     if not IS_WINDOWS:
         return False
-    attrs = getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0)  # Windows: co san, khong doc them dia
+    attrs = getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0)  # Windows co san, khong doc them dia
     return attrs & _HIDDEN_SYSTEM == _HIDDEN_SYSTEM
 
 
@@ -55,7 +53,7 @@ def list_directory(path):
         path = "/"
     path = os.path.normpath(path)
     if IS_WINDOWS and path[1:2] == ":":
-        path = path[0].upper() + path[1:]  # go "d:/ketoan" -> hien "D:\ketoan" nhu Explorer
+        path = path[0].upper() + path[1:]  # go "d:/ketoan" thi hien "D:\ketoan" nhu Explorer
     if not os.path.isdir(path):
         return {"error": f"Không phải thư mục hoặc không tồn tại: {path}"}
     folders, files, more = [], [], 0
@@ -86,5 +84,5 @@ def list_directory(path):
     if IS_WINDOWS and len(path) <= 3:
         parent = ""
     return {"current": path, "parent": parent if parent != path else None, "folders": folders, "files": files,
-            "more_files": more}  # so file khong gui (qua MAX_FILES) - hop chon bao "chi hien N file dau"
+            "more_files": more}  # so file khong gui vi qua MAX_FILES, hop chon bao "chi hien N file dau"
 

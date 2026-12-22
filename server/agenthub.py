@@ -1,16 +1,16 @@
 """
-Kenh dieu khien nguoc server <-> agent (khong can mo cong tren may agent).
+Kenh dieu khien tu server xuong agent ma may agent khong phai mo cong.
 
-Agent giu long-poll toi server. Khi app quan tri can hoi may do (duyet thu muc, thong tin he thong...), server dat
-yeu cau vao hang doi cua DUNG may; agent nhan, xu ly, POST ket qua ve. Ca hai chieu deu do AGENT mo ket noi ra ->
-chay duoc qua NAT, tuong lua, Tailscale.
+Agent giu long-poll toi server. Khi app quan tri can hoi may do (duyet thu muc, thong tin he thong...), server dat yeu
+cau vao hang doi cua may, agent nhan, xu ly roi POST ket qua ve. Ca hai chieu deu do agent mo ket noi ra nen chay duoc
+qua NAT, tuong lua, Tailscale.
 
-Danh thuc co dia chi (Wakeups): moi long-poll dang ky dung "khoa" no quan tam - yeu cau dieu khien cua may X, job
-giao cho may X, job khong chi dinh may cua tai khoan U. Tao 1 job / 1 yeu cau chi danh thuc DUNG may can nhan,
-khong lam tram may dang cho cung tinh day va tranh nhau khoa CSDL (thundering herd).
+Wakeups danh thuc dung may can nhan. Moi long-poll dang ky nhung khoa no quan tam: yeu cau dieu khien cua may X, job
+giao cho may X, job khong chi dinh may cua tai khoan U. Nho vay tao mot job khong lam tram may dang cho cung tinh day va
+tranh nhau khoa CSDL.
 
-LongPollGate gioi han so long-poll dong thoi (moi long-poll chiem 1 luong cua waitress): luon chua lai luong cho app
-quan tri va cac yeu cau ngan; vuot nguong -> agent duoc tra loi ngay "ban, thu lai sau N giay" thay vi chiem luong.
+LongPollGate gioi han so long-poll giu cung luc, vi moi cai chiem mot luong cua waitress. Luon con luong cho app quan
+tri va cac yeu cau ngan; vuot nguong thi agent duoc tra loi ngay "ban, thu lai sau N giay".
 """
 import itertools
 import threading
@@ -19,7 +19,7 @@ from contextlib import contextmanager
 
 _NUM = (int, float)
 _FILE = {"name*": str, "path*": str, "size": int, "mtime": str}
-# yeu cau -> khung cua cau tra loi: cac truong app dung toi (xem _fits)
+# {yeu cau: khung cua cau tra loi}, chi gom cac truong app dung toi (xem _fits)
 RPC_METHODS = {
     "ping": {},
     "fs.quick": {"quick_picks": [{"name": str, "path": str, "icon": str}]},
@@ -41,8 +41,10 @@ class RpcTimeout(RuntimeError):
 
 
 def _fits(v, spec):
-    """`v` dung khung `spec`: kieu | [khung cua moi phan tu] | {truong: khung}. Truong vang hoac null thi bo qua, tru
-    truong co dau * o cuoi. Agent loi / khac phien ban / bi chiem gui gi cung duoc, con app tin cac truong nay."""
+    """`v` co dung khung `spec` khong. Khung la mot kieu, [khung cua moi phan tu] hoac {truong: khung}.
+
+    Truong vang hay null thi bo qua, tru truong co dau * o cuoi. App tin cac truong nay, trong khi agent loi, khac phien
+    ban hay bi chiem co the gui bat cu thu gi."""
     if isinstance(spec, dict):
         return isinstance(v, dict) and all(_fits(v.get(k.rstrip("*")), s) for k, s in spec.items()
                                            if k[-1] == "*" or v.get(k) is not None)
@@ -51,7 +53,7 @@ def _fits(v, spec):
     return isinstance(v, spec) and (not isinstance(v, int) or abs(v) < 2 ** 63)
 
 
-# --- danh thuc co dia chi
+# --- danh thuc theo khoa
 class _Waiter:
     __slots__ = ("event", "keys")
 
@@ -61,11 +63,11 @@ class _Waiter:
 
 
 class Wakeups:
-    """Khoa: ("rpc", agent_id) | ("job", agent_id) | ("job-user", user_id)."""
+    """Khoa la ("rpc", agent_id), ("job", agent_id) hoac ("job-user", user_id)."""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._subs = {}  # khoa -> set(_Waiter)
+        self._subs = {}  # {khoa: set(_Waiter)}
 
     def subscribe(self, *keys):
         w = _Waiter(keys)
@@ -84,7 +86,7 @@ class Wakeups:
                         del self._subs[k]
 
     def notify(self, key):
-        """Danh thuc moi long-poll dang cho khoa nay. Tra ve so long-poll duoc danh thuc."""
+        """Danh thuc moi long-poll dang cho khoa nay. Tra ve so long-poll da danh thuc."""
         with self._lock:
             ws = list(self._subs.get(key, ()))
         for w in ws:
@@ -96,7 +98,7 @@ class Wakeups:
             return len({w for s in self._subs.values() for w in s})
 
 
-# --- gioi han long-poll dong thoi
+# --- gioi han so long-poll giu cung luc
 class LongPollGate:
     def __init__(self, limit):
         self.limit = max(0, int(limit))
@@ -138,12 +140,12 @@ class AgentHub:
     def __init__(self, connected_ttl=45, wakeups=None):
         self.wake = wakeups or Wakeups()
         self._lock = threading.Lock()
-        self._queues = {}  # agent_id -> [ _Call ]
-        self._pending = {}  # call id -> (agent_id, _Call)
-        self._last_poll = {}  # agent_id -> monotonic luc agent bat dau / ket thuc long-poll gan nhat
-        self._polling = {}  # agent_id -> so long-poll dang mo (nhan duoc yeu cau dieu khien)
-        self._takeover = {}  # agent_id -> dem so lan long-poll nhan viec (rpc=1) bat dau
-        self._newest = {}  # (loai long-poll, agent_id) -> so cua long-poll mo sau cung
+        self._queues = {}  # {agent_id: [_Call]}
+        self._pending = {}  # {call id: (agent_id, _Call)}
+        self._last_poll = {}  # {agent_id: monotonic luc agent bat dau / ket thuc long-poll gan nhat}
+        self._polling = {}  # {agent_id: so long-poll dang mo, nhan duoc yeu cau dieu khien}
+        self._takeover = {}  # {agent_id: so lan long-poll nhan viec (rpc=1) da bat dau}
+        self._newest = {}  # {(loai long-poll, agent_id): so cua long-poll mo sau cung}
         self._ids = itertools.count(1)
         self.connected_ttl = connected_ttl
 
@@ -156,7 +158,7 @@ class AgentHub:
             return t is not None and time.monotonic() - t < self.connected_ttl
 
     def call(self, agent_id, method, params=None, timeout=12.0):
-        """Gui yeu cau toi agent va cho ket qua. Loi: AgentUnavailable (may khong giu kenh), RpcTimeout."""
+        """Gui yeu cau toi agent va cho ket qua. Nem AgentUnavailable neu may khong giu kenh, RpcTimeout neu het gio."""
         if method not in RPC_METHODS:
             raise ValueError(f"method khong ho tro: {method}")
         if not self.is_connected(agent_id):
@@ -185,9 +187,11 @@ class AgentHub:
 
     # --- phia agent
     def open_poll(self, kind, agent_id):
-        """May mo long-poll moi ("job" = nhan viec, "rpc" = dieu khien): long-poll cu cung loai khong duoc nhan gi nua -
-        thuong la ket noi da dut ma server chua biet, viec giao vao do la mat. Long-poll cu van cho het gio chu khong tra
-        ve ngay, de 2 agent chay trung tren 1 may khong day nhau hoi lien tuc."""
+        """May mo long-poll moi, kind la "job" (nhan viec) hoac "rpc" (dieu khien). Tu day long-poll cu cung loai khong
+        duoc nhan gi nua, vi thuong do la ket noi da dut ma server chua biet, giao viec vao la mat.
+
+        Long-poll cu van cho het gio chu khong tra ve ngay, neu khong hai agent chay trung tren mot may se day nhau hoi
+        lien tuc."""
         n = next(self._ids)
         with self._lock:
             self._newest[kind, agent_id] = n
@@ -198,7 +202,7 @@ class AgentHub:
             return self._newest.get((kind, agent_id)) == n
 
     def try_next(self, agent_id):
-        """Lay yeu cau ke tiep cua may (khong cho)."""
+        """Lay yeu cau ke tiep cua may, khong cho."""
         with self._lock:
             q = self._queues.get(agent_id)
             return q.pop(0) if q else None
@@ -221,14 +225,15 @@ class AgentHub:
                 self._last_poll[agent_id] = time.monotonic()
 
     def job_poll_took_over(self, agent_id):
-        """May vua mo long-poll nhan viec co mang yeu cau dieu khien (agent xong viec, ranh lai): long-poll dieu khien
-        rieng cua no khong con can -> tra ve ngay, moi may chi chiem 1 luong luc ranh."""
+        """Agent xong viec, vua mo long-poll nhan viec co mang yeu cau dieu khien. Long-poll dieu khien rieng khong can
+        nua nen tra ve ngay, de luc ranh moi may chi chiem mot luong."""
         with self._lock:
             self._takeover[agent_id] = self._takeover.get(agent_id, 0) + 1
         self.wake.notify(("rpc-yield", agent_id))
 
     def next_call(self, agent_id, wait=20.0, yield_to_job_poll=False):
-        """Long-poll cua agent: tra ve yeu cau ke tiep hoac None sau `wait` giay.
+        """Long-poll cua agent: tra ve yeu cau ke tiep, hoac None sau `wait` giay.
+
         yield_to_job_poll: tra ve None som khi may mo long-poll nhan viec co mang yeu cau dieu khien."""
         deadline = time.monotonic() + max(0.0, min(float(wait), 30.0))
         w = self.wake.subscribe(("rpc", agent_id), *((("rpc-yield", agent_id),) if yield_to_job_poll else ()))
@@ -277,7 +282,7 @@ class AgentHub:
 
 
 class JobSignal:
-    """Tao job moi -> danh thuc DUNG may duoc giao (hoac moi may cua tai khoan neu job khong chi dinh may)."""
+    """Co job moi thi danh thuc may duoc giao, hoac moi may cua tai khoan neu job khong chi dinh may."""
 
     def __init__(self, wakeups=None):
         self.wake = wakeups or Wakeups()

@@ -1,13 +1,13 @@
 """
 Server: API cho app quan tri va agent, kho file .bkup (chi them).
 
-  /api/ui/*                     API cho app quan tri (cookie + X-CSRF-Token)
-  /api/agents/enroll            may tram dang ky bang MA DANG KY (1 lan / N lan, co han) -> nhan khoa rieng cua may
-  /api/jobs/*, /api/storage/*,  API cho agent: chi khoa rieng cua may (X-Agent-Id + X-Agent-Key), go may la thu hoi.
-  /api/agent/rpc, /api/kho/*    Token tai khoan KHONG dung duoc o day (chi con cho webhook /api/notify).
+  /api/ui/*                     app quan tri, dung cookie kem X-CSRF-Token
+  /api/agents/enroll            may tram dang ky bang ma dang ky (dung mot hoac N lan, co han), nhan khoa rieng cua may
+  /api/jobs/*, /api/storage/*,  agent, chi nhan khoa rieng cua may (X-Agent-Id kem X-Agent-Key), go may la mat hieu luc.
+  /api/agent/rpc, /api/kho/*    Token tai khoan khong dung duoc o day, chi dung cho webhook /api/notify.
 
 File nay chi lap app (cau hinh, kenh dieu khien may, gioi han long-poll, xu ly loi, header bao mat) va chay server.
-Route nam o server/routes/, moi nhom chuc nang 1 Flask blueprint; trang thai rieng cua app: routes.common.Runtime.
+Route nam o server/routes/, moi nhom chuc nang mot Flask blueprint. Trang thai rieng cua app o routes.common.Runtime.
 
 Chay: python -m server
 """
@@ -55,22 +55,24 @@ def _secret_key():
 
 
 def longpoll_limit():
-    """So long-poll dong thoi toi da; vuot -> agent duoc tra loi ngay (van nhan job / yeu cau dang cho neu co) kem
-    'thu lai sau N giay' (503 + Retry-After) - may do thanh hoi ngan, khong giu socket.
-    = min(luong tru phan de danh, NUA so ket noi): nua con lai cho bao tien do, tai len, app quan tri, keep-alive.
-    Windows (480 ket noi): 240 - do tai 300 may giu 300 long-poll thi cac yeu cau ngan het cho, bi tu choi ket noi."""
+    """So long-poll giu cung luc toi da. Vuot muc nay thi agent duoc tra loi ngay (van nhan job / yeu cau dang cho neu
+    co) kem "thu lai sau N giay" (503 + Retry-After), may do chuyen sang hoi ngan va khong giu socket.
+
+    Lay so nho hon giua so luong tru phan de danh va nua so ket noi. Nua con lai danh cho bao tien do, tai len, app quan
+    tri, keep-alive. Tren Windows (480 ket noi) la 240: do voi 300 may giu 300 long-poll thi cac yeu cau ngan het cho,
+    bi tu choi ket noi."""
     threads = config.SERVER_THREADS - max(config.LONGPOLL_RESERVE, config.SERVER_THREADS // 8)
     return max(1, min(threads, config.CONNECTION_LIMIT // 2))
 
 
 def web_server(app, host, port):
-    """waitress cau hinh nhu khi chay that (stress test cung chay qua day)."""
+    """Tao waitress voi cau hinh dung khi chay that."""
     from waitress import create_server
-    # channel_timeout: ket noi giu song (keep-alive) khong lam gi 30 giay thi dong (kiem tra moi 10 giay) - tra socket
-    # cho may khac; Windows chi co 480 socket. Ket noi dang co yeu cau (long-poll, tai file lon) khong bi dong.
-    # Linux/macOS: poll() thay select() (select gioi han so hieu socket < 1024) -> vuot nghin ket noi
-    # sockmap: bang socket cua waitress (dang nghe + moi ket noi) - len() chinh la so waitress so voi connection_limit;
-    # cho server biet khi nao dong may that su (ke ca ket noi keep-alive dang ranh, khong chi long-poll)
+    # channel_timeout: ket noi keep-alive khong lam gi 30 giay thi dong (10 giay kiem tra mot lan) de tra socket cho may
+    # khac, vi Windows chi co 480 socket. Ket noi dang co yeu cau (long-poll, tai file lon) khong bi dong.
+    # asyncore_use_poll: Linux/macOS dung poll() de giu duoc hon nghin ket noi, select() chi nhan so hieu socket < 1024.
+    # sockmap: bang socket cua waitress. len() cua no la con so waitress so voi connection_limit, ke ca ket noi
+    # keep-alive dang ranh, nen server biet dung luc nao dong may.
     sockmap = {}
     srv = create_server(app, map=sockmap, host=host, port=port, threads=config.SERVER_THREADS,
                         connection_limit=config.CONNECTION_LIMIT, max_request_body_size=config.MAX_UPLOAD_BYTES,
@@ -83,17 +85,17 @@ def web_server(app, host, port):
 # --- app
 
 class IdConverter(IntegerConverter):
-    """<int:...> trong duong dan la id trong CSDL: so lon hon SQLite chua duoc -> 404 (truoc day loi 500)."""
+    """<int:...> trong duong dan la id trong CSDL. So lon hon SQLite chua duoc thi tra 404, khong de thanh loi 500."""
     regex = r"\d{1,19}"
 
     def __init__(self, url_map):
         super().__init__(url_map, max=2 ** 63 - 1)
 
 
-BIG_BODY_PATHS = ("/api/storage/", "/api/kho/")  # file .bkup / mau kho: route tu kiem tra kich thuoc
+BIG_BODY_PATHS = ("/api/storage/", "/api/kho/")  # file .bkup va mau kho: route tu kiem tra kich thuoc
 OPEN_PATHS = ("/api/agents/enroll", "/api/ui/login", "/api/notify")  # goi duoc khi chua dang nhap
-OPEN_BODY_LIMIT = 1024 ** 2  # 1 MB - cac yeu cau nay chi vai tram byte
-JSON_BODY_LIMIT = 64 * 1024 ** 2  # bao cao agent lon nhat (file .backup router dang base64...) con xa moi toi
+OPEN_BODY_LIMIT = 1024 ** 2  # 1 MB, trong khi cac yeu cau nay chi vai tram byte
+JSON_BODY_LIMIT = 64 * 1024 ** 2  # bao cao lon nhat cua agent (file .backup router dang base64) con xa moi toi
 
 
 def create_app(start_scheduler=False):
@@ -105,13 +107,13 @@ def create_app(start_scheduler=False):
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12), MAX_CONTENT_LENGTH=None)
     app.json.ensure_ascii = False
     app.url_map.converters["int"] = IdConverter
-    wake = agenthub.Wakeups()  # danh thuc DUNG may dang cho (job moi / yeu cau dieu khien)
+    wake = agenthub.Wakeups()  # danh thuc dung may dang cho khi co job moi hoac yeu cau dieu khien
     hub = agenthub.AgentHub(connected_ttl=config.AGENT_ONLINE_SECONDS, wakeups=wake)
     signal = agenthub.JobSignal(wake)
-    database.job_listeners[:] = [signal.notify]  # job moi -> danh thuc agent dang long-poll
-    # long-poll dong thoi toi da (so luong - phan de danh cho app quan tri); vuot -> agent thu lai sau
+    database.job_listeners[:] = [signal.notify]  # co job moi thi danh thuc agent dang long-poll
+    # Gioi han long-poll, xem longpoll_limit(). Vuot thi agent thu lai sau.
     gate = agenthub.LongPollGate(longpoll_limit())
-    # van dat vao app.config nhu truoc (test doc longpoll_gate); route doc qua Runtime (routes.common.rt)
+    # Route doc cac doi tuong nay qua Runtime (routes.common.rt)
     app.config["hub"], app.config["job_signal"], app.config["longpoll_gate"] = hub, signal, gate
     runtime = Runtime(hub, wake, signal, gate, limiter=LoginLimiter(),
                       enroll_limiter=LoginLimiter(max_fails=10, lock_seconds=300))
@@ -121,7 +123,7 @@ def create_app(start_scheduler=False):
     if created_pw and config.ADMIN_PASSWORD and created_pw == config.ADMIN_PASSWORD:
         log.warning("Tạo tài khoản quản trị lần đầu: admin (mật khẩu lấy từ BACKUP_ADMIN_PASSWORD)")
     elif created_pw:
-        # mat khau ngau nhien: chi ghi ra file (chi chu so huu doc duoc) va man hinh console, KHONG vao file log
+        # Mat khau ngau nhien chi ghi ra file chi chu so huu doc duoc va hien o console, khong ghi vao file log
         pw_file = os.path.join(config.INSTANCE_DIR, "admin_password.txt")
         os.makedirs(config.INSTANCE_DIR, exist_ok=True)
         with open(pw_file, "w", encoding="utf-8") as f:
@@ -130,7 +132,7 @@ def create_app(start_scheduler=False):
         log.warning("Tạo tài khoản quản trị lần đầu: admin - mật khẩu ở %s (đổi mật khẩu rồi xoá file này)", pw_file)
         print(f"Mật khẩu admin lần đầu: {created_pw}", file=sys.stderr)
 
-    # --- loi + header
+    # --- loi va header
     @app.errorhandler(ApiError)
     def _api_error(e):
         return jsonify({"error": e.code, "message": e.message}), e.status
@@ -147,9 +149,11 @@ def create_app(start_scheduler=False):
 
     @app.before_request
     def _body_limit():
-        """Than yeu cau JSON qua lon -> 413 TRUOC khi doc: MAX_CONTENT_LENGTH de trong cho file .bkup / mau kho
-        (route rieng tu kiem tra), nen truoc day /api/agents/enroll hay /api/ui/login (khong can dang nhap) se doc +
-        giai JSON bao nhieu cung duoc - vai yeu cau 1 GB la het RAM server."""
+        """Than JSON qua lon thi tra 413 truoc khi doc.
+
+        MAX_CONTENT_LENGTH de trong cho file .bkup va mau kho (route do tu kiem tra). Khong chan o day thi
+        /api/agents/enroll hay /api/ui/login, von goi duoc khi chua dang nhap, se doc va giai JSON lon bao nhieu cung
+        duoc, vai yeu cau 1 GB la het RAM."""
         if request.method not in ("POST", "PUT", "PATCH") or request.path.startswith(BIG_BODY_PATHS):
             return None
         n = request.content_length
@@ -170,15 +174,15 @@ def create_app(start_scheduler=False):
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
-    # --- route: server/routes/ (moi nhom chuc nang 1 blueprint)
+    # --- route, xem server/routes/
     register_blueprints(app)
 
     if start_scheduler:
         scheduler.start_scheduler()
         cloud.start_scheduler(app.config["SECRET_KEY"])
         notify.start_poller()  # nhan nut Binh thuong / Su co tu Telegram
-        monitor.start_rpo_monitor(notify.notify)  # RPO doi mau -> su kien + Telegram
-        monitor.prefetch_kho()  # doc kho san o nen: trang Tong quan dau tien da co so lieu kho
+        monitor.start_rpo_monitor(notify.notify)  # RPO doi mau thi ghi su kien va bao Telegram
+        monitor.prefetch_kho()  # doc kho san de trang Tong quan dau tien da co so lieu
     return app
 
 

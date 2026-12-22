@@ -1,5 +1,6 @@
 """
-Giao dien sang / toi cua app: trung tinh nghieng navy + 1 mau nhan navy. Mac dinh nen sang (doc ro tren may chieu).
+Giao dien sang va toi cua app: nen trung tinh hoi nga xanh navy, mot mau nhan navy. Mac dinh nen sang vi de doc tren may
+chieu.
 """
 import os
 import tempfile
@@ -14,7 +15,7 @@ LIGHT = {
     "primary-soft": "#e2eefe", "focus": "#397fdd",
     "ok": "#146d34", "ok-bg": "#dcf7e1", "warn": "#8d5406", "warn-bg": "#fff0cc", "err": "#b02b27",
     "err-bg": "#ffe9e5", "info": "#245496", "info-bg": "#e4f0ff", "idle": "#606469", "idle-bg": "#e9ebef",
-    # thanh ben navy dam (rieng app desktop)
+    # thanh ben navy dam
     "side": "#1a2d4a", "side-2": "#22395c", "side-ink": "#c7d3e4", "side-ink-2": "#8ea2bf", "side-active": "#2e5288", "badge": "#c62f2a",
 }
 DARK = {
@@ -220,8 +221,8 @@ QMenu::item:selected {{ background: {primary-soft}; color: {ink}; }}
 
 
 def _images(c):
-    """Mui ten cua o chon / o so, dau tick, cham tron: QSS chi nhan anh tu file -> ghi SVG nho vao thu muc tam (theo
-    mau giao dien)."""
+    """Mui ten cua o chon / o so, dau tick, cham tron. QSS chi nhan anh tu file nen ghi cac SVG nho theo mau giao dien
+    vao thu muc tam."""
     d = os.path.join(tempfile.gettempdir(), "backup-console-ui")
     os.makedirs(d, exist_ok=True)
     line = '<polyline points="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>'
@@ -274,7 +275,7 @@ def apply(app: QApplication, name="light"):
 
 
 def repolish(w):
-    """Doi thuoc tinh dong (kind...) thi phai ve lai de QSS ap dung."""
+    """Doi thuoc tinh dong (kind...) xong phai ve lai thi QSS moi ap dung."""
     st = w.style()
     st.unpolish(w)
     st.polish(w)

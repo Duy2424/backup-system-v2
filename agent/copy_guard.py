@@ -1,9 +1,9 @@
 """
 Cong chan cho sao luu kieu chep file.
 
-So danh sach file hien tai voi lan chep thanh cong truoc (luu o WORK_DIR/copy_baseline).
-Thay dau hieu ransomware, hoac thu muc nguon bong nhien trong tron, thi dung truoc khi chep, ban sao cu con nguyen.
-Nho them moi ban sao la cua nguon nao (WORK_DIR/copy_targets.json): hai lich khong thay the ban sao cua nhau.
+So danh sach file hien tai voi lan chep thanh cong truoc (luu o WORK_DIR/copy_baseline). Thay dau hieu ransomware, hoac
+thu muc nguon bong nhien trong tron, thi dung truoc khi chep va ban sao cu con nguyen.
+Cong nay con nho moi ban sao la cua nguon nao (WORK_DIR/copy_targets.json), de hai lich khong thay the ban sao cua nhau.
 """
 import hashlib
 import os
@@ -54,7 +54,8 @@ def _without_baseline(entries, t):
 
 
 def _emptied(sources, entries, base):
-    """Thu muc nguon van con nhung khong con file nao, trong khi lan truoc co: [(duong dan, so file lan truoc)]."""
+    """Thu muc nguon van con nhung khong con file nao, trong khi lan truoc co. Tra ve [(duong dan, so file lan
+    truoc)]."""
     before = Counter(f["path"].split("/", 1)[0] for f in base.get("tree", []))
     now = {e.path.split("/", 1)[0] for e in entries if e.type == "file"}
     srcs = [os.path.abspath(s) for s in sources if s]
@@ -63,8 +64,9 @@ def _emptied(sources, entries, base):
 
 
 def check(sources, thresholds=None, force=False):
-    """Quet nguon, so voi moc. Tra ve (bao_cao, entries). Nem anomaly.AnomalyDetected neu bat thuong
-    (force: quan tri da xac nhan thay doi la co chu dich - van chep, moc moi duoc luu sau lan chep nay)."""
+    """Quet nguon va so voi moc. Tra ve (bao cao, entries), bat thuong thi nem anomaly.AnomalyDetected.
+
+    force: quan tri da xac nhan thay doi la co chu dich nen van chep, moc moi duoc luu sau lan chep nay."""
     t = dict(anomaly.DEFAULT, **(thresholds or {}))
     entries = _scan(sources)
     base = load_baseline(sources)
@@ -92,8 +94,10 @@ def _key_of(path):
 
 
 def check_targets(items):
-    """items: ket qua file_copy.plan_copy. Ban sao sap bi thay the la cua nguon KHAC (lich khac chep thu muc trung ten
-    vao cung noi luu) -> nem ValueError, khong thi moi lan chay lai xoa mat ban sao cua nguon kia."""
+    """items la ket qua file_copy.plan_copy. Nem ValueError neu ban sao sap bi thay the la cua nguon khac.
+
+    Chuyen nay xay ra khi hai lich chep hai thu muc trung ten vao cung noi luu: khong chan thi moi lan chay lai xoa mat
+    ban sao cua nguon kia."""
     owners = read_json(_targets_path()) or {}
     for it in items:
         owner = owners.get(_key_of(it["target"]))

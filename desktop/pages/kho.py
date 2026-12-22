@@ -1,6 +1,6 @@
 """
-Kho du lieu (v2): dung luong, khu trung lap, snapshot gan day; kiem chung bang khoi phuc thu va kiem tra toan ven
-(chay tren mot may tram co khoa kho).
+Kho du lieu v2: dung luong, khu trung lap, snapshot gan day. Kiem chung bang khoi phuc thu va kiem tra toan ven, chay
+tren mot may tram co khoa kho.
 """
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QSpinBox
@@ -12,7 +12,7 @@ from desktop.widgets import (Card, EmptyState, Pill, StatTile, Table, boxed, but
 
 
 def ttl_note(seconds):
-    """Truoc day ghi cung "30 giay" trong khi server luu dem 20 giay: lay con so tu server (server cu: 20)."""
+    """So giay luu dem lay tu server, server cu khong gui thi la 20."""
     return f"Số liệu kho được server lưu đệm {fmt.fmt_int(seconds or 20)} giây, bấm Làm mới để đọc ngay."
 
 
@@ -62,7 +62,7 @@ class KhoPage(Page):
         self.sample.setRange(1, 500)
         self.sample.setValue(20)
         self.sample.setSuffix(" file")
-        # theme dat min-width 56px cho moi spinbox (ghi de setMinimumWidth): noi rieng o nay de "500 file" hien du
+        # theme dat min-width 56px cho moi spinbox va ghi de setMinimumWidth, nen noi rieng o nay de "500 file" hien du
         self.sample.setStyleSheet("QSpinBox { min-width: 84px; }")
         r1.addWidget(self.sample)
         self.b_verify = button("Khôi phục thử", "restore", "primary", on_click=self.verify)
@@ -105,10 +105,10 @@ class KhoPage(Page):
                    agents[0]["id"] if agents and not self.agent.count() else ...)
         set_ready((self.b_verify, self.b_check, self.b_full), bool(agents), "Chưa có máy trạm nào để chạy")
 
-        self.t_state.setToolTip("")  # truoc day kho tot lai ma re chuot van hien loi cu
+        self.t_state.setToolTip("")  # kho tot lai thi re chuot khong con hien loi cu
         if not k:
             self.t_state.set("Chưa cấu hình", "Đặt BACKUP_KHO_DIR hoặc BACKUP_KHO_URL cho server", "Tắt", "")
-        elif k.get("checking"):  # server dang doc kho o nen (vua bat / vua doi kho): hoi lai sau 1,5 giay, khong doi 30
+        elif k.get("checking"):  # server dang doc kho o nen: 1,5 giay sau hoi lai, khong doi 30 giay
             self.t_state.set("Đang kiểm tra", ("Thư mục " if k.get("source") == "dir" else "Dịch vụ ")
                              + (k.get("where") or ""))
             self._recheck.start()

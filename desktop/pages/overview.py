@@ -1,4 +1,4 @@
-"""Tong quan: trang thai truoc tien - RPO toan he thong, tung may, viec dang chay, su kien moi."""
+"""Tong quan: RPO toan he thong, tung may, viec dang chay, su kien moi."""
 from html import escape
 
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
@@ -8,11 +8,11 @@ from desktop.pages.base import Page
 from desktop.widgets import (Banner, Card, EmptyState, Pill, StatTile, Table, agent_pill_cell, boxed, button,
                              clear_layout, label, pill_cell, progress, rpo_pill_cell)
 
-ACTIVE_SHOWN = 5  # so tac vu dang chay hien o trang nay; con lai bao so luong
+ACTIVE_SHOWN = 5  # so tac vu dang chay hien o trang nay, con lai chi bao so luong
 
 
 def job_when(j):
-    """Viec chua co may nhan thi chua "bat dau": noi ro la dang cho tu bao gio."""
+    """Viec chua co may nhan thi chua bat dau, noi ro la dang cho tu bao gio."""
     if j["status"] == "pending":
         return f"chờ máy nhận việc, giao {fmt.fmt_relative(j.get('created_at'))}"
     return f"bắt đầu {fmt.fmt_relative(j.get('started_at') or j.get('created_at'))}"
@@ -103,7 +103,7 @@ class OverviewPage(Page):
         self.events.activated_id.connect(lambda _id: self.ctx.navigate("events", select=_id))
         ec = Card("Sự kiện gần đây", (button("Xem tất cả", "chev", "ghost", on_click=lambda: self.ctx.navigate("events")),))
         ec.set_flush().add(self.events, 1)
-        # chua co su kien: truoc day chi con dong tieu de bang trong tron
+        # Chua co su kien thi hien dong nay, khong de tro lai moi tieu de bang
         self.events_empty = EmptyState("bell", "Chưa có sự kiện nào",
                                        "Sao lưu xong / lỗi, máy đăng ký, cảnh báo RPO… sẽ hiện ở đây.")
         self.events_empty.hide()
@@ -124,9 +124,9 @@ class OverviewPage(Page):
                  "do": "Chưa an toàn - bản sao lưu đã quá hạn"}.get(st, "Chưa có dữ liệu RPO")
         target = rpo.get("target_hours")
         msg = rpo.get("message") or ""
-        if target and "mục tiêu" not in msg:  # thong diep da noi muc tieu thi khong lap lai "(muc tieu 24,0 gio)"
+        if target and "mục tiêu" not in msg:  # thong diep da noi muc tieu thi khong lap lai
             msg += f"  (mục tiêu {fmt.fmt_hours(target)})"
-        if not (d.get("agents") or []):  # moi cai: chua co may nao - khong bao dong do "qua han"
+        if not (d.get("agents") or []):  # moi cai, chua co may nao: khong bao do "qua han"
             kind, title = "info", "Chưa có máy nào được bảo vệ"
             msg = "Thêm máy trạm (cài agent rồi đăng ký bằng mã) để bắt đầu sao lưu - RPO được tính từ bản đầu tiên."
         self.banner.set(kind, title, msg)
@@ -145,7 +145,7 @@ class OverviewPage(Page):
                            f"{fmt.fmt_bytes(s.get('total_size'))} · gần nhất {fmt.fmt_relative(last['created_at'])}"
                            if last else "Chưa có bản hoàn tất nào")
         dd, kho = v2.get("dedup") or {}, v2.get("kho") or {}
-        if kho.get("checking"):  # server vua bat / vua doi kho, dang doc o nen: lan hoi sau (4 giay) co ket qua
+        if kho.get("checking"):  # server dang doc kho o nen, lan hoi sau (4 giay) se co ket qua
             self.t_kho.set("–", "Đang kiểm tra kho…")
         elif kho and kho.get("reachable", True):
             n, size = fmt.fmt_int(kho.get("snapshots")), f"{fmt.fmt_bytes(kho.get('bytes_on_disk'))} trên đĩa"
@@ -187,7 +187,8 @@ class OverviewPage(Page):
         self.machines_empty.setVisible(not rows)
 
         clear_layout(self.active_box)
-        # dang chay truoc, dang cho sau: viec cho may ngoai tuyen (co khi ca tuan) khong day viec dang chay ra ngoai
+        # Dang chay truoc, dang cho sau. Viec cho may ngoai tuyen co khi nam ca tuan, khong duoc day viec dang chay ra
+        # ngoai.
         active = sorted(d.get("active_jobs") or [], key=lambda j: j["status"] != "running")
         for j in active[:ACTIVE_SHOWN]:
             self.active_box.addWidget(job_card(j))
@@ -209,6 +210,6 @@ class OverviewPage(Page):
                                       fmt.EVENT_KIND.get(e.get("kind"), e.get("kind")),
                                       (e.get("title"), e.get("message"))]))
         self.events.fill(ev_rows)
-        self.events.fit_rows(12)  # server gui 12 su kien moi nhat: hien het, khong cuon rieng
+        self.events.fit_rows(12)  # server gui 12 su kien moi nhat, hien het de khoi cuon rieng
         self.events.setVisible(bool(ev_rows))
         self.events_empty.setVisible(not ev_rows)

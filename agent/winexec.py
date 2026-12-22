@@ -1,4 +1,4 @@
-"""Chay PowerShell / cmd tren Windows + kiem tra dau vao chong chen lenh."""
+"""Chay PowerShell / cmd tren Windows, co buoc chan chen lenh qua dau vao."""
 import base64
 import contextlib
 import logging
@@ -10,13 +10,13 @@ import threading
 log = logging.getLogger("agent.exec")
 IS_WINDOWS = platform.system() == "Windows"
 
-_SAFE = re.compile(r'[^"&|<>^%\r\n]*\Z')  # \Z chu khong $: $ de lot ky tu xuong dong o cuoi
+_SAFE = re.compile(r'[^"&|<>^%\r\n]*\Z')  # \Z chu khong phai $, vi $ de lot ky tu xuong dong o cuoi
 _local = threading.local()
 
 
 @contextlib.contextmanager
 def capture():
-    """Che do XEM TRUOC: run_cmd/run_ps chi ghi lai lenh (khong chay). Dung de hien ke hoach truoc khi ap."""
+    """Che do xem truoc: run_cmd / run_ps chi ghi lai lenh, khong chay. Dung de hien ke hoach truoc khi ap."""
     old = getattr(_local, "cmds", None)
     _local.cmds = []
     try:
@@ -34,7 +34,7 @@ def _captured(kind, text):
 
 
 def run_ps(script, timeout=120):
-    """Chay PowerShell (script qua -EncodedCommand, khong lo loi dau nhay). Tra ve (stdout, returncode)."""
+    """Chay PowerShell, script truyen qua -EncodedCommand nen khong vuong dau nhay. Tra ve (stdout, returncode)."""
     if _captured("ps", script):
         return "", 0
     if not IS_WINDOWS:
@@ -53,8 +53,8 @@ def run_ps(script, timeout=120):
 
 
 def run_cmd(cmd, timeout=60):
-    """Chay lenh cmd (chuoi). Moi gia tri lay tu ban backup phai qua safe_arg() truoc.
-    Tra ve (stdout+stderr, returncode)."""
+    """Chay lenh cmd dang chuoi. Gia tri lay tu ban sao luu phai qua safe_arg() truoc. Tra ve (stdout + stderr,
+    returncode)."""
     if _captured("cmd", cmd):
         return "", 0
     if not IS_WINDOWS:
@@ -68,7 +68,7 @@ def run_cmd(cmd, timeout=60):
 
 
 def safe_arg(value):
-    """Chan ky tu co the chen lenh vao chuoi lenh netsh/route/net/reg."""
+    """Chan ky tu co the chen lenh vao chuoi lenh netsh, route, net, reg."""
     s = "" if value is None else str(value)
     if not _SAFE.match(s):
         raise ValueError(f"Gia tri khong an toan: {s!r}")

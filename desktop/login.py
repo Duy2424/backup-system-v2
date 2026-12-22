@@ -1,4 +1,4 @@
-"""Man hinh dang nhap: chon server (luu lich su), tai khoan; mat khau KHONG bao gio luu tren may."""
+"""Man hinh dang nhap: chon server (co luu lich su) va tai khoan. Mat khau khong bao gio luu tren may."""
 import os
 
 from PySide6.QtCore import QSettings, Qt, QTimer
@@ -36,7 +36,7 @@ class LoginDialog(QDialog):
         pl.setSpacing(0)
         root.addWidget(panel)
 
-        # trai: thuong hieu + nang luc
+        # Ben trai: thuong hieu va gioi thieu
         side = QWidget()
         side.setObjectName("loginSide")
         side.setFixedWidth(300)
@@ -72,7 +72,7 @@ class LoginDialog(QDialog):
         sl.addWidget(ver)
         pl.addWidget(side)
 
-        # phai: form
+        # Ben phai: form
         form_w = QWidget()
         fl = QVBoxLayout(form_w)
         fl.setContentsMargins(34, 30, 34, 26)
@@ -131,7 +131,7 @@ class LoginDialog(QDialog):
 
         for ed in (self.server.lineEdit(), self.user, self.pw, self.ca):
             ed.returnPressed.connect(self._enter)
-            ed.textChanged.connect(self.err.hide)  # dang sua: loi cu khong con dung nua
+            ed.textChanged.connect(self.err.hide)  # da sua lai thi loi cu khong con dung nua
         self._ping_timer = QTimer(self, singleShot=True, interval=600, timeout=self._ping)
         self.server.currentTextChanged.connect(lambda _t: self._ping_timer.start())
         QTimer.singleShot(0, self._ping)
@@ -168,8 +168,8 @@ class LoginDialog(QDialog):
         tasks.run(api.ping, ok, fail, owner=self)
 
     def _enter(self):
-        """Enter o bat ky o nao: sang o con trong ke tiep, du roi thi dang nhap. (Khong dung nut mac dinh cua Qt: no bam
-        luon "Đăng nhập" khi vua go xong ten tai khoan.)"""
+        """Enter o o nao cung sang o con trong ke tiep, du roi thi dang nhap. Khong dung nut mac dinh cua Qt vi no bam
+        luon "Đăng nhập" khi vua go xong ten tai khoan."""
         blank = next((w for w, text in ((self.server, self.server.currentText()), (self.user, self.user.text()),
                                         (self.pw, self.pw.text())) if not text.strip()), None)
         if blank is not None and not blank.hasFocus():

@@ -1,8 +1,8 @@
 """
-Sao luu / khoi phuc cau hinh router MikroTik qua SSH.
+Sao luu va khoi phuc cau hinh router MikroTik qua SSH.
 
-Moi lan lay ban .rsc (/export, doc va so sanh duoc) va ban .backup (/system backup save, tai ve qua SFTP).
-Lan dau luu van tay khoa SSH cua router; lan sau khoa doi thi tu choi ket noi.
+Moi lan lay hai ban: .rsc (/export, doc va so sanh duoc) va .backup (/system backup save, tai ve qua SFTP). Lan dau luu
+van tay khoa SSH cua router, lan sau khoa doi thi tu choi ket noi.
 
 Chay tay: python -m agent.mikrotik 192.168.88.1 admin --password ... --out cau_hinh.rsc
 """
@@ -28,12 +28,12 @@ class RouterError(RuntimeError):
 
 
 def fingerprint(key):
-    """Van tay SHA-256 kieu OpenSSH: SHA256:base64(khong dau =)."""
+    """Van tay SHA-256 kieu OpenSSH: SHA256:base64, bo dau = o cuoi."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 
 
 def parse_kv(text):
-    """'  version: 7.14.2 (stable)' -> {'version': '7.14.2 (stable)'} (dau ra print cua RouterOS)."""
+    """Doc dau ra print cua RouterOS: '  version: 7.14.2 (stable)' thanh {'version': '7.14.2 (stable)'}."""
     out = {}
     for line in (text or "").splitlines():
         k, sep, v = line.strip().partition(":")
@@ -43,7 +43,7 @@ def parse_kv(text):
 
 
 def strip_export_header(text):
-    """Bo dong dau '# <ngay gio> by RouterOS ...' (doi moi lan) truoc khi so sanh."""
+    """Bo dong dau '# <ngay gio> by RouterOS ...' truoc khi so sanh, vi lan nao no cung doi."""
     lines = (text or "").splitlines()
     return "\n".join(l for l in lines if not re.match(r"^#\s*\S+.*by RouterOS", l))
 
@@ -77,7 +77,7 @@ class MikroTik:
                 raise RouterError(f"Khoá SSH của router đã thay đổi ({self.host_key}, đã lưu {self.expected_key}). "
                                   "Nếu bạn vừa cài lại router, xoá rồi thêm lại thiết bị trong app quản trị.")
         except Exception as e:
-            c.close()  # router chi cho vai phien SSH cung luc: khong de ket noi hong chiem cho
+            c.close()  # router chi cho vai phien SSH cung luc, dung de ket noi hong chiem cho
             if isinstance(e, paramiko.AuthenticationException):
                 raise RouterError("Sai tên đăng nhập hoặc mật khẩu router") from None
             if isinstance(e, TimeoutError):
@@ -129,7 +129,7 @@ class MikroTik:
         return self.client.open_sftp()
 
     def _remove(self, name):
-        """Xoa file tam tren router (co mat khau, khoa trong do). Mat ket noi giua chung thi thoi, giu loi goc."""
+        """Xoa file tam tren router, trong do co mat khau va khoa. Mat ket noi giua chung thi thoi, giu loi goc."""
         try:
             self.run(f'/file remove "{name}"')
         except Exception as e:  # noqa: BLE001
@@ -143,7 +143,7 @@ class MikroTik:
         name += ".backup"
         data, size, sftp = b"", -1, self._sftp()
         try:
-            for _ in range(40):  # router ghi file bat dong bo: cho kich thuoc dung yen (toi da ~20 giay) roi moi tai
+            for _ in range(40):  # router ghi file cham: cho kich thuoc dung yen, toi da ~20 giay
                 time.sleep(0.5)
                 try:
                     last, size = size, sftp.stat(name).st_size
@@ -182,7 +182,7 @@ class MikroTik:
         return (out + err).strip()
 
     def load_backup(self, data):
-        """Nap ban .backup -> router hoi xac nhan, khoi dong lai. Mat ket noi luc nay la binh thuong."""
+        """Nap ban .backup. Router hoi xac nhan roi khoi dong lai, mat ket noi luc nay la binh thuong."""
         self.upload(RESTORE_BIN, data)
         try:
             out, err = self.run(f'/system backup load name={RESTORE_BIN} password=""', stdin_data="y\n", timeout=30)
@@ -194,7 +194,7 @@ class MikroTik:
 # --- tien ich cho agent
 
 def backup(conn_params, want_binary=True, progress=None):
-    """Ket noi, lay info + .rsc (+ .backup). Tra ve dict cho server (nhi phan dang base64)."""
+    """Ket noi, lay info va ban .rsc, kem .backup neu can. Tra ve dict cho server, phan nhi phan o dang base64."""
     def p(pct, msg):
         if progress:
             progress(pct, msg)

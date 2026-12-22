@@ -1,6 +1,6 @@
 @echo off
 title Tai thu vien de cai offline
-rem download_wheels.bat [server^|console^|dev] - cung vai tro voi install.bat
+rem Cach goi: download_wheels.bat [server^|console^|dev], vai tro giong nhu install.bat
 echo Chay tren may CO Internet de tai san cac goi (Windows 64-bit,
 echo Python 3.11) vao thu muc "wheels", roi chep sang may khong co mang
 echo va chay install.bat (cung vai tro).

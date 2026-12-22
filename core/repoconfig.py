@@ -1,7 +1,7 @@
-"""Config cua kho (file `config`, JSON, ghi mot lan): doc va kiem tra khung truoc khi dung.
+"""Doc config cua kho (file `config`, JSON, ghi mot lan) va kiem tra khung truoc khi dung.
 
-Moi loi (file hong, thieu truong, sai kieu, gia tri vo ly) thanh RepoError co thong bao ro rang - khong bao gio
-KeyError / TypeError tran ra ngoai, va khong tham so nao (kich thuoc mau, pack) du lon de lam tran bo nho may doc.
+File hong, thieu truong, sai kieu hay gia tri vo ly deu thanh RepoError co thong bao ro, khong de KeyError / TypeError
+tran ra ngoai. Kich thuoc mau va pack cung bi gioi han, de config la khong lam tran bo nho may doc.
 """
 import json
 
@@ -14,7 +14,8 @@ CONFIG_FORMAT = "backup-system-v2"
 
 
 def parse_config(data, allow_newer=False):
-    """bytes -> dict da kiem tra. allow_newer: chi kiem tra khung (dich vu kho luu ho kho cua ban phan mem moi hon)."""
+    """Doi bytes thanh dict da kiem tra. allow_newer: chi xet khung, de dich vu kho luu duoc config cua ban phan mem moi
+    hon."""
     try:
         cfg = json.loads(data.decode("utf-8"))
     except (ValueError, RecursionError) as e:  # RecursionError: JSON long nhau qua sau

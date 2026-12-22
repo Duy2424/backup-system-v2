@@ -1,8 +1,8 @@
 """
-Cat mau FastCDC dang stream.
+Cat mau FastCDC kieu stream.
 
-Diem cat chi phu thuoc toi da max_size byte tinh tu dau mau, nen giu bo dem >= max_size
-la cho ket qua giong het cat ca file mot lan.
+Diem cat chi phu thuoc toi da max_size byte tinh tu dau mau. Vi vay chi can giu bo dem tu max_size tro len la ket qua
+giong het khi cat ca file mot lan.
 """
 from dataclasses import asdict, dataclass
 
@@ -38,9 +38,10 @@ READ_STEP = 4 * MiB
 
 
 def iter_chunks(f, params=ChunkerParams(), read_size=None, size_hint=None):
-    """Sinh lan luot cac mau (bytes) tu file-like `f` (che do nhi phan).
-    size_hint: kich thuoc file (neu biet) -> khong xin bo dem lon hon can thiet.
-    (FileIO.read(n) cap phat ngay n byte: doc file 8 KB bang read(32 MiB) rat cham tren Windows.)"""
+    """Sinh lan luot cac mau (bytes) tu file-like `f` mo o che do nhi phan.
+
+    size_hint la kich thuoc file neu biet, de khoi xin bo dem lon hon can thiet: FileIO.read(n) cap phat ngay n byte nen
+    doc file 8 KB bang read(32 MiB) rat cham tren Windows."""
     read_size = read_size or max(4 * params.max_size, 16 * MiB)
     buf = bytearray()
     eof = False
@@ -63,7 +64,7 @@ def iter_chunks(f, params=ChunkerParams(), read_size=None, size_hint=None):
         try:
             for c in _fastcdc(mv, params.min_size, params.avg_size, params.max_size):
                 if not eof and c.offset + params.max_size > len(buf):
-                    break  # diem cat chua chac chan -> doc them
+                    break  # chua chac diem cat, phai doc them
                 yield bytes(mv[c.offset:c.offset + c.length])
                 consumed = c.offset + c.length
         finally:
@@ -74,6 +75,6 @@ def iter_chunks(f, params=ChunkerParams(), read_size=None, size_hint=None):
 
 
 def chunk_bytes(data, params=ChunkerParams()):
-    """Tien ich cho test: cat ca bo dem trong RAM (khong stream)."""
+    """Cat mot bo dem nam san trong RAM, khong stream."""
     return [bytes(memoryview(data)[c.offset:c.offset + c.length])
             for c in _fastcdc(memoryview(data), params.min_size, params.avg_size, params.max_size)]

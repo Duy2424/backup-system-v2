@@ -1,6 +1,6 @@
 """
-Ban sao luu: loc theo may, xem chi tiet, khoi phuc an toan - chay thu truoc, khoi phuc ra thu muc khac
-(khong ghi de) hoac dung lai tren may khac (may hong / thay may).
+Ban sao luu: loc theo may, xem chi tiet, khoi phuc. Khoi phuc co the chay thu truoc, ghi ra thu muc khac de khong de len
+du lieu dang co, hoac dung lai tren may khac khi may cu hong.
 """
 from PySide6.QtWidgets import QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QRadioButton, QVBoxLayout
 
@@ -11,7 +11,7 @@ from desktop.picker import pick_remote
 from desktop.widgets import (Card, EmptyState, ListDetail, Pill, Table, button, clear_layout, confirm, fill_combo,
                              fit_to_screen, hline, kv_grid, label, pill_cell, plain_tip, toast)
 
-PAGE = 500  # ban sao luu moi lan tai (server phan trang; hang nghin ban khong tai het mot luc)
+PAGE = 500  # so ban moi lan tai; server phan trang nen hang nghin ban khong tai het mot luc
 STATUS = {"completed": ("Hoàn tất", "ok"), "failed": ("Lỗi", "err"), "pending": ("Đang tạo", "info")}
 
 
@@ -151,7 +151,7 @@ class BackupsPage(Page):
         bar = QHBoxLayout()
         self.f_agent = QComboBox()
         self.f_agent.setMinimumWidth(240)
-        self.f_agent.currentIndexChanged.connect(self.refresh)  # loc theo may o server (moi trang PAGE ban)
+        self.f_agent.currentIndexChanged.connect(self.refresh)  # server loc theo may, moi trang PAGE ban
         self.total, self.shown = 0, PAGE
         bar.addWidget(label("Máy", "muted"))
         bar.addWidget(self.f_agent)
@@ -185,7 +185,7 @@ class BackupsPage(Page):
     def open_with(self, agent_id=None, select=None, **_):
         self._want_agent = agent_id
         self._want = select
-        if select is not None and agent_id is None:  # mo 1 ban cu the: bo loc dang dat co the dang giau no
+        if select is not None and agent_id is None:  # mo mot ban cu the thi bo loc dang dat co the dang giau no
             self.f_text.clear()
             self.f_agent.blockSignals(True)
             self.f_agent.setCurrentIndex(0)
@@ -196,7 +196,7 @@ class BackupsPage(Page):
         self._want_agent = None
         aid = want if want is not None else self.f_agent.currentData()
         if want is None and self.sender() is self.f_agent:
-            self.shown = PAGE  # doi may: ve trang dau
+            self.shown = PAGE  # doi may thi ve trang dau
 
         def ok(res):
             b, a = res
@@ -206,7 +206,7 @@ class BackupsPage(Page):
             self._render()
 
         def err(e):
-            if aid is not None and getattr(e, "status", None) == 404:  # may dang loc vua bi go -> ve "Tat ca may"
+            if aid is not None and getattr(e, "status", None) == 404:  # may dang loc vua bi go: ve "Tat ca may"
                 self.f_agent.blockSignals(True)
                 self.f_agent.setCurrentIndex(0)
                 self.f_agent.blockSignals(False)
@@ -226,7 +226,7 @@ class BackupsPage(Page):
     def _filtered(self):
         q = self.f_text.text().strip().lower()
         out = []
-        for b in self.items:  # da loc theo may o server
+        for b in self.items:  # server da loc theo may
             if q:
                 hay = " ".join([b.get("filename") or "", b.get("host") or "", fmt.comp_summary(b.get("components"), 20),
                                 " ".join(b.get("paths") or [])]).lower()
@@ -284,7 +284,7 @@ class BackupsPage(Page):
         self.dl.addWidget(label(fmt.fmt_date(b.get("created_at")), "muted"))
         s = b.get("stats") or {}
         name = next((a["name"] for a in self.agents if a["id"] == b.get("agent_id")), None)
-        pairs = [("Máy", name or b.get("host") or "–")]  # cung ten voi cot May cua bang (ten hien thi)
+        pairs = [("Máy", name or b.get("host") or "–")]  # cung ten voi cot May cua bang
         if name and b.get("host") and name != b.get("host"):
             pairs.append(("Tên máy", b.get("host")))
         pairs += [("Loại", fmt.KIND.get(b.get("kind"), b.get("kind"))),
@@ -317,7 +317,7 @@ class BackupsPage(Page):
                 self.dl.addWidget(label(f"… và {len(b['paths']) - 12} thư mục khác", "subtle"))
         self.dl.addWidget(hline())
         can = b.get("status") == "completed"
-        if not can:  # nut bi khoa: noi ly do thay vi de nguoi dung tu doan
+        if not can:  # nut bi khoa thi noi ly do, dung de nguoi dung tu doan
             self.dl.addWidget(label("Bản này chưa tạo xong hoặc tạo lỗi - không dùng để khôi phục được. "
                                     "Chọn một bản “Hoàn tất” khác của máy này.", "muted", wrap=True))
         r = button("Khôi phục…", "restore", "primary", on_click=self.restore)
@@ -326,7 +326,7 @@ class BackupsPage(Page):
         d = button("Chạy thử khôi phục", "eye", on_click=lambda: self.restore(dry=True))
         d.setEnabled(can)
         self.dl.addWidget(d)
-        if b.get("kind") == "v2":  # kho v2: xem ten file (agent giai ma danh sach) va tai ve tung file / thu muc
+        if b.get("kind") == "v2":  # kho v2: xem ten file va tai ve tung file / thu muc
             x = button("Xem file và tải từng file…", "search", on_click=self.browse,
                        tip="Xem tên file trong bản này; nội dung chỉ được giải mã khi tải về máy nhận.")
             x.setEnabled(can)

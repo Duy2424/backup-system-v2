@@ -1,7 +1,8 @@
 """
-Cua so chinh: thanh ben navy (nhom chuc nang), vung noi dung, thanh trang thai (ket noi, viec dang chay),
-icon khay he thong (bao khi sao luu xong / that bai / co canh bao moi). Lay tong quan dinh ky de cap nhat
-huy hieu va thong bao, ke ca khi dang o man hinh khac.
+Cua so chinh: thanh ben, vung noi dung, thanh trang thai (ket noi, viec dang chay) va icon khay he thong.
+
+Dinh ky lay tong quan de cap nhat huy hieu va bao khi sao luu xong, that bai hay co canh bao moi, ke ca khi dang o man
+hinh khac.
 """
 import importlib
 import logging
@@ -31,7 +32,7 @@ POLL_MS = 4000
 
 class NavButton(QPushButton):
     def __init__(self, text, icon_name):
-        super().__init__(text.replace("&", "&&"))  # "&" la phim tat trong nhan nut Qt -> hien dung ky tu &
+        super().__init__(text.replace("&", "&&"))  # Qt hieu "&" la phim tat, gap doi de hien dung
         self.setObjectName("navButton")
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -49,7 +50,7 @@ class NavButton(QPushButton):
         self.badge.hide()
         lay.addWidget(self.badge, 0, Qt.AlignVCenter)
 
-    # cao 38 px; cua so thap (laptop zoom 150%) thi co lai toi 31 px de 11 muc van hien du, khong phai cuon menu
+    # Cao 38 px. Cua so thap (laptop zoom 150%) thi co lai toi 31 px de 11 muc van hien du, khoi phai cuon menu.
     def sizeHint(self):
         return QSize(super().sizeHint().width(), 38)
 
@@ -77,7 +78,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME} - {api.host}")
         self.setWindowIcon(icons.app_icon())
         fit_to_screen(self, 1360, 860, margin=0.96, minimum=(1100, 680))
-        api.on_auth_lost = self.auth_lost.emit  # goi tu luong nen -> signal ve luong giao dien
+        api.on_auth_lost = self.auth_lost.emit  # goi tu luong nen nen phai qua signal ve luong giao dien
         self.auth_lost.connect(self._on_auth_lost, Qt.QueuedConnection)
 
         central = QWidget()
@@ -88,7 +89,7 @@ class MainWindow(QMainWindow):
         main = QVBoxLayout()
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(0)
-        # mat ket noi: trang van hien du lieu lan cuoi (vd may "Truc tuyen") - noi ro day la du lieu cu
+        # Mat ket noi thi trang van hien du lieu lan cuoi, vd may "Truc tuyen", nen phai noi ro day la du lieu cu
         self.offline = Banner()
         self.offline.setObjectName("offlineStrip")
         self.offline.set("err", "Mất kết nối tới server - dữ liệu bên dưới có thể đã cũ")
@@ -105,7 +106,7 @@ class MainWindow(QMainWindow):
             QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda k=key: self.navigate(k))
             self.buttons[key].setToolTip(f"Ctrl+{i}")
         QShortcut(QKeySequence("F5"), self, activated=self.refresh_current)
-        # Ctrl+N: sao luu ngay (viec hay lam nhat), Ctrl+F: o tim / loc cua trang dang mo (neu co)
+        # Ctrl+N: sao luu ngay, viec hay lam nhat. Ctrl+F: o tim / loc cua trang dang mo, neu co.
         if "backup" in self.buttons:
             QShortcut(QKeySequence.New, self, activated=lambda: self.navigate("backup"))
         QShortcut(QKeySequence.Find, self, activated=self._focus_filter)
@@ -142,8 +143,7 @@ class MainWindow(QMainWindow):
         v.addLayout(brand)
         v.addSpacing(10)
 
-        # menu cuon duoc: man hinh qua thap khong du cho cho 11 muc + chan trang - truoc day nut Dang xuat bi day
-        # xuong duoi thanh trang thai, khong bam duoc
+        # Menu cuon duoc, de man hinh qua thap khong du cho 11 muc va chan trang van bam duoc nut Dang xuat
         navw = QWidget()
         navw.setObjectName("sideNav")
         nv = QVBoxLayout(navw)
@@ -199,7 +199,7 @@ class MainWindow(QMainWindow):
         sb.setSizeGripEnabled(False)
         self.setStatusBar(sb)
         self.conn_icon = QLabel()
-        self.conn_text = label("Đang kết nối…")  # loi mang / loi server hien nguyen van, khong doan HTML
+        self.conn_text = label("Đang kết nối…")  # hien nguyen van loi mang / loi server, khong doan HTML
         sb.addWidget(self.conn_icon)
         sb.addWidget(self.conn_text)
         self.jobs_text = label("")
@@ -303,7 +303,7 @@ class MainWindow(QMainWindow):
         if not self._first_poll:
             ended = [j for jid, j in sorted(jobs.items()) if self._job_states.get(jid) in ("pending", "running")
                      and j["status"] in ("completed", "failed", "cancelled")]
-            if len(ended) > 3:  # lich chay nhieu may cung luc: 1 thong bao tong, khong 30 cai chong len nhau
+            if len(ended) > 3:  # lich chay nhieu may cung luc: gop mot thong bao, khong chong 30 cai
                 n_ok = sum(j["status"] == "completed" for j in ended)
                 n_bad = sum(j["status"] == "failed" for j in ended)
                 parts = [f"{n_ok} thành công"] + ([f"{n_bad} thất bại"] if n_bad else []) + (
@@ -336,7 +336,7 @@ class MainWindow(QMainWindow):
         self._online = ok
         col = theme.color("ok" if ok else "err")
         self.conn_icon.setPixmap(icons.pixmap("ok" if ok else "err", col, 14))
-        self.conn_text.setText(f"{'Đã' if ok else 'Mất'} kết nối {self.api.host}")  # ly do: o dai bao phia tren
+        self.conn_text.setText(f"{'Đã' if ok else 'Mất'} kết nối {self.api.host}")  # ly do nam o dai bao phia tren
         self.conn_text.setToolTip(plain_tip(why))
         if ok:
             self.offline.hide()
@@ -402,6 +402,6 @@ class MainWindow(QMainWindow):
         if self.tray:
             self.tray.hide()
         super().closeEvent(e)
-        if not getattr(self, "_replacing", False):  # nguoi dung dong cua so = thoat app
+        if not getattr(self, "_replacing", False):  # nguoi dung dong cua so la thoat app
             from PySide6.QtWidgets import QApplication
             QApplication.quit()

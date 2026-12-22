@@ -1,5 +1,5 @@
-"""Kho file .bkup (chi them, khong xoa): agent gui len / tai ve / liet ke file cua tai khoan; va proxy kho v2 cho agent
-o may khac (chi 1 cong la server, xac thuc bang khoa may; kho v2 van chi nghe 127.0.0.1)."""
+"""Kho file .bkup, chi them, khong xoa: agent gui len, tai ve, liet ke file cua tai khoan. Kem proxy kho v2 cho agent o
+may khac."""
 import hashlib
 import logging
 import os
@@ -23,7 +23,7 @@ log = logging.getLogger("server")
 bp = Blueprint("storage", __name__)
 
 
-# --- kho (chi them, khong xoa)
+# --- file .bkup (chi them, khong xoa)
 
 @bp.put("/api/storage/backups/<filename>")
 @agent_auth
@@ -53,11 +53,11 @@ def api_storage_put(filename):
         if request.content_length is not None and size != request.content_length:
             raise ApiError(400, "Nhận thiếu dữ liệu", "incomplete")
         try:
-            os.link(tmp, dest)  # loi neu dich da co -> khong bao gio ghi de
+            os.link(tmp, dest)  # dich da co thi loi, nen khong bao gio ghi de
         except FileExistsError:
             raise
-        except OSError:  # o dia khong ho tro hard link (FAT/exFAT...)
-            os.rename(tmp, dest)  # Windows: van loi neu dich da co
+        except OSError:  # o dia khong co hard link (FAT, exFAT...)
+            os.rename(tmp, dest)  # tren Windows dich da co thi van loi
         else:
             os.remove(tmp)
     except BaseException as e:
@@ -93,7 +93,7 @@ def api_storage_list():
     return jsonify({"files": files})
 
 
-# --- proxy kho v2 cho agent o may khac: chi 1 cong (server), xac thuc bang khoa may, kho van chi nghe 127.0.0.1
+# --- proxy kho v2: agent o may khac chi can cong cua server, xac thuc bang khoa may, con kho van chi nghe 127.0.0.1
 
 KHO_PATHS = re.compile(r"^(chunks/(missing|locate)|packs/[0-9a-f]{64}|packs|snapshots(/[0-9a-f]{64})?|config|"
                        r"keys(/[0-9a-f]{64})?|health|stats)$")

@@ -1,5 +1,5 @@
-# May phat trien: dong goi .exe
-# python -m pip install -r requirements-dev.txt
+# May dong goi .exe:
+#   python -m pip install -r requirements-dev.txt
 -r requirements-console.txt
-# pyinstaller - dong goi BackupConsole.exe / BackupAgent.exe (deploy\build_desktop.ps1)
+# Dong goi BackupConsole.exe va BackupAgent.exe (deploy\build_desktop.ps1)
 pyinstaller==6.11.1

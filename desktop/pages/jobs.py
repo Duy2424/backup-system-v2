@@ -1,4 +1,4 @@
-"""Tac vu: moi viec giao cho may tram - tien do truc tiep, may nhan / may chay, ket qua, huy."""
+"""Tac vu: moi viec giao cho may tram, kem tien do, may nhan / may chay, ket qua va nut huy."""
 import json
 import time
 
@@ -10,7 +10,7 @@ from desktop.pages.base import Page
 from desktop.widgets import (Card, EmptyState, ListDetail, Table, bar_cell, button, clear_layout, confirm, fill_combo,
                              hline, job_pill, job_pill_cell, kv_grid, label, progress)
 
-AGENTS_EVERY = 30.0  # giay: danh sach may (cho o loc) it doi - khong tai lai moi 2,5 giay
+AGENTS_EVERY = 30.0  # giay; danh sach may (cho o loc) it doi nen khong tai lai moi 2,5 giay
 
 
 class JobsPage(Page):
@@ -33,7 +33,7 @@ class JobsPage(Page):
         self.f_status.addItem("Mọi trạng thái", None)
         for k, (t, _k) in fmt.JOB_STATUS.items():
             self.f_status.addItem(t, k)
-        self.f_agent.currentIndexChanged.connect(self.refresh)  # loc theo may o server: du 150 viec moi nhat cua may
+        self.f_agent.currentIndexChanged.connect(self.refresh)  # server loc theo may, du 150 viec moi nhat cua may do
         self.f_status.currentIndexChanged.connect(self._render)
         self._agents_at = -1e9
         bar.addWidget(label("Máy", "muted"))
@@ -80,7 +80,7 @@ class JobsPage(Page):
     def _render(self, *_):
         st = self.f_status.currentData()
         rows = []
-        for j in self.jobs:  # da loc theo may o server
+        for j in self.jobs:  # server da loc theo may
             if st and j["status"] != st:
                 continue
             secs = fmt.seconds_between(j.get("started_at"), j.get("completed_at")) if j.get("started_at") else None
