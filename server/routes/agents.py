@@ -92,7 +92,10 @@ def ui_agent_sysinfo(aid):
 def _agent_server_url():
     """Dia chi server cho may tram (Tailscale hoac LAN, khong phai 127.0.0.1). Tra ve (url, public_url, cac dia chi tim
     thay)."""
-    addrs = netinfo.server_addresses(request.host.rsplit(":", 1)[-1] if ":" in request.host else config.SERVER_PORT)
+    port = request.host.rpartition(":")[2]
+    if not port.isdigit():
+        port = 443 if request.is_secure else config.SERVER_PORT
+    addrs = netinfo.server_addresses(port, request.scheme)
     public = database.get_setting("public_url") or None
     url = public or (request.host_url.rstrip("/") if not netinfo.is_loopback_url(request.host_url)
                      else addrs["recommended"])

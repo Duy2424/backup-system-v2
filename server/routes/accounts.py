@@ -42,9 +42,12 @@ def ui_login():
     if wait:
         raise ApiError(429, f"Sai quá nhiều lần, thử lại sau {wait} giây", "rate_limited")
     data = _body()
-    user = database.authenticate(str(data.get("username", "")).strip(), str(data.get("password", "")))
+    name = str(data.get("username", "")).strip()
+    user = database.authenticate(name, str(data.get("password", "")))
     if not user:
         limiter.fail(ip)
+        # Nguoi dung hay go nham mat khau vao o ten, nen ten la thi khong ghi ra
+        log.warning("Đăng nhập sai: %s từ %s", name if database.get_user_by_username(name) else "tên không có,", ip)
         raise ApiError(401, "Sai tên đăng nhập hoặc mật khẩu", "bad_credentials")
     limiter.ok(ip)
     user = database.get_user_by_id(user["id"])
@@ -109,7 +112,7 @@ def ui_user_create():
         raise ApiError(400, "Tên đăng nhập 3-32 ký tự: chữ, số, . _ -", "bad_username")
     if len(password) < 8:
         raise ApiError(400, "Mật khẩu cần ít nhất 8 ký tự", "weak_password")
-    if database.get_user_by_username(username):
+    if any(u["username"].lower() == username.lower() for u in database.list_users()):  # KeToan va ketoan de nham nhau
         raise ApiError(409, f"Tên '{username}' đã tồn tại", "exists")
     try:
         uid = database.create_user(username, password, role)

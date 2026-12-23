@@ -25,7 +25,7 @@ def ui_job_get(job_id):
     j = database.get_job(job_id)
     if not j or j["user_id"] != g.user["id"]:
         raise ApiError(404, "Không tìm thấy tác vụ", "not_found")
-    return jsonify({"job": job_out(j, _agent_names(g.user["id"]))})
+    return jsonify({"job": job_out(j, _agent_names(g.user["id"]), full=True)})
 
 
 @bp.post("/api/ui/jobs/<int:job_id>/retry")

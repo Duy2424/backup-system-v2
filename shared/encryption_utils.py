@@ -57,14 +57,14 @@ class EncryptWriter(io.RawIOBase):
 
     def _seal(self, data, last):
         if self._counter >= 2 ** 32:
-            raise OverflowError("Qua nhieu doan")
+            raise OverflowError("Quá nhiều đoạn")
         nonce = self._prefix + struct.pack(">I", self._counter)
         self._counter += 1
         self._sink.write(self._aead.encrypt(nonce, bytes(data), self._header + (b"\x01" if last else b"\x00")))
 
     def write(self, b):
         if self.closed:
-            raise ValueError("write tren writer da dong")
+            raise ValueError("Ghi vào file đã đóng")
         self._buf += b
         # Giu lai it nhat 1 byte de doan cuoi khong rong, tru khi ca file rong
         while len(self._buf) > SEG_SIZE:
@@ -99,7 +99,7 @@ class _DecryptV2(io.RawIOBase):
         self._pos = 0
         self._done = False
         if not self._pending:
-            raise IntegrityError("File backup bi cat cut (thieu doan cuoi)")
+            raise IntegrityError("File sao lưu bị cắt cụt (thiếu đoạn cuối)")
 
     def _read_exact(self, n):
         parts, got = [], 0
@@ -119,13 +119,13 @@ class _DecryptV2(io.RawIOBase):
         nxt = self._read_exact(SEG_SIZE + TAG)
         last = not nxt
         if not last and len(cur) != SEG_SIZE + TAG:
-            raise IntegrityError("Cau truc doan khong hop le")
+            raise IntegrityError("File sao lưu hỏng: cấu trúc đoạn không hợp lệ")
         nonce = self._prefix + struct.pack(">I", self._counter)
         try:
             plain = self._aead.decrypt(nonce, cur, self._header + (b"\x01" if last else b"\x00"))
         except InvalidTag:
-            raise IntegrityError(f"Doan {self._counter} khong xac thuc duoc "
-                                 f"(file bi sua/hong, bi cat hoac sai khoa)") from None
+            raise IntegrityError(f"Đoạn {self._counter} không xác thực được "
+                                 f"(file bị sửa, bị cắt, hỏng hoặc sai khoá)") from None
         self._counter += 1
         self._pending = nxt
         self._done = last
@@ -150,7 +150,7 @@ class _DecryptV1(io.RawIOBase):
         self._src = src
         size_raw, iv = src.read(8), src.read(16)
         if len(size_raw) != 8 or len(iv) != 16:
-            raise IntegrityError("Header BKUP khong day du")
+            raise IntegrityError("File sao lưu hỏng: phần đầu BKUP không đầy đủ")
         self._left = struct.unpack("<Q", size_raw)[0]
         self._dec = Cipher(algorithms.AES(_key_v1(key_str)), modes.CBC(iv)).decryptor()
         self._out = b""
@@ -186,10 +186,10 @@ def open_decrypt_stream(src, key_str):
         rest = src.read(HEADER_LEN - 4)
         header = magic + rest
         if len(header) != HEADER_LEN or header[4] != 1 or header[5] != SEG_EXP:
-            raise IntegrityError("Header BKP2 khong hop le / phien ban khong ho tro")
+            raise IntegrityError("File sao lưu hỏng, hoặc do phiên bản mới hơn tạo ra (phần đầu BKP2)")
         raw = _DecryptV2(src, key_str, header)
     elif magic == MAGIC_V1:
         raw = _DecryptV1(src, key_str)
     else:
-        raise IntegrityError("Khong phai file backup (.bkup) hop le")
+        raise IntegrityError("Không phải file sao lưu .bkup hợp lệ")
     return io.BufferedReader(raw, buffer_size=SEG_SIZE)

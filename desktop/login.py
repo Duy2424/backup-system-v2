@@ -134,7 +134,7 @@ class LoginDialog(QDialog):
             ed.textChanged.connect(self.err.hide)  # da sua lai thi loi cu khong con dung nua
         self._ping_timer = QTimer(self, singleShot=True, interval=600, timeout=self._ping)
         self.server.currentTextChanged.connect(lambda _t: self._ping_timer.start())
-        QTimer.singleShot(0, self._ping)
+        QTimer.singleShot(0, self, self._ping)
         (self.pw if self.server.currentText() and self.user.text() else self.server).setFocus()
 
     def _pick_ca(self):

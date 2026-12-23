@@ -50,7 +50,7 @@ class CloudPage(Page):
 
         cols = QHBoxLayout()
         cols.setSpacing(14)
-        conn = Card("Kết nối S3", subtitle="AWS S3, Backblaze B2, Wasabi, Cloudflare R2 hoặc MinIO tự dựng (qua Tailscale).")
+        conn = Card("Kết nối S3", subtitle="AWS S3, Backblaze B2, Wasabi hoặc MinIO tự dựng (qua Tailscale).")
         f = QFormLayout()
         f.setVerticalSpacing(9)
         self.endpoint = QLineEdit()
@@ -244,16 +244,21 @@ class CloudPage(Page):
             lines = [("✓ " if r.get("ok") else "") + (r.get("message") or "")]
             ol = r.get("object_lock") or {}
             if ol.get("enabled"):
-                lines.append(f"Object Lock: BẬT · mặc định {ol.get('default_mode') or '–'} {ol.get('default_days') or ''}")
+                years = ol.get("default_years")  # bucket khoa theo ngay hoac theo nam, chi mot trong hai
+                lines.append("Object Lock: BẬT · " + (
+                    f"mặc định {ol['default_mode']} {years or ol.get('default_days')} {'năm' if years else 'ngày'}"
+                    if ol.get("default_mode") else "bucket không đặt khoá mặc định"))
             lines += [f"⚠ {w}" for w in r.get("warnings") or []]
             self.test_out.setText("\n".join(lines))
         self.act(lambda: self.api.post("/api/ui/cloud/test", self._form(), timeout=40), ok, button=self.b_test,
                  busy_text="Đang thử…", on_err=lambda e: self.test_out.setText(f"✗ {e}"))
 
     def create_bucket(self):
+        lock = (f"Khoá mặc định: {self.mode.currentData()} {self.days.value()} ngày" if self.mode.currentData() != "NONE"
+                else "Không đặt khoá mặc định, vì đang chọn chế độ NONE")
         if not confirm(self, "Tạo bucket", f"Tạo bucket “{self.bucket.text().strip()}” có bật Object Lock?",
                        ["Lưu cấu hình hiện tại trước khi tạo", "Object Lock chỉ bật được lúc tạo bucket, không tắt được",
-                        f"Khoá mặc định: {self.mode.currentData()} {self.days.value()} ngày"], "Tạo bucket"):
+                        lock], "Tạo bucket"):
             return
 
         def go():

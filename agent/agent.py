@@ -18,9 +18,11 @@ import requests  # noqa: E402
 
 from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
-from shared.text import os_name, vn_bytes, vn_int, vn_num  # noqa: E402
+from shared.startup import hold_alone  # noqa: E402
+from shared.text import file_error, os_name, os_reason, server_said, vn_bytes, vn_int, vn_secs  # noqa: E402
 from agent import backup_logic, copy_guard, file_copy, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
+from agent.identity import offline_reason  # noqa: E402
 
 log = logging.getLogger("agent")
 
@@ -144,7 +146,7 @@ class ServerApi:
             except (requests.ConnectionError, requests.Timeout) as e:
                 if i >= len(waits):
                     raise
-                log.warning("Server chưa nhận (%s) - gửi lại sau %d giây", type(e).__name__, waits[i])
+                log.warning("Server chưa nhận (%s), gửi lại sau %d giây", offline_reason(e, self.url), waits[i])
                 self.s.close()
                 time.sleep(waits[i])
 
@@ -164,7 +166,7 @@ class ServerApi:
                 self.s.close()
             return d
         except requests.RequestException as e:
-            log.warning("Không gửi được tiến độ job #%s: %s", job_id, e)
+            log.warning("Không gửi được tiến độ job #%s: %s", job_id, offline_reason(e, self.url))
             return {}
 
     def backup_done(self, job_id, payload):
@@ -174,11 +176,7 @@ class ServerApi:
         """Gui ket qua cua job len server (net_profile, router_info, router_done...)."""
         r = self._post(f"{self.url}/api/jobs/{job_id}/{action}", payload, timeout, retry=retry)
         if not r.ok:
-            try:
-                msg = r.json().get("message") or r.text
-            except ValueError:
-                msg = r.text
-            raise RuntimeError(f"Server từ chối ({r.status_code}): {msg[:300]}")
+            raise RuntimeError(f"Server từ chối ({r.status_code}): {server_said(r)}")
         return r.json()
 
 
@@ -226,21 +224,43 @@ def reset_v2():
 
 def _sources_text(failed):
     """Doi [{path, error}] cua cac nguon khong sao luu duoc thanh chu de bao cho nguoi dung."""
-    more = f" và {len(failed) - 3} nguồn khác" if len(failed) > 3 else ""
+    more = f" và {len(failed) - 3} mục khác" if len(failed) > 3 else ""
     return "; ".join(f"{f['path']} ({f['error']})" for f in failed[:3]) + more
 
 
-def _left_out(r):
+MAX_LISTED = 200  # muc trong moi danh sach cua ket qua chi tiet, server chi giu 64 KB
+
+
+def _list_all(job, title, items):
+    """Thong bao cua job chi du cho vai muc. Danh sach day du gui kem luc bao xong, app hien o o Ket qua chi tiet."""
+    if items:
+        lines = [f"{x['path']}: {x['error']}" if isinstance(x, dict) else x for x in items[:MAX_LISTED]]
+        if len(items) > MAX_LISTED:
+            lines.append(f"… và {vn_int(len(items) - MAX_LISTED)} mục nữa")
+        job.setdefault("_result", []).append("\n".join([f"{title} ({vn_int(len(items))}):", *lines]))
+
+
+def _left_out(job, r):
     """Nhung gi ban sao luu nay khong co: file khong doc duoc, kho v2, nguon da chon nhung khong con. r la ket qua cua
     V2Engine.backup hoac perform_backup."""
+    _list_all(job, "Không có trong bản này", r["missing"])
     n = r["stats"].get("skipped")
     text = f", bỏ qua {vn_int(n)} file không đọc được" if n else ""
     if r["kho_skipped"]:
         text += f". Không sao lưu kho v2: {', '.join(r['kho_skipped'])}"
     if r["missing"]:
-        gone = [{"path": p, "error": "không tồn tại"} for p in r["missing"]]
-        text += f". KHÔNG có trong bản này: {_sources_text(gone)}"
+        text += f". KHÔNG có trong bản này: {_sources_text(r['missing'])}"
     return text
+
+
+def _extras(result):
+    """SQL Server va Registry chi co trong ban .bkup chon toan bo."""
+    s, parts = result["snapshot_summary"], []
+    if s["databases"]:
+        parts.append(f"{vn_int(len(s['databases']))} CSDL SQL Server")
+    if s["registry"]:
+        parts.append("Registry")
+    return f", kèm {' và '.join(parts)}" if parts else ""
 
 
 def _legacy_backup(api, job, rep):
@@ -253,20 +273,22 @@ def _legacy_backup(api, job, rep):
                                          force=params.get("force") is True)
         except AnomalyDetected as e:
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không gửi gì lên kho: {'; '.join(e.report['reasons'])}") from None
+        _list_all(job, "File không đọc được", payload.pop("unreadable"))
         api.backup_done(job["id"], payload)
         s = payload["stats"]
         return (f"Sao lưu v2 xong: {vn_int(s['files'])} file, mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
-                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây" + _left_out(payload))
+                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_secs(s['seconds'])}" + _left_out(job, payload))
     result = backup_logic.perform_backup(user, paths=params.get("paths"),
                                          components=params.get("components"), progress_cb=rep)
+    _list_all(job, "File không đọc được", result["unreadable"])
     api.backup_done(job["id"], {
         "filename": result["filename"], "size": result["size"], "sha256": result["sha256"],
         "snapshot_summary": result["snapshot_summary"], "stats": result["stats"],
         "paths": params.get("paths") or config.DEFAULT_BACKUP_PATHS, "components": result["components"],
     })
     s = result["stats"]
-    return (f"Sao lưu xong: {vn_int(s['files'])} file, gửi {vn_bytes(s['bytes_uploaded'])}, "
-            f"{vn_num(s['seconds'])} giây" + _left_out(result))
+    return (f"Sao lưu xong: {vn_int(s['files'])} file{_extras(result)}, gửi {vn_bytes(s['bytes_uploaded'])}, "
+            f"{vn_secs(s['seconds'])}" + _left_out(job, result))
 
 
 def _scaled(rep, start, end):
@@ -279,7 +301,7 @@ def handle_backup(api, job):
     Thanh phan "files" duoc chep nguyen ra noi nguoi dung chon, thay ban cu hoac luu thanh ban moi. Cau hinh mang va he
     thong thi van vao .bkup hoac kho v2.
     """
-    user, params = job["_user"], job.get("params") or {}
+    params = job.get("params") or {}
     rep = Reporter(api, job["id"])
     comps = list(params.get("components") or config.BACKUP_COMPONENTS)
     if "files" in comps and not params.get("dest"):
@@ -306,7 +328,9 @@ def handle_backup(api, job):
             copy_guard.remember_targets(r["items"])
         except OSError as e:
             log.warning("Không lưu được mốc cổng chặn: %s", e)
-        api.backup_done(job["id"], {"engine": "copy", "copy": r, "components": ["files"],
+        _list_all(job, "File không đọc được", r["skipped"])
+        _list_all(job, "Không có trong bản sao này", r["failed"])
+        api.backup_done(job["id"], {"engine": "copy", "copy": {**r, "skipped": r["skipped"][:500]}, "components": ["files"],
                                     "stats": {"seconds": round(secs, 2), "files": r["files"], "bytes_source": r["bytes"],
                                               "skipped": len(r["skipped"])}})
         replaced, n_skip = sum(1 for it in r["items"] if it["replaced"]), max(0, len(r["skipped"]) - len(r["failed"]))
@@ -314,30 +338,39 @@ def handle_backup(api, job):
                     + (f", thay thế {replaced} bản cũ" if replaced else "")
                     + (f", bỏ qua {vn_int(n_skip)} file không đọc được" if n_skip else "")
                     + (f". KHÔNG có trong bản sao này: {_sources_text(r['failed'])}" if r["failed"] else ""))
-    if not sys_comps:
-        return "Sao lưu xong: " + msgs[0]
-    rep_sys = _scaled(rep, 60, 100) if "files" in comps else rep
+    if sys_comps:
+        try:
+            msgs.append(_backup_system(api, job, sys_comps, full, _scaled(rep, 60, 100) if msgs else rep))
+        except Exception as e:
+            if not msgs or isinstance(e, JobCancelled):
+                raise
+            raise RuntimeError(f"{msgs[0]}. Riêng cấu hình hệ thống CHƯA sao lưu được: {e}") from e
+    return "Sao lưu xong: " + "; ".join(msgs)
+
+
+def _backup_system(api, job, sys_comps, full, rep):
+    """Phan cau hinh he thong cua mot job co noi luu file rieng. Tra ve dong ket qua."""
+    user, params = job["_user"], job.get("params") or {}
     if config.ENGINE == "v2":
         from core.anomaly import AnomalyDetected
         try:
-            payload = v2_engine().backup(None, sys_comps, progress_cb=rep_sys, force=params.get("force") is True)
+            payload = v2_engine().backup(None, sys_comps, progress_cb=rep, force=params.get("force") is True)
         except AnomalyDetected as e:
             raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không gửi gì lên kho: {'; '.join(e.report['reasons'])}") from None
         api.backup_done(job["id"], payload)
         s = payload["stats"]
-        msgs.append(f"cấu hình hệ thống lên kho v2 (mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
-                    f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây)")
-        return "Sao lưu xong: " + "; ".join(msgs)
-    result = backup_logic.perform_backup(user, components=sys_comps, progress_cb=rep_sys, full=full)
+        return (f"cấu hình hệ thống lên kho v2 (mẩu mới {vn_int(s['chunks_new'])}/{vn_int(s['chunks'])}, "
+                f"gửi {vn_bytes(s['bytes_uploaded'])}, {vn_secs(s['seconds'])})")
+    result = backup_logic.perform_backup(user, components=sys_comps, progress_cb=rep, full=full)
     api.backup_done(job["id"], {
         "filename": result["filename"], "size": result["size"], "sha256": result["sha256"],
         "snapshot_summary": result["snapshot_summary"], "stats": result["stats"],
         "paths": [], "components": result["components"],
     })
     s = result["stats"]
-    msgs.append(f"cấu hình hệ thống ({len(sys_comps)} thành phần{', kèm SQL + Registry' if full else ''}) "
-                f"vào {result['filename']}, gửi {vn_bytes(s['bytes_uploaded'])}, {vn_num(s['seconds'])} giây")
-    return "Sao lưu xong: " + "; ".join(msgs)
+    return (f"cấu hình hệ thống ({len(sys_comps)} thành phần{_extras(result)}) "
+            f"vào {result['filename']}, gửi {vn_bytes(s['bytes_uploaded'])}, {vn_secs(s['seconds'])}"
+            + _left_out(job, result))
 
 
 def handle_restore(api, job):
@@ -349,9 +382,10 @@ def handle_restore(api, job):
     if params.get("include") and not is_v2_name(params["filename"]):
         raise ValueError("Chỉ tải từng file được với bản sao lưu kho v2")
     if params["filename"].startswith("copy_"):
-        return _restore_copy(params, rep)
+        return _restore_copy(job, rep)
     if is_v2_name(params["filename"]):
         r = v2_engine().restore(params["filename"], params, progress_cb=rep)
+        _list_changes(job, r)
         _raise_file_errors(r, r.get("files", r.get("to_add_or_overwrite", 0)))
         if r.get("selected"):
             if r["dry_run"]:
@@ -372,14 +406,27 @@ def handle_restore(api, job):
         user, params["filename"], progress_cb=progress, dry_run=bool(params.get("dry_run")),
         delete_extra=bool(params.get("delete_extra")), target_dir=params.get("target_dir") or None,
         restore_system=params.get("restore_system", True))
+    _list_changes(job, res)
     s = res["compare_result"]["summary"]
     _raise_file_errors(res, max(0, s["to_add"] + s["to_overwrite"]
                                 - (0 if params.get("target_dir") else res.get("errors_count", 0))))
-    head = "Chạy thử" if res["dry_run"] else "Khôi phục xong"
-    msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
-           f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, "
-           f"giữ nguyên {s['unchanged']}")
-    return _restore_done(msg, res)
+    return _restore_done(_restore_counts(s, params), res)
+
+
+def _restore_counts(s, params):
+    """Dong ket qua chung cho ban .bkup va ban chep file."""
+    head = "Chạy thử" if params.get("dry_run") else "Khôi phục xong"
+    return (f"{head}: thêm {vn_int(s['to_add'])}, ghi đè {vn_int(s['to_overwrite'])}, "
+            f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {vn_int(s['to_delete'])}, "
+            f"giữ nguyên {vn_int(s['unchanged'])}")
+
+
+def _list_changes(job, r):
+    """Danh sach day du cua mot lan khoi phuc hoac chay thu, xem _list_all."""
+    for title, key in (("Cấu hình hệ thống sẽ đổi", "system_diffs"), ("Cấu hình hệ thống còn khác bản sao lưu", "system_left"),
+                       ("File lỗi", "errors"), ("File thừa không xoá được", "delete_errors"),
+                       ("Sẽ xoá", "delete_paths"), ("Sẽ ghi", "write_paths")):
+        _list_all(job, title, r.get(key))
 
 
 def _raise_file_errors(r, done):
@@ -415,6 +462,9 @@ def _restore_notes(r):
         notes += f"; cấu hình hệ thống còn {len(r['system_left'])} mục khác bản sao lưu: {_first(r['system_left'])}"
     elif r.get("system_applied"):
         notes += "; đã áp cấu hình hệ thống"
+    if r.get("databases"):
+        notes += (f"; {vn_int(r['databases'])} CSDL SQL Server {'sẽ ' if r['dry_run'] else ''}nằm trong "
+                  f"{os.path.join(r['target'], '_sql')}")
     if r.get("delete_errors"):
         notes += f"; {vn_int(len(r['delete_errors']))} file thừa không xoá được (đang mở?)"
     if r.get("kept_unreadable"):
@@ -426,20 +476,20 @@ def _restore_notes(r):
     return notes
 
 
-def _restore_copy(params, rep):
+def _restore_copy(job, rep):
     """Ban sao luu kieu chep file: chep nguoc tu noi luu ve vi tri goc hoac thu muc khac."""
+    params = job.get("params") or {}
     items = params.get("copy_items") or []
     if not items:
         raise ValueError("Bản sao lưu không có danh sách mục đã chép")
     s = file_copy.restore_copies(items, target_dir=params.get("target_dir") or None,
                                  delete_extra=bool(params.get("delete_extra")), dry_run=bool(params.get("dry_run")),
                                  progress_cb=rep)
+    _list_changes(job, s)
     if len(s["missing"]) == len(items):
         raise FileNotFoundError("Không còn bản sao nào ở nơi lưu: " + ", ".join(s["missing"][:3]))
     _raise_file_errors(s, max(0, s["to_add"] + s["to_overwrite"] - s.get("errors_count", 0)))
-    head = "Chạy thử" if params.get("dry_run") else "Khôi phục xong"
-    msg = (f"{head}: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
-           f"{'xoá' if params.get('delete_extra') else 'thừa (giữ lại)'} {s['to_delete']}, giữ nguyên {s['unchanged']}")
+    msg = _restore_counts(s, params)
     if s["missing"]:
         msg += f"; không tìm thấy bản sao: {', '.join(s['missing'][:3])}"
     return msg + _restore_notes(s)
@@ -471,19 +521,23 @@ def handle_net_apply(api, job):
     state = job.get("_profile") or {}
     only = params.get("components") or state.get("components") or None
     rep(10, "Đang đọc cấu hình hiện tại để so sánh…", force=True)
-    current = system_state.capture_system_state(only, firewall_rule_limit=None)  # lay het rule de khong xoa nham
+    current = system_state.capture_system_state(only)
     steps, warnings = netplan.build_plan(state, current, params.get("map") or {}, only)
     plan_text = netplan.render(steps, warnings)
     name = params.get("profile_name") or "?"
+    note = f"; {len(warnings)} cảnh báo: {_first(warnings)}" if warnings else ""
     if params.get("dry_run"):
         api.update(job["id"], result=plan_text)
-        return (f"Chạy thử profile '{name}': {len(steps)} bước sẽ áp"
-                + (f", {len(warnings)} cảnh báo" if warnings else "") + " - xem chi tiết kế hoạch")
+        return f"Chạy thử profile '{name}': {len(steps)} bước sẽ áp, xem chi tiết kế hoạch{note}"
     if not steps:
         api.update(job["id"], result=plan_text)
-        return f"Profile '{name}': máy đã đúng như profile, không cần thay đổi"
+        cards = netplan.match_adapters(state.get("adapters", []), current.get("adapters", []), params.get("map"))
+        if warnings and not any(new for _, new, _ in cards):
+            raise RuntimeError(f"Chưa áp được gì từ profile '{name}': {_first(warnings)}")
+        return f"Profile '{name}': " + (f"các phần ghép được đã đúng như profile{note}" if warnings
+                                        else "máy đã đúng như profile, không cần thay đổi")
     logs = []
-    head = f"Đã áp profile '{name}': {len(steps)} bước" + (f", {len(warnings)} cảnh báo" if warnings else "")
+    head = f"Đã áp profile '{name}': {len(steps)} bước{note}"
     early = any(st.kind == "adapter" for st in steps)
     if early:
         # Doi IP co the cat ket noi toi server nen bao xong truoc, nhu khi khoi phuc.
@@ -492,7 +546,7 @@ def handle_net_apply(api, job):
         rep(50, f"Đang áp {len(steps)} bước…", force=True)
     netplan.apply(steps, log=logs.append)
     # Netsh bi tu choi thi khong nem loi: doc lai may, buoc nao con trong ke hoach la chua ap duoc
-    current = system_state.capture_system_state(only, firewall_rule_limit=None)
+    current = system_state.capture_system_state(only)
     left = [st.title for st in netplan.build_plan(state, current, params.get("map") or {}, only)[0]]
     logs += [f"CHƯA ÁP ĐƯỢC: {title}" for title in left]
     final = plan_text + "\n\n--- Kết quả ---\n" + "\n".join(logs)
@@ -532,10 +586,11 @@ def handle_router_backup(api, job):
     rep(90, "Đang gửi bản sao lưu router về kho…", force=True)
     api.post(job["id"], "router_done", res, timeout=300)
     info = res["info"]
-    nbin = len(res["binary_b64"]) * 3 // 4
+    nbin, missing = len(res["binary_b64"]) * 3 // 4, mikrotik.missing_menus(res["rsc"])
     return (f"Sao lưu router '{info['identity']}' (RouterOS {info['version']}) xong: "
             f"cấu hình {vn_int(res['rsc'].count(chr(10)))} dòng"
-            + (f" + file .backup {vn_bytes(nbin)}" if nbin else ""))
+            + (f" + file .backup {vn_bytes(nbin)}" if nbin else "")
+            + (f"; router xuất không kịp nên bản .rsc thiếu {_first(missing)}" if missing else ""))
 
 
 def handle_router_restore(api, job):
@@ -548,16 +603,19 @@ def handle_router_restore(api, job):
     with mikrotik.MikroTik(**conn) as r:
         if params.get("mode") == "binary":
             rep(40, "Đang tải file .backup lên router và nạp (router sẽ khởi động lại)…", force=True)
-            out = r.load_backup(base64.b64decode(payload.get("binary_b64") or ""))
+            ok, out = r.load_backup(base64.b64decode(payload.get("binary_b64") or ""))
         else:
             rep(40, "Đang tải script .rsc lên router và chạy /import…", force=True)
-            out = r.import_rsc(payload.get("rsc") or "")
+            ok, out = r.import_rsc(payload.get("rsc") or "")
     api.update(job["id"], result=out[-60000:])
-    low = out.lower()
-    if params.get("mode") != "binary" and ("failure" in low or "error" in low) and "successfully" not in low:
-        raise RuntimeError("Router báo lỗi khi nhập script: " + out.strip().splitlines()[-1][:300])
+    why = mikrotik.last_line(out)
     if params.get("mode") == "binary":
+        if not ok:
+            raise RuntimeError(f"Router không nạp bản .backup: {why}")
         return "Đã nạp bản .backup - router đang khởi động lại, chờ 1-2 phút rồi bấm Kiểm tra kết nối"
+    if not ok:
+        raise RuntimeError(f"Router dừng nhập script: {why}. Những dòng trước chỗ lỗi đã được áp"
+                           + (". Muốn đưa cả cấu hình về như cũ thì nạp file .backup" if "already" in why else ""))
     return "Đã nhập script .rsc vào router (gộp với cấu hình hiện có) - xem kết quả chi tiết"
 
 
@@ -575,7 +633,7 @@ def handle_verify(api, job):
     rep(5, "Đang khôi phục thử vài file ngẫu nhiên từ snapshot mới nhất…", force=True)
     r = eng.verify(sample=int(params.get("sample") or 20))
     msg = (f"Khôi phục thử snapshot {r['snapshot'][:12]} ({str(r['snapshot_time'])[:16]}): "
-           f"{vn_int(r['ok'])}/{vn_int(r['checked'])} file khớp SHA-256, {vn_bytes(r['bytes'])}, {vn_num(r['seconds'])} giây")
+           f"{vn_int(r['ok'])}/{vn_int(r['checked'])} file khớp SHA-256, {vn_bytes(r['bytes'])}, {vn_secs(r['seconds'])}")
     if r["result"] != "OK":
         raise RuntimeError(msg + "; LỖI: " + "; ".join(f"{f['path']}: {f['error']}" for f in r["failed"][:3]))
     return msg
@@ -588,7 +646,8 @@ def handle_check(api, job):
     full = bool(params.get("full"))
     rep(5, "Đang kiểm tra toàn vẹn kho " + ("(đầy đủ: giải mã từng mẩu)…" if full else "(nhanh: SHA-256 + cấu trúc)…"), force=True)
     r = eng.check(full=full, progress=lambda n, t, m: rep(5 + int(90 * n / t) if t else 50, m))
-    msg = f"Kiểm tra kho {'đầy đủ' if full else 'nhanh'}: {r['packs']} pack, {vn_int(r['chunks'])} mẩu, {r['snapshots']} snapshot"
+    msg = (f"Kiểm tra kho {'đầy đủ' if full else 'nhanh'}: {vn_int(r['packs'])} pack, {vn_int(r['chunks'])} mẩu, "
+           f"{vn_int(r['snapshots'])} snapshot")
     if r["errors"]:
         raise RuntimeError(f"KHO CÓ LỖI ({len(r['errors'])}): " + "; ".join(r["errors"][:3]))
     return msg + " - toàn vẹn"
@@ -606,11 +665,18 @@ def _error_text(e):
         return "server không trả lời kịp khi gửi / nhận dữ liệu"
     if isinstance(e, requests.ConnectionError):
         return "mất kết nối tới server giữa chừng"
-    return str(e) or type(e).__name__
+    if isinstance(e, OSError) and e.filename:
+        return file_error(e, e.filename)
+    return os_reason(e) or type(e).__name__
 
 
 def run_job(api, job):
     jid, jtype = job["id"], job.get("job_type")
+
+    def finish(status, message, **kw):
+        if job.get("_result"):
+            kw["result"] = "\n\n".join(job["_result"])
+        api.update(jid, status=status, message=message, completed=True, **kw)
     log.info("Nhận job #%s (%s)", jid, jtype)
     if isinstance(job.get("_user"), dict):
         job["_user"]["_auth_headers"] = api.auth_headers()  # gui va tai file .bkup bang khoa cua may
@@ -622,14 +688,14 @@ def run_job(api, job):
         # lai.
         Reporter(api, jid)(0, "Máy đã nhận việc", force=True)
         msg = handler(api, job)
-        api.update(jid, status="completed", progress=100, message=msg, completed=True)
+        finish("completed", msg, progress=100)
         log.info("Job #%s xong: %s", jid, msg)
     except JobCancelled:
         api.update(jid, status="cancelled", message="Đã huỷ theo yêu cầu", completed=True)
         log.info("Job #%s đã huỷ", jid)
     except Exception as e:  # noqa: BLE001 - loi gi cung bao ve server
         log.error("Job #%s lỗi: %s\n%s", jid, e, traceback.format_exc())
-        api.update(jid, status="failed", message=f"Lỗi: {_error_text(e)}", completed=True)
+        finish("failed", f"Lỗi: {_error_text(e)}")
 
 
 ENROLL_RECHECK = 60      # giay; chua co ma dang ky dung duoc thi doc lai agent_config.txt theo nhip nay
@@ -753,7 +819,7 @@ def main_loop():
             time.sleep(e.retry_after)
             continue
         except requests.RequestException as e:
-            log.warning("Mất kết nối server: %s", e)
+            log.warning("Mất kết nối server: %s", offline_reason(e, config.SERVER_URL))
             backoff = min(backoff * 2, 60)
         except Exception:  # noqa: BLE001 - tra loi la (proxy tra HTML, JSON hong...) khong duoc lam chet agent
             log.exception("Lỗi không mong đợi khi hỏi việc - thử lại sau %s giây", backoff)
@@ -761,10 +827,27 @@ def main_loop():
         time.sleep(backoff)
 
 
+def _clean_temp():
+    """Lan chay truoc bi tat ngang thi thu muc tam con du lieu da giai ma, SQL va Registry da xuat ra. Luc khoi dong
+    chua co viec nao dang chay nen xoa het duoc."""
+    for d in (config.BACKUP_TEMP_DIR, config.RESTORE_TEMP_DIR):
+        for name in os.listdir(d):
+            log.info("Dọn dữ liệu tạm của lần chạy bị ngắt: %s", name)
+            file_copy.discard(os.path.join(d, name))
+
+
 def main():
-    config.ensure_dirs()
     setup_logging("agent", config.LOGS_DIR)
+    config.ensure_dirs()
     log.info("BACKUP AGENT %s - máy %s", config.VERSION, platform.node())
+    alone = hold_alone(os.path.join(config.WORK_DIR, "agent.lock"))
+    if not alone:  # chay tiep se don thu muc tam va lam server giao lai viec ma agent kia dang lam do
+        log.error("Agent ở thư mục này đang chạy rồi (tác vụ cài sẵn hoặc cửa sổ khác) nên không chạy thêm")
+        sys.exit(2)
+    if config.SERVER_CA not in ("", "0") and not os.path.isfile(config.SERVER_CA):
+        log.error("Không thấy file CA %s. Sửa dòng SERVER_CA trong %s", config.SERVER_CA, config.AGENT_CONFIG_FILE)
+        sys.exit(2)
+    _clean_temp()
     try:
         main_loop()
     except KeyboardInterrupt:

@@ -181,7 +181,6 @@ class SchedulesPage(Page):
         c.add(self.table, 1)
         self.empty = EmptyState("calendar", "Chưa có lịch nào", "Lịch giúp sao lưu đều đặn mà không cần nhớ bấm.",
                                 button("Tạo lịch", "plus", "primary", on_click=self.create))
-        self.empty.hide()
         c.add(self.empty)
         self.lay.addWidget(c, 1)
         bar = QHBoxLayout()
@@ -243,7 +242,7 @@ class SchedulesPage(Page):
         s = self._current()
         if s:
             self.act(lambda: self.api.post(f"/api/ui/schedules/{s['id']}/run"),
-                     lambda d: self.ctx.navigate("jobs", select=d["job"]["id"]), button=self.b_run,
+                     lambda d: self.show_job(d["job"]), button=self.b_run,
                      ok_msg=lambda d: f"Đã tạo tác vụ #{d['job']['id']} từ lịch “{s['name']}”")
 
     def toggle(self):

@@ -27,7 +27,7 @@ def parse_rate(v):
         return float(v) if v > 0 else None
     m = re.fullmatch(r"\s*([0-9.]+)\s*([A-Za-z]*)\s*(/s)?\s*", str(v))
     if not m or m.group(2).upper() not in _UNITS:
-        raise ValueError(f"Toc do khong hop le: {v!r} (vd 2MB/s)")
+        raise ValueError(f"Tốc độ không hợp lệ: {v!r} (vd 2MB/s)")
     r = float(m.group(1)) * _UNITS[m.group(2).upper()]
     return r if r > 0 else None
 
@@ -36,7 +36,7 @@ def _hm(s):
     h, m = str(s).split(":")
     h, m = int(h), int(m)
     if not (0 <= h <= 24 and 0 <= m < 60):
-        raise ValueError(f"Gio khong hop le: {s}")
+        raise ValueError(f"Giờ không hợp lệ: {s}")
     return h * 60 + m
 
 
@@ -47,7 +47,7 @@ class Schedule:
         for r in rules:
             days = {int(d) for d in r["thu"]}
             if not days <= set(range(2, 9)):
-                raise ValueError("thu phai trong 2..8 (8 = Chu Nhat)")
+                raise ValueError("'thu' phải từ 2 đến 8 (8 là Chủ Nhật)")
             self.rules.append((days, _hm(r["tu"]), _hm(r["den"]), parse_rate(r.get("toc_do"))))
 
     @classmethod

@@ -69,8 +69,10 @@ if ($TargetDatabase -ne $Database) {
         $move = ", MOVE N'<ten logic data>' TO N'<thu muc data>\${TargetDatabase}.mdf', MOVE N'<ten logic log>' TO N'<thu muc data>\${TargetDatabase}_log.ldf'"
     } else {
         $q = "SET NOCOUNT ON; SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(400))"
-        $dataDir = ((& sqlcmd -S $Instance -E -b -h -1 -W -Q $q) | Where-Object { $_ } | Select-Object -First 1).TrimEnd('\')
-        $fl = & sqlcmd -S $Instance -E -b -h -1 -W -s '|' -Q "SET NOCOUNT ON; RESTORE FILELISTONLY FROM DISK = N'$($full.Path)'"
+        $dataDir = & sqlcmd -S $Instance -E -C -b -h -1 -W -Q $q
+        if ($LASTEXITCODE -ne 0) { Write-Host "LOI: khong ket noi duoc SQL Server $Instance"; exit 1 }
+        $dataDir = ($dataDir | Where-Object { $_ } | Select-Object -First 1).TrimEnd('\')
+        $fl = & sqlcmd -S $Instance -E -C -b -h -1 -W -s '|' -Q "SET NOCOUNT ON; RESTORE FILELISTONLY FROM DISK = N'$($full.Path)'"
         $i = 0
         foreach ($row in $fl) {
             $c = $row -split '\|'
@@ -91,7 +93,7 @@ if ($PrintOnly) { $sql | ForEach-Object { Write-Host "SQL $_" }; exit 0 }
 
 $tmp = Join-Path $env:TEMP ("restore_pitr_{0}.sql" -f (Get-Date -Format 'yyyyMMddHHmmss'))
 Set-Content -LiteralPath $tmp -Value $sql -Encoding Unicode
-& sqlcmd -S $Instance -E -b -i $tmp
+& sqlcmd -S $Instance -E -C -b -i $tmp
 $rc = $LASTEXITCODE
 Remove-Item -LiteralPath $tmp
 if ($rc -ne 0) { Write-Host "LOI: khoi phuc that bai (ma $rc)"; exit 1 }

@@ -1,4 +1,5 @@
 """Thao tac file dung chung cho cac cach sao luu va khoi phuc: ten tam, thay file, thuoc tinh Windows, file JSON nho."""
+import contextlib
 import json
 import logging
 import os
@@ -55,6 +56,23 @@ def retry_locked(fn, src, dst, waits=(0.1, 0.3)):
         except PermissionError:
             time.sleep(w)
     return fn(src, dst)
+
+
+@contextlib.contextmanager
+def replacing(dest):
+    """Mo file de ghi noi dung moi cho `dest`. Ghi ra ten tam, xong xuoi moi thay file dich. Loi hay bi tat ngang giua
+    chung thi file dich van la ban cu, khong co file cut nao mang ten that."""
+    tmp = temp_name(dest)
+    try:
+        make_writable(tmp)  # con sot tu lan bi ngat
+        with open(long_path(tmp), "wb") as out:
+            yield out
+        make_writable(dest)
+        retry_locked(os.replace, long_path(tmp), long_path(dest))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(long_path(tmp))
+        raise
 
 
 def copy_file(src, dst, on_bytes=None, atomic=False):

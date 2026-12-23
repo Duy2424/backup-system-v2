@@ -199,7 +199,8 @@ class ControlChannel(threading.Thread):
                 if pressured:
                     s.close()
                     self._halt.wait(PRESSURE_POLL + random.random())
-            except (requests.RequestException, ValueError) as e:
-                log.debug("Kênh điều khiển: %s", e)
+            except Exception as e:  # noqa: BLE001 - kenh nay chet thi app khong hoi duoc may dang ban viec
+                offline = isinstance(e, (requests.RequestException, ValueError))  # vong nhan viec da bao roi
+                log.log(logging.DEBUG if offline else logging.WARNING, "Kênh điều khiển: %s", e, exc_info=not offline)
                 self._halt.wait(backoff)
                 backoff = min(backoff * 2, 30)

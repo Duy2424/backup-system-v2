@@ -46,7 +46,7 @@ class Keys:
 
     def __init__(self, enc_key, id_key, repo_id, compress=True, zstd_level=ZSTD_LEVEL):
         if len(enc_key) != 32 or len(id_key) != 32:
-            raise ValueError("enc_key va id_key phai 32 byte")
+            raise ValueError("enc_key và id_key phải dài 32 byte")
         self.enc_key, self.id_key, self.repo_id = enc_key, id_key, repo_id
         self._aead = AESGCM(enc_key)
         self.compress = compress
@@ -67,7 +67,7 @@ class Keys:
         nonce = os.urandom(NONCE)
         return nonce + self._aead.encrypt(nonce, plaintext, aad)
 
-    def open(self, data, aad, what="du lieu"):
+    def open(self, data, aad, what="dữ liệu"):
         if len(data) < NONCE + TAG:
             raise IntegrityError(f"{what}: quá ngắn")
         try:

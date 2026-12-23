@@ -28,9 +28,9 @@ from core.crypto import Keys, key_id, make_key_file, open_key_file, sha256_hex
 from core.errors import Cancelled, IntegrityError, NotFound, RepoError, WrongPassword
 from core.repoconfig import parse_config
 from core.scanner import FileCache, make_matcher, scan
-from shared.fileops import epoch, iso_time, make_writable, retry_locked, set_attrs, temp_name, under_any
+from shared.fileops import epoch, iso_time, make_writable, replacing, set_attrs, under_any
 from shared.snapshot import KHO_FORMAT, long_path, path_key, root_names, strip_long
-from shared.text import fold, natural
+from shared.text import fold, natural, os_reason
 
 log = logging.getLogger("core")
 _WINDOWS = os.name == "nt"
@@ -153,6 +153,10 @@ class _Progress:
 
 # --- init / open
 
+def _gone(sid):
+    return NotFound(f"Kho không có snapshot {sid[:12]}. Có thể bản này đã bị dọn khỏi kho")
+
+
 def init_repo(backend, password, params=ChunkerParams(), pack_target=packer.DEFAULT_TARGET, scrypt=None,
               zstd_level=3):
     """Tao kho moi. Key file ghi truoc, config ghi sau cung: co config tuc la kho dung duoc."""
@@ -226,7 +230,10 @@ class Repository:
         return sid, len(data)
 
     def load_snapshot(self, sid):
-        data = self.backend.get_snapshot(sid)
+        try:
+            data = self.backend.get_snapshot(sid)
+        except NotFound:
+            raise _gone(sid) from None
         if sha256_hex(data) != sid:
             raise IntegrityError(f"snapshot {sid[:12]}: SHA-256 không khớp tên")
         if not data.startswith(SNAP_HEADER):
@@ -263,8 +270,10 @@ class Repository:
         if ref in (None, "", "latest"):
             return snaps[-1]["id"]
         hits = [s["id"] for s in snaps if s["id"].startswith(ref.lower())]
-        if len(hits) != 1:
-            raise NotFound(f"Không xác định được snapshot '{ref}' ({len(hits)} kết quả)")
+        if not hits:
+            raise _gone(ref)
+        if len(hits) > 1:
+            raise NotFound(f"Có {len(hits)} snapshot bắt đầu bằng '{ref}', hãy gõ thêm vài ký tự")
         return hits[0]
 
     def find_parent(self, host, sources, limit=50, hint=None):
@@ -308,7 +317,7 @@ class Repository:
         host, user = host or platform.node(), user or getpass.getuser()
         errors = []
         matcher = make_matcher(excludes)
-        entries = list(scan(sources, matcher, on_error=lambda p, e: errors.append({"path": p, "error": str(e)})))
+        entries = list(scan(sources, matcher, on_error=lambda p, e: errors.append({"path": p, "error": os_reason(e)})))
         khos = matcher.khos
         if khos:
             entries = [e for e in entries if e.path not in khos]
@@ -427,7 +436,7 @@ class Repository:
                             if len(batch) >= QUERY_BATCH or batch_bytes >= PENDING_BYTES:
                                 flush()
             except OSError as err:
-                errors.append({"path": e.abs, "error": str(err)})
+                errors.append({"path": e.abs, "error": os_reason(err)})
                 continue
             item = e.to_tree(ids)
             item["sha256"] = fh.hexdigest()  # khoi phuc se so lai theo hash nay
@@ -494,7 +503,8 @@ class Repository:
         in_place      khoi phuc ve vi tri cu (thu muc nguon ghi trong snapshot). File khong doi, tuc cung size va
                       mtime hoac cung SHA-256, thi bo qua.
         delete_extra  chi dung voi in_place: xoa file tren may ma snapshot khong co. Mac dinh tat.
-        dry_run       chi dem, khong ghi hay xoa gi.
+        dry_run       khong ghi hay xoa gi, chi dem. Voi in_place thi ket qua co them write_paths, delete_paths la cac
+                      file se ghi, se xoa.
         partial       chi tai index va cac mau can (Range), khong tai ca pack. Mac dinh bat khi co include.
 
         File khong ghi duoc (dang mo, het quyen) nam trong "errors" cua ket qua. Kho hong hay thieu mau thi van khoi
@@ -575,6 +585,8 @@ class Repository:
               "to_write": len(todo)}
         if len(todo) < len(changed):
             st["kept_own"] = len(changed) - len(todo)
+        if dry_run and in_place:
+            st["write_paths"] = [strip_long(dests[e["path"]]) for e in todo]
         ids = list(dict.fromkeys(h for e in todo for h in e["chunks"]))
         loc = {}
         for i in range(0, len(ids), LOCATE_BATCH):
@@ -595,7 +607,7 @@ class Repository:
                         os.makedirs(long_path(dests[e["path"]]), exist_ok=True)
                         st["dirs"] += 1
                     except OSError as ex:
-                        errors.append({"path": e["path"], "error": str(ex)})
+                        errors.append({"path": e["path"], "error": os_reason(ex)})
             for e in todo:
                 before = prog.done
                 try:
@@ -606,7 +618,7 @@ class Repository:
                     if ex.errno == errno.ENOSPC:
                         raise RepoError(f"Ổ đích đầy khi ghi {strip_long(dests[e['path']])} "
                                         f"(đã khôi phục {st['files']} file)") from None
-                    errors.append({"path": e["path"], "error": str(ex)})
+                    errors.append({"path": e["path"], "error": os_reason(ex)})
                     prog.add(e["size"] - (prog.done - before))
                 except (IntegrityError, NotFound) as ex:  # NotFound: pack vua mat khoi kho
                     damaged.append({"path": e["path"], "error": str(ex)})
@@ -667,12 +679,14 @@ class Repository:
                 if protected and under_any(cur.abs, protected):
                     st["kept_unreadable"] = st.get("kept_unreadable", 0) + 1
                     continue
-                if not dry_run:
+                if dry_run:
+                    st.setdefault("delete_paths", []).append(cur.abs)
+                else:
                     try:
                         make_writable(cur.abs)
                         os.remove(long_path(cur.abs))
                     except OSError as ex:
-                        failed.append({"path": cur.abs, "error": str(ex)})
+                        failed.append({"path": cur.abs, "error": os_reason(ex)})
                         continue
                 st["deleted"] += 1
         if failed:
@@ -728,7 +742,7 @@ class Repository:
                         make_writable(out)
                         os.remove(out)
                     except (IntegrityError, RepoError, OSError) as ex:
-                        failed.append({"path": e["path"], "error": str(ex)})
+                        failed.append({"path": e["path"], "error": os_reason(ex)})
             finally:
                 shutil.rmtree(long_path(tmp), ignore_errors=True)
         return {"result": "OK" if not failed else "LỖI", "snapshot": sid, "snapshot_time": snap["time"],
@@ -861,32 +875,20 @@ class SnapshotIndex:
 
 
 def _write_file(dest, e, cache, loc, prog):
-    """Khoi phuc mot file: ghi ra ten tam, kiem tra kich thuoc va SHA-256 roi moi thay file dich. Loi giua chung thi
-    file dich van la ban cu. Tra ve so byte."""
-    tmp = temp_name(dest)
+    """Khoi phuc mot file, kich thuoc va SHA-256 dung moi thay file dich. Tra ve so byte."""
     size, fh = 0, hashlib.sha256()
     os.makedirs(long_path(os.path.dirname(dest)), exist_ok=True)
-    try:
-        make_writable(tmp)  # con sot tu lan khoi phuc bi ngat
-        with open(long_path(tmp), "wb") as out:
-            for h in e["chunks"]:
-                data = cache.chunk(h, loc[h])
-                out.write(data)
-                fh.update(data)
-                size += len(data)
-                prog.add(len(data), e["path"])
+    with replacing(dest) as out:
+        for h in e["chunks"]:
+            data = cache.chunk(h, loc[h])
+            out.write(data)
+            fh.update(data)
+            size += len(data)
+            prog.add(len(data), e["path"])
         if size != e["size"]:
             raise IntegrityError(f"kích thước khôi phục {size} != {e['size']}")
         if e.get("sha256") and fh.hexdigest() != e["sha256"]:
             raise IntegrityError("SHA-256 sau khôi phục không khớp lúc sao lưu")
-        make_writable(dest)
-        retry_locked(os.replace, long_path(tmp), long_path(dest))
-    except BaseException:
-        try:
-            os.remove(long_path(tmp))
-        except OSError:
-            pass
-        raise
     try:
         os.utime(long_path(dest), ns=(e["mtime_ns"], e["mtime_ns"]))
     except (OSError, OverflowError) as ex:  # noi dung dung roi, chi thieu ngay sua (o mang khong cho dat, ngay vo ly)

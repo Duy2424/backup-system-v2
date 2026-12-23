@@ -1,15 +1,15 @@
 """Dinh dang so, ngay gio va cac nhan tieng Viet dung chung."""
-import errno
+import re
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 COMPONENTS = {
     "files": ("Thư mục dữ liệu", "File trong các thư mục bạn chọn", "data"),
-    "ipv4": ("IPv4", "Địa chỉ, subnet mask, gateway, DNS", "net"),
-    "ipv6": ("IPv6", "Địa chỉ, prefix, gateway, DNS", "net"),
+    "ipv4": ("IPv4", "Địa chỉ, gateway, DNS, metric, MTU", "net"),
+    "ipv6": ("IPv6", "Địa chỉ, gateway, DNS, metric, MTU", "net"),
     "firewall": ("Tường lửa", "3 profile và các rule đang bật", "net"),
     "hosts": ("File hosts", "Bản ghi tên miền nội bộ", "net"),
-    "shares": ("Thư mục chia sẻ", "Các share SMB", "net"),
+    "shares": ("Thư mục chia sẻ", "Share SMB và quyền truy cập", "net"),
     "route": ("Định tuyến tĩnh", "Persistent route", "net"),
     "portproxy": ("Port proxy", "Chuyển tiếp cổng netsh", "net"),
     "defender": ("Windows Defender", "Trạng thái bảo vệ thời gian thực", "sys"),
@@ -159,6 +159,8 @@ def fmt_next(iso):
 def fmt_duration(sec):
     if not _ok(sec):
         return "–"
+    if 0 < sec < 0.5:
+        return "dưới 1 giây"
     sec = max(0, round(sec))
     if sec < 60:
         return f"{sec} giây"
@@ -172,13 +174,9 @@ def fmt_duration(sec):
     return f"{d} ngày {hh} giờ" if hh else f"{d} ngày"
 
 
-def file_error(e, path):
-    """Loi doc / ghi file bang tieng Viet, vi str(OSError) la tieng Anh kem ma loi, vd "[Errno 13] Permission denied:
-    ..."."""
-    why = {errno.EACCES: "không có quyền, hoặc file đang mở ở chương trình khác", errno.EPERM: "không có quyền",
-           errno.ENOSPC: "ổ đĩa đầy", errno.ENOENT: "không thấy file hoặc thư mục",
-           errno.EINVAL: "tên file không hợp lệ"}.get(getattr(e, "errno", None))
-    return f"{path}: {why or getattr(e, 'strerror', None) or e}"
+def file_name(text):
+    """Ten file de nghi khi luu, lay tu ten nguoi dung dat. Thay cac ky tu Windows cam, vd "Lab 1/2: chuẩn"."""
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", text).strip(" .") or "file"
 
 
 def fmt_hours(h):

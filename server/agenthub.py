@@ -160,7 +160,7 @@ class AgentHub:
     def call(self, agent_id, method, params=None, timeout=12.0):
         """Gui yeu cau toi agent va cho ket qua. Nem AgentUnavailable neu may khong giu kenh, RpcTimeout neu het gio."""
         if method not in RPC_METHODS:
-            raise ValueError(f"method khong ho tro: {method}")
+            raise ValueError(f"method không hỗ trợ: {method}")
         if not self.is_connected(agent_id):
             raise AgentUnavailable("Máy chưa mở kênh điều khiển (agent chưa chạy hoặc bản agent cũ)")
         c = _Call(str(next(self._ids)), method, params or {})

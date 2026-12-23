@@ -17,8 +17,10 @@ from core.errors import IntegrityError, NotFound
 from core.repo_http import HttpRepo
 from core.repo_local import LocalRepo
 from core.repository import Repository, common_parent
+from agent.winexec import CaptureError
 from shared import config
 from shared.fileops import read_json, write_json
+from shared.text import vn_mb, vn_num
 
 log = logging.getLogger("agent.v2")
 PREFIX = "v2-"
@@ -33,6 +35,14 @@ def _clamp(v, default, lo, hi):
         return max(lo, min(int(v), hi))
     except (TypeError, ValueError):
         return default
+
+
+def _progress(cb):
+    """Ham bao tien do dua cho kho: doi so byte thanh phan tram va dong chu cho `cb`."""
+    def report(done, total, _msg):
+        if cb:
+            cb(5 + int(90 * done / total) if total else 50, f"Đã xử lý {vn_num(done / 1048576, 0)}/{vn_mb(total, 0)}")
+    return report
 
 
 def is_v2_name(name):
@@ -154,24 +164,28 @@ class V2Engine:
         comps = list(components or config.BACKUP_COMPONENTS)
         want = (paths or config.DEFAULT_BACKUP_PATHS) if "files" in comps else []
         sources = [p for p in want if os.path.exists(p)]
+        missing = [{"path": p, "error": "không tồn tại"} for p in want if p not in sources] if paths else []
         net = [c for c in comps if c != "files"]
         if net:
-            state = (capture_state or system_state.capture_system_state)(net)
-            with open(os.path.join(self._state_dir(), "system_state.json"), "w", encoding="utf-8") as f:
-                json.dump(state, f, ensure_ascii=False)
-            sources.append(self._state_dir())
+            try:
+                state = (capture_state or system_state.capture_system_state)(net)
+            except CaptureError as e:
+                if not sources:
+                    raise
+                comps = ["files"]
+                missing.append({"path": "cấu hình Windows", "error": e.reason})
+            else:
+                with open(os.path.join(self._state_dir(), "system_state.json"), "w", encoding="utf-8") as f:
+                    json.dump(state, f, ensure_ascii=False)
+                sources.append(self._state_dir())
         if not sources:
             raise ValueError("Không tìm thấy nguồn nào để sao lưu: " + (", ".join(map(str, want[:3])) or "chưa chọn thư mục"))
-
-        def progress(done, total, msg):
-            if progress_cb:
-                progress_cb(5 + int(90 * done / total) if total else 50, f"v2: {done / 1048576:,.0f}/{total / 1048576:,.0f} MB")
 
         # Nho ban truoc cua chinh may nay. Kho chung cho nhieu may, tim lai trong kho vua cham vua co the khong thay, ma
         # thieu ban truoc thi khong so sanh duoc dau hieu ma doc.
         last_file = os.path.join(self.cfg.WORK_DIR, "v2_last.json")
         last, key = read_json(last_file) or {}, "|".join([platform.node(), *map(os.path.abspath, sources)])
-        res = self.repo().backup(sources, progress=progress, force=force, parent_hint=last.get(key))
+        res = self.repo().backup(sources, progress=_progress(progress_cb), force=force, parent_hint=last.get(key))
         last.pop(key, None)
         last[key] = res["snapshot_id"]
         try:
@@ -183,14 +197,14 @@ class V2Engine:
             "engine": "v2", "filename": PREFIX + res["snapshot_id"], "snapshot_id": res["snapshot_id"],
             "size": s["bytes_uploaded"], "components": comps, "paths": [p for p in sources if p != self._state_dir()],
             "snapshot_summary": {"total_files": s["files"], "total_size": s["bytes"], "components": comps},
-            "missing": [p for p in want if not os.path.exists(p)] if paths else [], "kho_skipped": res["kho_skipped"],
+            "missing": missing, "kho_skipped": res["kho_skipped"], "unreadable": res["errors"],
             "stats": {**s, "skipped": len(res["errors"]),
                       "anomaly_alarm": bool((res.get("anomaly") or {}).get("alarm"))},
         }
 
     def verify(self, sample=20):
         """Khoi phuc thu vai file ngau nhien cua snapshot moi nhat va so SHA-256."""
-        return self.repo().verify_restore(sample=sample, workdir=self.cfg.WORK_DIR)
+        return self.repo().verify_restore(sample=sample, workdir=self.cfg.RESTORE_TEMP_DIR)
 
     def check(self, full=False, progress=None):
         """Kiem tra toan ven kho. Nhanh thi xem SHA-256 va cau truc, day du thi giai ma tung mau."""
@@ -198,7 +212,7 @@ class V2Engine:
 
     def _saved_state(self, repo, sid):
         """Cau hinh he thong nam trong ban sao luu, None neu khong co."""
-        tmp = tempfile.mkdtemp(prefix="bks-state-")
+        tmp = tempfile.mkdtemp(prefix="bks-state-", dir=self.cfg.RESTORE_TEMP_DIR)
         try:
             repo.restore(sid, tmp, include=f"{STATE_ROOT}/system_state.json")
             with open(os.path.join(tmp, STATE_ROOT, "system_state.json"), encoding="utf-8") as f:
@@ -211,12 +225,7 @@ class V2Engine:
     def restore(self, name, params, progress_cb=None):
         from agent import system_state
         sid = name[len(PREFIX):]
-        repo = self.repo()
-
-        def progress(done, total, msg):
-            if progress_cb:
-                progress_cb(5 + int(90 * done / total) if total else 50, f"v2: {done / 1048576:,.0f}/{total / 1048576:,.0f} MB")
-
+        repo, progress = self.repo(), _progress(progress_cb)
         dry = bool(params.get("dry_run"))
         incs = params.get("include") or None
         if incs:  # tai ve cac muc chon trong app, giu cau truc tu thu muc chung cua chung
@@ -243,8 +252,7 @@ class V2Engine:
             except IntegrityError as e:
                 state, damaged = None, IntegrityError(f"{damaged}; {e}" if damaged else str(e))
             if state is not None and dry:
-                now = system_state.capture_system_state(state.get("components"), firewall_rule_limit=None)
-                system = {"system_diffs": system_state.compare_system_state(state, now)}
+                system = {"system_diffs": system_state.differences(state)}
             elif state is not None:
                 if progress_cb:
                     progress_cb(100, "Khôi phục dữ liệu xong, đang áp dụng cấu hình hệ thống...")
@@ -255,4 +263,5 @@ class V2Engine:
                 "deleted": st.get("deleted", 0), "system_applied": False, "dry_run": dry, **system,
                 "errors": st.get("errors") or [], "errors_count": st.get("errors_count", 0),
                 "delete_errors": st.get("delete_errors") or [], "kept_unreadable": st.get("kept_unreadable", 0),
-                "delete_skipped": st.get("delete_skipped"), "kept_own": st.get("kept_own", 0)}
+                "delete_skipped": st.get("delete_skipped"), "kept_own": st.get("kept_own", 0),
+                "write_paths": st.get("write_paths"), "delete_paths": st.get("delete_paths")}

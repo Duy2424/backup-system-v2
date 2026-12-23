@@ -73,7 +73,7 @@ class PackWriter:
 
     def add(self, cid, blob, raw_length):
         if len(self._entries) >= MAX_CHUNKS:
-            raise ValueError("Pack qua nhieu mau")
+            raise ValueError("Pack quá nhiều mẩu")
         self._entries.append(IndexEntry(cid, self._offset, len(blob), raw_length))
         self._parts.append(blob)
         self._offset += len(blob)
@@ -81,7 +81,7 @@ class PackWriter:
     def finish(self):
         """Tra ve (pack_id_hex, bytes, entries)."""
         if not self._entries:
-            raise ValueError("Pack rong")
+            raise ValueError("Pack rỗng")
         ids = b"".join(e.id for e in self._entries)
         index = b"".join(ENTRY.pack(e.id, e.offset, e.length, e.raw_length) for e in self._entries)
         enc_index = self.keys.seal(index, INDEX_AAD + ids)

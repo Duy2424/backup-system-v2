@@ -1,12 +1,14 @@
 <#
-    Khoa quyen thu muc cai dat. Dung chung cho deploy\agent\cai_dat_agent.ps1, deploy\server\cai_dat_server.ps1 va
-    deploy\kho\cai_dat_kho.ps1:   . (Join-Path $here '..\common\khoa_thu_muc.ps1')
+    Khoa quyen thu muc cai dat, chon Python an toan va dang ky task chay nen. Dung chung cho
+    deploy\agent\cai_dat_agent.ps1, deploy\server\cai_dat_server.ps1, deploy\kho\cai_dat_kho.ps1 va
+    scripts\sql\register_tasks.ps1:
+        . (Join-Path $here '..\common\khoa_thu_muc.ps1')
 
     Cac task \BackupSystem\* chay bang SYSTEM (agent, server) hoac LOCAL SERVICE (kho), va nap ma Python tu thu muc cai
     dat, tu .venv va tu Python goc. Neu nguoi dung thuong ghi duoc vao day thi ai cung chen duoc ma chay bang SYSTEM,
     tuc la leo thang dac quyen. Rat de gap: D:\ mac dinh cho Users ghi, C:\ cho Authenticated Users sua.
 
-    Ca 3 script ap cung mot bo quyen, nen chay script nao, theo thu tu nao cung ra ket qua nhu nhau:
+    Cac script ap cung mot bo quyen, nen chay script nao, theo thu tu nao cung ra ket qua nhu nhau:
       - Chu so huu ca cay la Administrators. Nguoi tung chep file vao mat quyen WRITE_DAC di theo chu so huu.
       - Thu muc goc khong ke thua quyen cua o dia. SYSTEM va Administrators toan quyen, ke thua xuong moi thu ben trong.
         Users va tai khoan dich vu chi xem duoc chinh thu muc goc. File nam o goc (backup_system.db, -wal, -shm...) chi
@@ -167,9 +169,10 @@ function Invoke-Acl {
 
 function Protect-SecretFile {
     # File bi mat chi de SYSTEM va Administrators dung. $WriteSids la tai khoan agent khong phai quan tri, can sua duoc
-    # file de xoa ma da dung.
+    # file de xoa ma da dung. /reset truoc de go quyen rieng da cap cho nguoi khac.
     param([string]$Path, [string[]]$WriteSids = @(), [switch]$PrintOnly)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    Invoke-Acl $Path @('/reset') -PrintOnly:$PrintOnly
     $a = @('/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F') +
         @($WriteSids | Where-Object { $_ } | ForEach-Object { "*${_}:(M)" })
     Invoke-Acl $Path $a -PrintOnly:$PrintOnly
@@ -248,18 +251,20 @@ function Lock-InstallDir {
     Write-Host "== Khoa quyen thu muc cai dat ${Dir}: chi SYSTEM + Administrators sua duoc; $who chi doc/chay ma nguon (co the mat vai phut)"
     # 1. dat Administrators lam chu so huu ca cay
     Invoke-Acl $Dir @('/setowner', "*$($script:SidAdmins)", '/T', '/C', '/Q') -PrintOnly:$PrintOnly
-    # 2. o thu muc goc, bo quyen ke thua tu o dia va cac ACE rieng con sot, vd ACE cap cho mot nguoi dung cu the
-    $rootArgs = @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(RX)') +
-        @($ServiceSids | ForEach-Object { "*${_}:(RX)" })
+    # 2. o thu muc goc, bo quyen ke thua tu o dia va cac ACE rieng con sot, vd ACE cap cho mot nguoi dung cu the. Phai
+    # /remove:g truoc, vi /grant:r de nguyen ACE cu khac co thua ke, vd Users:(OI)(CI)(M)
+    $readers = @($script:SidUsers) + @($ServiceSids)
+    $rootArgs = @('/inheritance:r', '/remove:g') + @($readers | ForEach-Object { "*$_" }) +
+        @('/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F') + @($readers | ForEach-Object { "*${_}:(RX)" })
     Invoke-Acl $Dir $rootArgs -PrintOnly:$PrintOnly
-    $keep = @($trusted) + @($script:SidUsers) + @($ServiceSids)
+    $keep = @($trusted) + $readers
     $explicit = @((Get-Acl -LiteralPath $Dir).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
         ForEach-Object { $_.IdentityReference.Value } | Where-Object { $keep -notcontains $_ } | Select-Object -Unique)
     foreach ($s in $explicit) { Invoke-Acl $Dir @('/remove:g', "*$s") -PrintOnly:$PrintOnly }
     # 3. moi thu ben trong bo ACE rieng va ke thua tu goc, tuc la mac dinh chi SYSTEM va Administrators
     Invoke-Acl (Join-Path $Dir '*') @('/reset', '/T', '/C', '/Q') -PrintOnly:$PrintOnly
     # 4. ma nguon va chuong trinh: cho doc va chay
-    $readArgs = @('*S-1-5-32-545:(OI)(CI)(RX)') + @($ServiceSids | ForEach-Object { "*${_}:(OI)(CI)(RX)" })
+    $readArgs = @($readers | ForEach-Object { "*${_}:(OI)(CI)(RX)" })
     foreach ($d in $codeDirs) { Invoke-Acl $d (@('/grant') + $readArgs) -PrintOnly:$PrintOnly }
     # 5. neu agent chay bang tai khoan khong phai quan tri thi cho ghi du lieu cua agent
     if ($DataSids.Count) {
@@ -296,6 +301,40 @@ function Lock-InstallDir {
     }
 }
 
+function Get-OtherItem([string]$Dir, [string[]]$Known) {
+    # Ten vai thu trong $Dir khong phai cua chuong trinh, rong neu khong co. Truoc khi thay het quyen cua mot thu muc phai
+    # biet no co dang chua do cua nguoi khac khong.
+    @(Get-ChildItem -LiteralPath "$Dir\" -Force -ErrorAction SilentlyContinue | Where-Object { $Known -notcontains $_.Name } |
+        Select-Object -First 3 -ExpandProperty Name) -join ', '
+}
+
+function Find-Program([string]$Exe) {
+    # Duong dan day du. Ten khong kem duong dan thi tim theo PATH
+    if ([IO.Path]::IsPathRooted($Exe)) {
+        if (Test-Path -LiteralPath $Exe -PathType Leaf) { return (Resolve-Path -LiteralPath $Exe).ProviderPath }
+    } else {
+        $c = Get-Command $Exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($c) { return $c.Source }
+    }
+}
+
+function Get-ServiceProgram([string]$Exe, [string]$Account, [switch]$PrintOnly) {
+    # Chuong trinh ngoai (caddy.exe, nssm.exe) chay bang tai khoan dich vu. Nguoi dung thuong thay duoc no thi chay duoc
+    # chuong trinh cua ho bang tai khoan do, nen phai dung lai.
+    $path = Find-Program $Exe
+    $why = ''
+    if (-not $path) { $why = "Khong tim thay $Exe" } else {
+        $bad = @($path, (Split-Path -Parent $path) | ForEach-Object { Get-UnsafeWriter $_ } |
+            Where-Object { $_.Broad -or (Test-LocalAdmin $_.Sid) -eq $false } | Select-Object -First 1)
+        if ($bad.Count) {
+            $why = "$($bad[0].Name) (khong phai quan tri) sua duoc $($bad[0].Path), ma chuong trinh nay se chay bang $Account. " +
+                'Chep no vao mot thu muc trong C:\Program Files roi chay lai.'
+        }
+    }
+    if ($why) { if ($PrintOnly) { Write-Host "LOI (chay that se dung lai): $why" } else { throw $why } }
+    if ($path) { return $path } else { return $Exe }
+}
+
 function Get-ServicePython {
     <#
         Tim Python cho task (SYSTEM hoac LOCAL SERVICE) va kiem tra xem no co an toan khong. .venv nam trong thu muc cai
@@ -304,13 +343,7 @@ function Get-ServicePython {
         thi chi canh bao. Tra ve duong dan tuyet doi cua python.exe de dang ky task, khong de task tim theo PATH.
     #>
     param([string]$PythonExe, [string]$InstallDir, [string]$Account = 'SYSTEM', [switch]$PrintOnly)
-    $exe = $null
-    if ([IO.Path]::IsPathRooted($PythonExe)) {
-        if (Test-Path -LiteralPath $PythonExe -PathType Leaf) { $exe = (Resolve-Path -LiteralPath $PythonExe).ProviderPath }
-    } else {
-        $c = Get-Command $PythonExe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($c) { $exe = $c.Source }
-    }
+    $exe = Find-Program $PythonExe
     $errs = @()
     $base = $null
     if (-not $exe) {
@@ -326,7 +359,7 @@ function Get-ServicePython {
         $base = $exeDir
         if (Test-Path -LiteralPath $cfg -PathType Leaf) {
             if (-not (Test-PathInside $venvRoot $InstallDir)) { $paths += $venvRoot, $exeDir, (Join-Path $venvRoot 'Lib\site-packages') }
-            $line = Get-Content -LiteralPath $cfg | Where-Object { $_ -match '^\s*home\s*=' } | Select-Object -First 1
+            $line = Get-Content -LiteralPath $cfg -Encoding UTF8 | Where-Object { $_ -match '^\s*home\s*=' } | Select-Object -First 1
             $base = $null
             if ($line) { $base = ($line -replace '^\s*home\s*=\s*', '').Trim() }
         }
@@ -360,4 +393,35 @@ function Get-ServicePython {
     if (-not $exe) { return $PythonExe }
     if ($base -and $base -ne (Split-Path -Parent $exe)) { Write-Host "PYTHON $exe (Python goc $base)" } else { Write-Host "PYTHON $exe" }
     return $exe
+}
+
+function Wait-Until([scriptblock]$Try, [int]$Seconds) {
+    # Dich vu vua cai can vai giay moi tra loi, may cham hay bi quet virus thi lau hon. Thu lai toi khi $Try khong bao loi,
+    # het gio thi tra ve $null.
+    $end = (Get-Date).AddSeconds($Seconds)
+    do { try { return & $Try } catch { Start-Sleep -Milliseconds 500 } } while ((Get-Date) -lt $end)
+}
+
+function Install-ServiceTask {
+    # Dang ky task chay nen cho agent, server hoac kho roi chay luon. Khong gioi han thoi gian chay, chuyen sang pin hay
+    # UPS van chay. Task Scheduler khong chac chan chay lai chuong trinh thoat voi ma loi, nen them lich 5 phut mot lan:
+    # con dang chay thi IgnoreNew bo qua, da dung thi chay lai. Vi vay muon tat han phai Disable-ScheduledTask roi moi Stop.
+    param([string]$TaskPath, [string]$TaskName, [string]$Execute, [string]$Argument, [string]$Dir, [CimInstance]$Trigger,
+        [CimInstance]$Principal, [string]$Description)
+    $task = @{ TaskPath = $TaskPath; TaskName = $TaskName }
+    # Cai de len ban dang chay thi dung no truoc, neu khong IgnoreNew bo qua lenh chay va ma cu, cau hinh cu con chay tiep
+    if (Get-ScheduledTask @task -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask @task -ErrorAction SilentlyContinue
+        for ($i = 0; $i -lt 60 -and (Get-ScheduledTask @task).State -eq 'Running'; $i++) { Start-Sleep -Milliseconds 500 }
+    }
+    $run = @{ Execute = $Execute; WorkingDirectory = $Dir }
+    if ($Argument) { $run.Argument = $Argument }
+    $again = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) `
+        -RepetitionDuration (New-TimeSpan -Days 3650)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+        -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    $new = New-ScheduledTask -Action (New-ScheduledTaskAction @run) -Trigger @($Trigger, $again) -Principal $Principal `
+        -Settings $settings -Description $Description
+    Register-ScheduledTask @task -InputObject $new -Force | Out-Null
+    Start-ScheduledTask @task
 }

@@ -5,6 +5,7 @@ import logging
 import requests
 
 from shared import config
+from shared.text import server_said
 
 log = logging.getLogger("agent.storage")
 
@@ -51,10 +52,10 @@ class RemoteStorageClient:
         r = self.session.put(self._url(f"/api/storage/backups/{filename}"), data=body(),
                              headers={"Content-Type": "application/octet-stream"}, timeout=self.timeout)
         if r.status_code not in (200, 201):
-            raise StorageError(f"Upload loi {r.status_code}: {r.text[:300]}")
+            raise StorageError(f"Server không nhận file sao lưu ({r.status_code}): {server_said(r)}")
         info = r.json()
         if info.get("sha256") != h.hexdigest() or info.get("size") != sent[0]:
-            raise StorageError("Server nhan khong khop du lieu da gui (sha256/kich thuoc)")
+            raise StorageError("Server nhận không khớp dữ liệu đã gửi (SHA-256 hoặc dung lượng)")
         log.info("Upload xong %s (%s byte)", filename, f"{sent[0]:,}")
         return {"size": sent[0], "sha256": h.hexdigest()}
 
@@ -62,8 +63,8 @@ class RemoteStorageClient:
         """Tra ve response dang stream, doc qua .raw. Dung xong nho dong lai."""
         r = self.session.get(self._url(f"/api/storage/backups/{filename}"), stream=True, timeout=self.timeout)
         if r.status_code != 200:
-            text = r.text[:300]
+            why = server_said(r)
             r.close()
-            raise StorageError(f"Tai ve loi {r.status_code}: {text}")
+            raise StorageError(f"Không tải được file sao lưu ({r.status_code}): {why}")
         r.raw.decode_content = False
         return r

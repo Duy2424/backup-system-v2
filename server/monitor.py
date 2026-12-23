@@ -1,10 +1,11 @@
 """
-So lieu trang Tong quan (RPO, khu trung lap, kho, may) va luong nen bao khi RPO doi mau.
+So lieu trang Tong quan (RPO, khu trung lap, kho, may) va luong nen canh bao khi sao luu tre han.
 
 RPO la tuoi cua ban sao luu thanh cong gan nhat. Xanh khi chua qua muc tieu. Vang khi qua muc tieu nhung chua toi 2 lan,
 hoac lan gan nhat that bai. Do khi qua 2 lan muc tieu hoac chua co ban nao.
 """
 import itertools
+import json
 import logging
 import math
 import os
@@ -16,7 +17,7 @@ from datetime import datetime
 import requests
 
 from shared import config, database
-from shared.text import vn_num
+from shared.text import tls_reason, vn_int, vn_num
 
 log = logging.getLogger("monitor")
 KHO_TTL = 20
@@ -56,14 +57,15 @@ def rpo_status(last_ok, now=None, target_hours=None, last_failed=False):
         return {"status": "do", "age_hours": None, "target_hours": target, "last_ok": None,
                 "message": "Chưa có bản sao lưu thành công nào"}
     age = max(0.0, (now - t).total_seconds() / 3600)
+    ago = "vừa xong" if age < 1 / 60 else f"cách đây {_hours_text(age)}"
     if age > 2 * target:
-        st, msg = "do", f"Bản gần nhất cách đây {_hours_text(age)}, quá hạn mục tiêu {_hours_text(target)}"
+        st, msg = "do", f"Bản gần nhất {ago}, quá hạn mục tiêu {_hours_text(target)}"
     elif age > target:
-        st, msg = "vang", f"Bản gần nhất cách đây {_hours_text(age)}, đã trễ mục tiêu {_hours_text(target)}"
+        st, msg = "vang", f"Bản gần nhất {ago}, đã trễ mục tiêu {_hours_text(target)}"
     elif last_failed:
-        st, msg = "vang", f"Lần sao lưu gần nhất thất bại; bản thành công cuối cách đây {_hours_text(age)}"
+        st, msg = "vang", f"Lần sao lưu gần nhất thất bại; bản thành công cuối {ago}"
     else:
-        st, msg = "xanh", f"Bản gần nhất cách đây {_hours_text(age)}, trong mục tiêu {_hours_text(target)}"
+        st, msg = "xanh", f"Bản gần nhất {ago}, trong mục tiêu {_hours_text(target)}"
     return {"status": st, "age_hours": round(age, 2), "target_hours": target,
             "last_ok": t.isoformat(timespec="seconds"), "message": msg}
 
@@ -176,7 +178,7 @@ def _kho_error(e):
     """Doi loi doc /stats cua kho thanh cau de hieu cho quan tri. Chi tiet ky thuat nam o truong detail."""
     ex = requests.exceptions
     if isinstance(e, ex.SSLError):
-        return "Lỗi chứng chỉ HTTPS khi kết nối tới kho"
+        return f"Lỗi HTTPS khi kết nối tới kho: {tls_reason(e, 'Xem lại file CA khai ở BACKUP_KHO_CA.')}"
     if isinstance(e, ex.Timeout):
         return "Kho không trả lời kịp (quá 2 giây)"
     if isinstance(e, ex.ConnectionError):
@@ -290,6 +292,11 @@ def machines(user_id, hub=None, backups=None, outcomes=None, agents=None):
     return out
 
 
+def _counted(ms):
+    """Cac may tinh vao RPO chung: dang dung va da tung sao luu."""
+    return [m for m in ms if not m.get("disabled") and m.get("agent_id") is not None and m.get("last_backup")]
+
+
 def overview_v2(user_id, hub=None, agents=None):
     agents = agents if agents is not None else database.list_agents(user_id)
     backups = database.list_backups(user_id, _recent_window(len(agents)))
@@ -300,7 +307,7 @@ def overview_v2(user_id, hub=None, agents=None):
     # RPO chung lay theo may te nhat trong cac may da tung sao luu, vi mot may qua han la chua an toan. May moi chua sao
     # luu lan nao chi hien do o danh sach may, khong keo ca he thong.
     order = {"xanh": 0, "vang": 1, "do": 2}
-    active = [m for m in ms if not m.get("disabled") and m.get("agent_id") is not None and m.get("last_backup")]
+    active = _counted(ms)
     if active:
         worst = max(active, key=lambda m: order.get(m["rpo"]["status"], 2))
         if order.get(worst["rpo"]["status"], 2) > order.get(rpo["status"], 2):
@@ -311,7 +318,7 @@ def overview_v2(user_id, hub=None, agents=None):
 
 # --- theo doi RPO
 class RpoMonitor(threading.Thread):
-    """Moi `interval` giay xem RPO cua tung user, doi mau thi ghi su kien va bao Telegram qua `notifier`."""
+    """Moi `interval` giay xem RPO cua tung user, can bao gi thi goi `notifier`."""
 
     def __init__(self, notifier, interval=300):
         super().__init__(name="rpo-monitor", daemon=True)
@@ -334,22 +341,34 @@ class RpoMonitor(threading.Thread):
             check_user(u, self.notifier)
 
 
+NAMED = 10  # canh bao ke ten bay nhieu may, con lai chi dem
 _check_user_lock = threading.Lock()  # chu ky 5 phut co the trung voi lan tinh ngay sau khi sao luu xong
 
 
 def check_user(u, notifier):
-    """RPO cua mot user doi mau so voi lan truoc thi ghi su kien va bao Telegram. Tro lai xanh thi tu dong dong cac canh
-    bao RPO cu.
+    """RPO cua mot user doi mau so voi lan truoc, hoac co them may qua han, thi ghi su kien va bao Telegram. Tro lai xanh
+    thi tu dong dong cac canh bao RPO cu.
 
+    Phai nho rieng tung may qua han: mot may tat lau ngay giu ca tai khoan o mau do, may qua han sau no se khong ai biet.
     Doc, so va ghi trang thai deu trong mot khoa, nen hai luong cung thay doi mau cung chi bao mot lan."""
     with _check_user_lock:
-        rpo = overview_v2(u["id"])["rpo"]
-        key = f"rpo_state_{u['id']}"
-        prev = database.get_setting(key)
-        if prev == rpo["status"]:
+        o, key = overview_v2(u["id"]), f"rpo_state_{u['id']}"
+        rpo, late = o["rpo"], {m["agent_id"]: m for m in _counted(o["machines"]) if m["rpo"]["status"] == "do"}
+        prev, known = database.get_setting(key), database.load_json(database.get_setting(f"{key}_may")) or []
+        if prev == rpo["status"] and known == sorted(late):
             return rpo["status"]
         database.set_setting(key, rpo["status"])
-    if rpo["status"] == "do":
+        database.set_setting(f"{key}_may", json.dumps(sorted(late)))
+    new = [m for i, m in late.items() if i not in known]
+    if new:
+        who = new[0]["name"] if len(new) == 1 else f"{vn_int(len(new))} máy"
+        text = "\n".join(f"{m['name']}: {m['rpo']['message']}" for m in new[:NAMED])
+        if len(new) > NAMED:
+            text += f"\nvà {vn_int(len(new) - NAMED)} máy khác"
+        notifier("rpo", f"RPO ĐỎ: {who} quá hạn sao lưu", text, "err", u["id"], data=rpo)
+    elif prev == rpo["status"]:
+        pass  # chi bot may qua han
+    elif rpo["status"] == "do":
         why = "quá hạn sao lưu" if rpo["last_ok"] else "chưa có bản sao lưu nào"
         notifier("rpo", f"RPO ĐỎ: {u['username']} {why}", rpo["message"], "err", u["id"], data=rpo)
     elif rpo["status"] == "vang":
