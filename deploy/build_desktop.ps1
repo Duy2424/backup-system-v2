@@ -22,10 +22,10 @@ param(
     [switch]$PrintOnly
 )
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '..')).Path
+$root = (Resolve-Path -LiteralPath (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '..')).Path
 if (-not $PythonExe) {
     $venv = Join-Path $root '.venv\Scripts\python.exe'
-    if (Test-Path $venv) { $PythonExe = $venv } else { $PythonExe = 'python.exe' }
+    if (Test-Path -LiteralPath $venv) { $PythonExe = $venv } else { $PythonExe = 'python.exe' }
 }
 $build = Join-Path $root 'build'
 $dist = Join-Path $root 'dist'
@@ -74,14 +74,14 @@ if ($Agent) {
     # dat file cau hinh mau canh exe, vi BASE_DIR cua ban dong goi la thu muc chua exe
     $cfgDir = Join-Path $dist 'BackupAgent\agent'
     New-Item -ItemType Directory -Force $cfgDir | Out-Null
-    if (-not (Test-Path (Join-Path $cfgDir 'agent_config.txt'))) {
-        Copy-Item (Join-Path $root 'agent\agent_config.txt') $cfgDir
+    if (-not (Test-Path -LiteralPath (Join-Path $cfgDir 'agent_config.txt'))) {
+        Copy-Item -LiteralPath (Join-Path $root 'agent\agent_config.txt') $cfgDir
     }
     foreach ($d in $agentScripts) {
         $to = Join-Path $dist "BackupAgent\deploy\$d"
         New-Item -ItemType Directory -Force $to | Out-Null
-        Copy-Item (Join-Path $root "deploy\$d\*.ps1") $to -Force
+        Get-ChildItem -LiteralPath (Join-Path $root "deploy\$d") -Filter *.ps1 | Copy-Item -Destination $to -Force
     }
 }
 Write-Host "Xong: $dist"
-Get-ChildItem $dist -Filter *.exe -Recurse | ForEach-Object { Write-Host "  $($_.FullName)  ($([math]::Round($_.Length / 1MB, 1)) MB)" }
+Get-ChildItem -LiteralPath $dist -Filter *.exe -Recurse | ForEach-Object { Write-Host "  $($_.FullName)  ($([math]::Round($_.Length / 1MB, 1)) MB)" }

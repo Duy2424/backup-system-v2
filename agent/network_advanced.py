@@ -1,99 +1,100 @@
 """Route, hosts, rule tuong lua, SMB share, portproxy: doc ket qua netsh/route khi cmdlet khong dung duoc, khoi phuc va
 so sanh."""
+import contextlib
+import ipaddress
 import json
 import logging
 import os
 import re
+import shutil
 
-from agent.winexec import IS_WINDOWS, run_cmd, safe_arg
+from agent.winexec import IS_WINDOWS, bare_arg, ps_str, run_cmd, run_ps, safe_arg
+from shared.fileops import make_writable
 
 log = logging.getLogger("agent.netadv")
 HOSTS_PATH = r"C:\Windows\System32\drivers\etc\hosts"
 FIREWALL_RULE_FORMAT = 2  # rule co du pham vi (chuong trinh, dia chi, profile...); ban chup cu khong co khoa nay
+SHARE_FORMAT = 2  # co ca share an (Home$), quyen va thiet lap cua share; ban chup cu khong co khoa nay
+SHARE_SETTINGS = ("FolderEnumerationMode", "CachingMode", "EncryptData", "ConcurrentUserLimit")
 _IPV4 = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+_PROXY_KIND = re.compile(r"v[46]tov[46]\Z")
 
 
-# --- phan tich du phong
+# --- doc ket qua cac lenh cua Windows
 
 def parse_route_print(text):
-    """Muc 'Persistent Routes' cua `route print -4` (ban Windows tieng Anh)."""
-    routes, inside = [], False
+    """Cac route luu lai trong `route print -4`: dong co dich, mask, gateway roi toi metric. Bang route dang chay co them
+    dia chi card truoc metric. Khong dua vao tieu de vi chu di theo ngon ngu cua Windows."""
+    routes = []
     for line in text.splitlines():
-        s = line.strip()
-        if "Persistent Routes" in s:
-            inside = True
-            continue
-        if inside:
-            if s.startswith("=") and routes:
-                break
-            parts = s.split()
-            if len(parts) >= 4 and _IPV4.match(parts[0]) and _IPV4.match(parts[1]):
-                routes.append({"destination": parts[0], "mask": parts[1], "gateway": parts[2],
-                               "metric": parts[3], "persistent": True})
+        parts = line.split()
+        if len(parts) > 3 and all(_IPV4.match(p) for p in parts[:3]) and not _IPV4.match(parts[3]):
+            routes.append({"destination": parts[0], "mask": parts[1], "gateway": parts[2],
+                           "metric": " ".join(parts[3:]), "persistent": True})
     return routes
 
 
 def parse_portproxy(text):
-    """Dong du lieu cua `netsh interface portproxy show all` co 4 cot dia chi va cong."""
-    out = []
+    """Dong du lieu cua `netsh interface portproxy show all` co 4 cot dia chi va cong. Tieu de tung phan ("Listen on ipv6:
+    Connect to ipv4:") cho biet loai, 'kind' chi ghi khi khac v4tov4."""
+    out, kind = [], {}
     for line in text.splitlines():
-        parts = line.split()
+        parts, sides = line.split(), re.findall(r"ip(v[46])", line.lower())
+        if len(sides) == 2:
+            kind = {} if sides == ["v4", "v4"] else {"kind": "to".join(sides)}
         if (len(parts) == 4 and parts[1].isdigit() and parts[3].isdigit()
                 and (parts[0] == "*" or re.match(r"^[\d.:a-fA-F]+$", parts[0]))):
             out.append({"listen_address": parts[0], "listen_port": parts[1],
-                        "connect_address": parts[2], "connect_port": parts[3]})
+                        "connect_address": parts[2], "connect_port": parts[3], **kind})
     return out
-
-
-def firewall_profiles_netsh():
-    """Dung khi cmdlet firewall khong chay: doc `netsh advfirewall show allprofiles`."""
-    res = {p: {"enabled": False, "inbound": "Block", "outbound": "Allow"} for p in ("Domain", "Private", "Public")}
-    out, _ = run_cmd("netsh advfirewall show allprofiles")
-    cur = None
-    for line in out.splitlines():
-        s = line.strip()
-        for p in res:
-            if s.startswith(f"{p} Profile"):
-                cur = p
-        if cur and s.lower().startswith("state"):
-            res[cur]["enabled"] = s.split()[-1].upper() == "ON"
-        elif cur and "firewall policy" in s.lower():
-            pol = s.split()[-1].lower()
-            res[cur]["inbound"] = "Allow" if "allowinbound" in pol else "Block"
-            res[cur]["outbound"] = "Block" if "blockoutbound" in pol else "Allow"
-    return res
 
 
 # --- khoi phuc
 
-def restore_routing_table(routes):
+def restore_routing_table(routes, current=None):
+    """Them route may dang thieu, sua metric route may dang co. Route danh dau by_card do phan khac lo, xem
+    system_state.each_route_once."""
+    routes, have = [r for r in routes if not r.get("by_card")], {_route_key(r) for r in current or []}
     for r in routes:
-        try:
-            dest, mask, gw, metric = (safe_arg(r.get(k)) for k in ("destination", "mask", "gateway", "metric"))
-        except ValueError as e:
-            log.warning("Bo qua route: %s", e)
+        if _route_key(r) in have:
             continue
+        try:
+            dest, mask, gw = (bare_arg(r.get(k)) for k in ("destination", "mask", "gateway"))
+        except ValueError as e:
+            log.warning("Bỏ qua route: %s", e)
+            continue
+        metric = str(r.get("metric"))
         if dest and mask and gw:
             # `route print` ghi metric tu dong bang chu ("Default", tuy ngon ngu Windows). Gap chu thi bo, de Windows tu
             # dat.
             run_cmd(f"route add {dest} mask {mask} {gw}" + (f" metric {metric}" if metric.isdigit() else "") + " -p")
             log.info("Route %s/%s -> %s", dest, mask, gw)
+    change_route_metric(metric_changes(routes, current), current)
+
+
+def read_hosts():
+    """File sua bang phan mem cu hay luu bang ma ANSI, ep doc nhu UTF-8 thi mat chu co dau trong ghi chu."""
+    try:
+        with open(HOSTS_PATH, encoding="utf-8") as f:
+            return f.read()
+    except UnicodeDecodeError:
+        with open(HOSTS_PATH, encoding="mbcs", errors="replace") as f:
+            return f.read()
 
 
 def restore_hosts_file(content):
     if not content:
-        log.info("Hosts trong ban backup rong, bo qua")
+        log.info("Hosts trong bản sao lưu rỗng, bỏ qua")
         return False
-    if os.path.exists(HOSTS_PATH):
-        try:
-            with open(HOSTS_PATH, encoding="utf-8", errors="ignore") as f:
-                old = f.read()
-            with open(HOSTS_PATH + ".bak", "w", encoding="utf-8") as f:
-                f.write(old)
-        except OSError:
-            pass
+    mode = None
+    with contextlib.suppress(OSError):
+        mode = os.stat(HOSTS_PATH).st_mode
+        shutil.copyfile(HOSTS_PATH, HOSTS_PATH + ".bak")
+    make_writable(HOSTS_PATH)  # nhieu noi dat hosts chi doc de phan mem la khoi sua
     with open(HOSTS_PATH, "w", encoding="utf-8") as f:
         f.write(content)
+    if mode is not None:
+        os.chmod(HOSTS_PATH, mode)
     log.info("Hosts: ghi %d byte", len(content))
     return True
 
@@ -196,8 +197,10 @@ def firewall_add_command(r):
 
     program = _value(r.get("program"))
     if program:
-        # Doi %SystemRoot%... ra duong dan that. Bien khong biet thi con dau %, safe_arg se chan.
-        parts.append(f'program="{safe_arg(os.path.expandvars(program))}"')
+        path = os.path.expandvars(program)  # %SystemRoot%... thanh duong dan that
+        if re.search(r"%[^%\\]+%", path):
+            raise RuleNotRestorable(f"chương trình '{program}' dùng biến môi trường máy này không có")
+        parts.append(f'program="{safe_arg(path)}"')
     service = str(r.get("service") or "").strip()
     if service:
         parts.append("service=any" if service == "*" else f'service="{safe_arg(service)}"')
@@ -288,15 +291,15 @@ def restore_firewall_rules(rules, current=None):
             added += len(cmds)
             continue
         failed += len(errors)
-        log.warning("Khong tao lai duoc %d rule '%s': %s", len(errors), name, errors[0])
+        log.warning("Không tạo lại được %d rule '%s': %s", len(errors), name, errors[0])
         if back:
             run_cmd(delete)
             for cmd in back:
                 run_cmd(cmd)
-            log.warning("Tra lai %d rule '%s' nhu truoc khi ap", len(back), name)
+            log.warning("Trả lại %d rule '%s' như trước khi áp", len(back), name)
     for s in skipped:
-        log.warning("Bo qua rule tuong lua %s", s)
-    log.info("Firewall rule: tao lai %d, loi %d, giu nguyen %d, bo qua %d nhom", added, failed, unchanged, len(skipped))
+        log.warning("Bỏ qua rule tường lửa %s", s)
+    log.info("Rule tường lửa: tạo lại %d, lỗi %d, giữ nguyên %d, bỏ qua %d nhóm", added, failed, unchanged, len(skipped))
     return {"added": added, "failed": failed, "unchanged": unchanged, "skipped": skipped}
 
 
@@ -304,101 +307,178 @@ def _share_key(s):
     return str(s.get("name", "")).lower(), str(s.get("path", "")).rstrip("\\/").lower()
 
 
+def _acl(sddl):
+    """Cac muc quyen trong chuoi SDDL. Chu so huu va nhom khong quyet dinh ai vao duoc share nen khong xet."""
+    return set(re.findall(r"\([^()]*\)", str(sddl or "").partition("D:")[2]))
+
+
+def share_changes(want, have):
+    """Share da co dung ten va thu muc nhung khac ban sao luu o muc nao. Ban sao luu cu khong ghi quyen, thiet lap thi
+    khong xet hai muc do."""
+    now = have.get("settings") or {}
+    return [label for label, changed in (
+        ("mô tả", str(want.get("description") or "") != str(have.get("description") or "")),
+        ("quyền truy cập", want.get("security") and _acl(want["security"]) != _acl(have.get("security"))),
+        ("thiết lập", any(now.get(k) != v for k, v in (want.get("settings") or {}).items()))) if changed]
+
+
+def shares_to_restore(shares, current):
+    """Share cua ban sao luu ma may dang thieu hoac dang khac."""
+    have = {_share_key(s): s for s in current or []}
+    return [s for s in shares if _share_key(s) not in have or share_changes(s, have[_share_key(s)])]
+
+
+def shares_to_compare(na, shares):
+    """Share cua may dem so voi ban sao luu na. Ban cu khong ghi share an, khong duoc coi share an la thua roi go."""
+    return [s for s in shares or [] if na.get("share_fmt") or not str(s.get("name", "")).endswith("$")]
+
+
+def _share_args(s):
+    args = f"-Name {ps_str(s['name'])} -Description {ps_str(s.get('description'))}"
+    if s.get("security"):
+        args += f" -SecurityDescriptor {ps_str(s['security'])}"
+    settings = s.get("settings") or {}
+    return args + "".join(f" -{k} " + (f"${v}" if isinstance(v, bool) else ps_str(v))
+                          for k in SHARE_SETTINGS if (v := settings.get(k)) not in (None, "", "Unknown"))
+
+
 def restore_network_shares(shares, current=None):
-    """Share da dung ten va thu muc (theo current) thi khong xoa roi tao lai, vi lam vay mat quyen truy cap da dat cho
-    no."""
-    have = {_share_key(s): str(s.get("description") or "") for s in current or []}
-    restored = 0
+    """Share da giong ban sao luu thi de yen. Khac quyen, mo ta, thiet lap thi sua tren share dang co, vi xoa roi tao lai
+    se ngat nguoi dang dung. Tro sai thu muc moi phai tao lai."""
+    have = {str(s.get("name", "")).lower(): s for s in current or []}
+    done = 0
     for s in shares:
-        try:
-            name, path, desc = (safe_arg(s.get(k) or "") for k in ("name", "path", "description"))
-        except ValueError as e:
-            log.warning("Bo qua share: %s", e)
-            continue
+        name, path = s.get("name"), s.get("path")
         if not name or not path:
             continue
-        old = have.get(_share_key(s))
-        if old == desc:
-            restored += 1
-            continue
-        cmd = f'net share "{name}"'
-        if old is None:
-            if not os.path.exists(path):
-                log.warning("Bo qua share '%s': %s khong ton tai", name, path)
+        old = have.get(name.lower())
+        if old and _share_key(old) == _share_key(s):
+            if not share_changes(s, old):
+                done += 1
                 continue
-            run_cmd(f"{cmd} /delete /y")
-            # Chia se ca o "D:\" thi dau \ cuoi phai gap doi, khong thi no nuot mat dau nhay dong.
-            cmd += f'="{path}' + ('\\"' if path.endswith("\\") else '"')
-        if desc or old is not None:
-            cmd += f' /remark:"{desc}"'
-        restored += run_cmd(cmd)[1] == 0
-    log.info("SMB share: %d/%d", restored, len(shares))
+            cmd = f"Set-SmbShare {_share_args(s)} -Force -ErrorAction Stop"
+        elif not os.path.exists(path):
+            log.warning("Bỏ qua share '%s': %s không tồn tại", name, path)
+            continue
+        else:
+            cmd = f"New-SmbShare {_share_args(s)} -Path {ps_str(path)} -ErrorAction Stop | Out-Null"
+            if old or current is None:
+                cmd = f"Remove-SmbShare -Name {ps_str(name)} -Force -ErrorAction SilentlyContinue\n{cmd}"
+        out, rc = run_ps(cmd)
+        done += rc == 0
+        if rc != 0:
+            log.warning("Không khôi phục được share '%s': %s", name, " ".join(out.split())[:200])
+    log.info("SMB share: %d/%d", done, len(shares))
+
+
+def _proxy_kind(p):
+    kind = p.get("kind") or "v4tov4"
+    if not _PROXY_KIND.match(kind):
+        raise ValueError(f"loai portproxy {kind!r}")
+    return kind
 
 
 def restore_port_proxy(proxies):
     for p in proxies:
         try:
-            la, lp, ca, cp = (safe_arg(p.get(k)) for k in ("listen_address", "listen_port",
+            la, lp, ca, cp = (bare_arg(p.get(k)) for k in ("listen_address", "listen_port",
                                                             "connect_address", "connect_port"))
+            kind = _proxy_kind(p)
         except ValueError as e:
-            log.warning("Bo qua portproxy: %s", e)
+            log.warning("Bỏ qua portproxy: %s", e)
             continue
         if lp and ca and cp:
-            run_cmd(f"netsh interface portproxy add v4tov4 listenaddress={la or '0.0.0.0'} listenport={lp} "
+            run_cmd(f"netsh interface portproxy add {kind} listenaddress={la or '0.0.0.0'} listenport={lp} "
                     f"connectaddress={ca} connectport={cp}")
             log.info("Portproxy %s:%s -> %s:%s", la, lp, ca, cp)
 
 
 # --- go muc co tren may ma ban sao luu khong co, de cau hinh ve dung nhu luc sao luu
 
-def remove_extra_routes(routes, current):
-    """Khong dong toi route mac dinh 0.0.0.0 vi no thuoc cau hinh IPv4 cua card.
+def _route_key(r):
+    return r.get("destination"), r.get("mask"), r.get("gateway")
 
-    Lenh xoa theo dich + mask, xoa ca route persistent khong con hoat dong, nen phai chay truoc khi them lai route cua
-    ban sao luu."""
-    keep = {(r.get("destination"), r.get("mask"), r.get("gateway")) for r in routes}
-    for r in current:
-        if (r.get("destination"), r.get("mask"), r.get("gateway")) in keep or r.get("destination") == "0.0.0.0":
+
+def route_prefix(r):
+    """Dich cua route o dang 10.9.0.0/16, None neu ghi sai."""
+    try:
+        return str(ipaddress.ip_network(f"{r.get('destination')}/{r.get('mask')}", strict=False))
+    except ValueError:
+        return None
+
+
+def metric_changes(want, have):
+    """[(route can co, route dang co)] cua cac route da co tren may ma metric khac ban sao luu. Metric ghi bang chu
+    ("Default") la Windows tu dat nen khong so. Route mac dinh thuoc cau hinh IPv4 cua card."""
+    now = {_route_key(r): r for r in have or []}
+    pairs = [(r, now[_route_key(r)]) for r in want or [] if r.get("destination") != "0.0.0.0" and _route_key(r) in now]
+    return [(r, old) for r, old in pairs if str(r.get("metric")) != str(old.get("metric"))
+            and str(r.get("metric")).isdigit() and str(old.get("metric")).isdigit()]
+
+
+def _edit_route(verb, r, metric=""):
+    """Lenh xoa hay sua dung route r cua may. Route them bang netsh thi Get-NetRoute thay, co ten card. Route them bang
+    route.exe thi Windows cat o cho khac, phai sua bang chinh route.exe."""
+    dest, mask, gw = map(bare_arg, _route_key(r))
+    if r.get("alias"):
+        run_cmd(f'netsh interface ipv4 {verb} route {route_prefix(r)} "{safe_arg(r["alias"])}" {gw}'
+                + (f" metric={metric} store=persistent" if metric else ""))
+    else:
+        run_cmd(f"route {'change' if metric else 'delete'} {dest} mask {mask} {gw}" + (f" metric {metric}" if metric else ""))
+
+
+def change_route_metric(changes, current):
+    """Sua tai cho. Xoa roi them thi card dang rut day se mat luon route, vi `route add` doi gateway phai toi duoc."""
+    same = [(r.get("destination"), r.get("mask")) for r in current or []]
+    for r, old in changes:
+        if not old.get("alias") and same.count(_route_key(r)[:2]) > 1:
+            log.warning("Không đổi metric của route %s: có nhiều gateway cùng đích, `route change` có thể sửa nhầm", _route_key(r))
             continue
         try:
-            dest, mask = safe_arg(r.get("destination")), safe_arg(r.get("mask"))
+            _edit_route("set", old, r["metric"])
         except ValueError as e:
-            log.warning("Bo qua route: %s", e)
+            log.warning("Bỏ qua route: %s", e)
+
+
+def remove_extra_routes(routes, current):
+    """Khong dong toi route mac dinh 0.0.0.0 vi no thuoc cau hinh IPv4 cua card."""
+    keep = {_route_key(r) for r in routes}
+    for r in current:
+        if _route_key(r) in keep or r.get("destination") == "0.0.0.0" or not route_prefix(r):
             continue
-        if dest and mask:
-            run_cmd(f"route delete {dest} mask {mask}")
-            log.info("Go route thua %s/%s -> %s", dest, mask, r.get("gateway"))
+        try:
+            _edit_route("delete", r)
+            log.info("Gỡ route thừa %s", _route_key(r))
+        except ValueError as e:
+            log.warning("Bỏ qua route: %s", e)
 
 
 def remove_extra_shares(shares, current):
-    """Chi bo chia se, thu muc van con. Share he thong (ten ket thuc bang $) khong co trong ban chup nen khong bi dong
-    toi."""
+    """Chi bo chia se, thu muc van con. Share he thong va may in khong co trong ban chup nen khong bi dong toi."""
     keep = {str(s.get("name", "")).lower() for s in shares}
     for s in current:
-        try:
-            name = safe_arg(s.get("name", ""))
-        except ValueError as e:
-            log.warning("Bo qua share: %s", e)
-            continue
+        name = str(s.get("name") or "")
         if name and name.lower() not in keep:
-            run_cmd(f'net share "{name}" /delete /y')
-            log.info("Go share thua %s", name)
+            run_ps(f"Remove-SmbShare -Name {ps_str(name)} -Force")
+            log.info("Gỡ share thừa %s", name)
 
 
 def remove_extra_port_proxy(proxies, current):
-    keep = {(str(p.get("listen_address")), str(p.get("listen_port"))) for p in proxies}
+    def key(p):
+        return p.get("kind"), str(p.get("listen_address")), str(p.get("listen_port"))
+    keep = {key(p) for p in proxies}
     for p in current:
-        if (str(p.get("listen_address")), str(p.get("listen_port"))) in keep:
+        if key(p) in keep:
             continue
         try:
-            la, lp = safe_arg(p.get("listen_address")), safe_arg(p.get("listen_port"))
+            la, lp, kind = bare_arg(p.get("listen_address")), bare_arg(p.get("listen_port")), _proxy_kind(p)
         except ValueError as e:
-            log.warning("Bo qua portproxy: %s", e)
+            log.warning("Bỏ qua portproxy: %s", e)
             continue
         if lp:
             addr = f" listenaddress={la}" if la and la != "*" else ""  # '*' nghia la luc tao khong kem listenaddress
-            run_cmd(f"netsh interface portproxy delete v4tov4{addr} listenport={lp}")
-            log.info("Go portproxy thua %s:%s", la, lp)
+            run_cmd(f"netsh interface portproxy delete {kind}{addr} listenport={lp}")
+            log.info("Gỡ portproxy thừa %s:%s", la, lp)
 
 
 def restore_network_advanced(na, current=None):
@@ -410,10 +490,13 @@ def restore_network_advanced(na, current=None):
     if not na:
         return
     if not IS_WINDOWS:
-        log.info("(bo qua - khong phai Windows) restore network_advanced: %s", list(na))
+        log.info("Không phải Windows, bỏ qua khôi phục %s", list(na))
         return
-    cur = current or {}
-    steps = [("routing_table", remove_extra_routes, restore_routing_table), ("hosts_file", None, restore_hosts_file),
+    cur = dict(current or {})
+    if "network_shares" in cur:
+        cur["network_shares"] = shares_to_compare(na, cur["network_shares"])
+    steps = [("routing_table", remove_extra_routes, lambda v: restore_routing_table(v, cur.get("routing_table"))),
+             ("hosts_file", None, restore_hosts_file),
              ("firewall_rules", None, lambda rules: restore_firewall_rules(rules, cur.get("firewall_rules"))),
              ("network_shares", remove_extra_shares, lambda v: restore_network_shares(v, cur.get("network_shares"))),
              ("port_proxy", remove_extra_port_proxy, restore_port_proxy)]
@@ -424,34 +507,36 @@ def restore_network_advanced(na, current=None):
                     remove_extra(na[key], cur[key])
                 fn(na[key])
             except Exception as e:  # noqa: BLE001
-                log.error("Khoi phuc %s loi: %s", key, e)
-
-
-def _names(items, limit=3):
-    return ", ".join(items[:limit]) + (f" và {len(items) - limit} mục nữa" if len(items) > limit else "")
+                log.error("Khôi phục %s lỗi: %s", key, e)
 
 
 def compare_network_advanced(b, c):
-    """Khac biet (chuoi) theo tung muc. Chi dem so luong thi khong thay truong hop mat mot route va thua mot route."""
+    """Khac biet (chuoi), moi muc mot dong. Chi dem so luong thi khong thay truong hop mat mot route va thua mot
+    route."""
     diffs = []
     for key, label, text in (
             ("routing_table", "route", lambda r: f"{r.get('destination')}/{r.get('mask')} qua {r.get('gateway')}"),
             ("network_shares", "SMB share", lambda s: f"{s.get('name')} ({str(s.get('path') or '').rstrip(chr(92))})"),
             ("port_proxy", "portproxy", lambda p: f"{p.get('listen_address')}:{p.get('listen_port')} tới "
-                                                  f"{p.get('connect_address')}:{p.get('connect_port')}")):
+                                                  f"{p.get('connect_address')}:{p.get('connect_port')}"
+                                                  + (f" ({p['kind']})" if p.get("kind") else ""))):
         if key not in b:
             continue
+        now = shares_to_compare(b, c.get(key)) if key == "network_shares" else c.get(key) or []
         # Windows khong phan biet hoa thuong o ten share va duong dan
-        want, have = ({text(x).lower(): text(x) for x in v} for v in (b[key], c.get(key) or []))
-        extra = [v for k, v in have.items() if k not in want and not k.startswith("0.0.0.0/")]  # route mac dinh cua card
-        for word, items in (("Thiếu", [v for k, v in want.items() if k not in have]), ("Thừa", extra)):
-            if items:
-                diffs.append(f"{word} {label}: {_names(items)}")
+        want, have = ({text(x).lower(): x for x in v} for v in (b[key], now))
+        diffs += [f"Thiếu {label}: {text(x)}" for k, x in want.items() if k not in have and not x.get("by_card")]
+        diffs += [f"Thừa {label}: {text(x)}" for k, x in have.items()
+                  if k not in want and not k.startswith("0.0.0.0/")]  # route mac dinh cua card
+    ours = [r for r in b.get("routing_table") or [] if not r.get("by_card")]
+    diffs += [f"Route {r['destination']}/{r['mask']} qua {r['gateway']}: metric {old['metric']} -> {r['metric']}"
+              for r, old in metric_changes(ours, c.get("routing_table"))]
+    have = {_share_key(s): s for s in c.get("network_shares") or []}
+    diffs += [f"SMB share {s['name']}: khác {', '.join(what)}" for s in b.get("network_shares") or []
+              if _share_key(s) in have and (what := share_changes(s, have[_share_key(s)]))]
     if b.get("firewall_rules"):
         todo, skipped, _ = plan_firewall_rules(b["firewall_rules"], c.get("firewall_rules") or [])
-        names = [n for n, _, _ in todo] + [s.partition(":")[0] for s in skipped]
-        if names:
-            diffs.append(f"Rule tường lửa khác: {_names(names)}")
+        diffs += [f"Rule tường lửa khác: {n}" for n in [n for n, _, _ in todo] + [s.partition(":")[0] for s in skipped]]
     if "hosts_file" in b and b["hosts_file"] != c.get("hosts_file", ""):
         diffs.append("File hosts đã thay đổi")
     return diffs

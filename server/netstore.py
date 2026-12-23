@@ -21,7 +21,7 @@ PROFILE_COMPONENTS = ["ipv4", "ipv6", "firewall", "hosts", "shares", "route", "p
 MAX_STATE_BYTES = 2 * 1024 * 1024
 _HOST_RE = re.compile(r"^[A-Za-z0-9.:_-]{1,253}$")
 _USER_RE = re.compile(r"^[^\s\"'\\;|&<>]{1,64}$")
-_ALIAS_RE = re.compile(r'^[^"&|<>^%\r\n]{1,128}$')
+_ALIAS_RE = re.compile(r'[^"|<>\r\n]{1,128}\Z')
 
 
 class InputError(ValueError):

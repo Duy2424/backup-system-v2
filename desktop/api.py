@@ -13,6 +13,7 @@ from requests.cookies import RequestsCookieJar
 
 from desktop import fmt
 from shared import config
+from shared.text import tls_reason
 
 UA = f"BackupConsole/{config.VERSION}"
 
@@ -29,15 +30,19 @@ class ApiError(Exception):
 def normalize_url(url):
     """Them http:// neu thieu va bo / cuoi, vd '100.64.1.2:5000' thanh 'http://100.64.1.2:5000'. Sai dang thi nem
     ValueError kem thong bao tieng Viet."""
-    u = (url or "").strip().rstrip("/")
+    u = (url or "").strip()
     if not u:
         raise ValueError("Nhập địa chỉ server, vd http://may-chu.tailnet.ts.net:5000")
     if "://" not in u:
         u = "http://" + u
-    p = urlsplit(u)
-    if p.scheme not in ("http", "https") or not p.hostname:
+    try:
+        p = urlsplit(u)
+        ok = p.scheme in ("http", "https") and p.hostname and p.port != 0  # cong go sai thi doc p.port la nem ValueError
+    except ValueError:
+        ok = False
+    if not ok:
         raise ValueError("Địa chỉ server dạng http://ten-may:5000 hoặc https://backup.congty.vn")
-    return u
+    return u.rstrip("/")
 
 
 class Api:
@@ -85,10 +90,12 @@ class Api:
             r = self._session().request(method, url, json=json, params=params, headers=headers,
                                         timeout=timeout or self.timeout)
         except requests.exceptions.SSLError as e:
-            raise ApiError(0, f"Lỗi chứng chỉ HTTPS của {self.host}: {e.__class__.__name__}. "
-                              "Chọn file CA của server ở màn hình đăng nhập.", "tls") from None
+            why = tls_reason(e, "Chọn file CA của server ở màn hình đăng nhập.")
+            raise ApiError(0, f"Lỗi HTTPS với {self.host}: {why}", "tls") from None
         except requests.exceptions.Timeout:
-            raise ApiError(0, f"Server {self.host} không trả lời kịp (quá {timeout or self.timeout} giây)",
+            # Server chi noi HTTP nhan duoc loi chao TLS thi im lang cho tiep, nen go nham https:// cung thanh het gio
+            hint = "" if self.csrf or self.base.startswith("http://") else ". Server không dùng HTTPS thì hãy gõ http://"
+            raise ApiError(0, f"Server {self.host} không trả lời kịp (quá {timeout or self.timeout} giây){hint}",
                            "timeout") from None
         except requests.exceptions.RequestException:
             raise ApiError(0, f"Không kết nối được server {self.host}. Kiểm tra mạng / Tailscale "

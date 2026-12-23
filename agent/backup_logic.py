@@ -22,9 +22,10 @@ import zstandard
 from shared import config
 from shared.encryption_utils import EncryptWriter
 from shared.snapshot import ExcludeMatcher, long_path, scan_files, tar_name
-from shared.text import vn_bytes, vn_int, vn_mb, vn_num
+from shared.text import os_reason, vn_bytes, vn_int, vn_mb, vn_num, vn_secs
 from agent import sql_registry, system_state
 from agent.remote_storage import RemoteStorageClient
+from agent.winexec import CaptureError
 
 log = logging.getLogger("agent.backup")
 
@@ -161,17 +162,19 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
 
     try:
         # 1. Danh sach file, chi lay metadata, chua doc noi dung
-        file_list, used_paths, skipped, partial, khos = [], [], [], [], []
+        file_list, used_paths, skipped, partial, khos, missing = [], [], [], [], [], []
         if do_files:
             want = paths or config.DEFAULT_BACKUP_PATHS
             used_paths = [p for p in want if os.path.exists(p)]
+            if paths:
+                missing = [{"path": p, "error": "không tồn tại"} for p in want if p not in used_paths]
             if not used_paths:
                 raise ValueError("Không tìm thấy nguồn nào để sao lưu: "
                                  + (", ".join(map(str, want[:3])) or "chưa chọn thư mục"))
             progress(2, "Đang quét thư mục...")
             matcher = ExcludeMatcher.from_config(config)
             file_list = list(scan_files(used_paths, matcher,
-                                        on_error=lambda p, e: skipped.append({"path": p, "error": str(e)})))
+                                        on_error=lambda p, e: skipped.append({"path": p, "error": os_reason(e)})))
             khos = list(matcher.khos.values())
             if khos and not file_list:
                 raise ValueError(f"Không có gì để sao lưu ngoài kho v2: {', '.join(khos)}")
@@ -181,14 +184,25 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
 
         # 2. Cau hinh he thong, SQL, Registry
         progress(6, "Đang ghi nhận cấu hình hệ thống...")
-        sys_state = system_state.capture_system_state(comps)
-        bak_files, reg_files = [], []
+        try:
+            sys_state = system_state.capture_system_state(comps)
+        except CaptureError as e:
+            if not do_files:
+                raise
+            sys_state, comps = {}, ["files"]
+            missing.append({"path": "cấu hình Windows", "error": e.reason})
+        bak_files, reg_files, sql_dir = [], [], os.path.join(work_dir, "sql")
         if is_full:
-            if sql_registry.has_sql_server():
+            instances, failed = sql_registry.sql_instances()
+            missing += failed
+            for instance in instances:
                 progress(8, "Đang sao lưu SQL Server...")
-                bak_files = sql_registry.backup_all_sql(os.path.join(work_dir, "sql"))
+                files, failed = sql_registry.backup_instance(instance, sql_dir)
+                bak_files += files
+                missing += failed
             progress(10, "Đang xuất Windows Registry...")
-            reg_files = sql_registry.backup_registry(os.path.join(work_dir, "registry"))
+            reg_files, failed = sql_registry.backup_registry(os.path.join(work_dir, "registry"))
+            missing += failed
 
         # 3. Pipeline tar, zstd, AES-GCM, upload
         client = RemoteStorageClient(config.SERVER_URL, headers=user.get("_auth_headers"))
@@ -247,12 +261,12 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                     "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                     "backup_type": backup_type, "components": comps, "paths": used_paths,
                     "version": FORMAT_VERSION, "compression": "zstd", "has_files": do_files,
-                    "has_sql": bool(bak_files), "has_registry": bool(reg_files),
+                    "has_sql": bool(bak_files), "has_registry": bool(reg_files), "windows": sql_registry.windows_id(),
                 }
                 _add_json(tar, "_meta/metadata.json", meta)
                 _add_json(tar, "_meta/system_state.json", sys_state)
                 for b in bak_files:
-                    tar.add(b, arcname=f"_sql/{os.path.basename(b)}")
+                    tar.add(b, arcname=f"_sql/{os.path.relpath(b, sql_dir)}")
                 for r in reg_files:
                     tar.add(r, arcname=f"_registry/{os.path.basename(r)}")
 
@@ -260,7 +274,7 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                     try:
                         f = open(long_path(abs_path), "rb")
                     except OSError as e:
-                        skipped.append({"path": abs_path, "error": str(e)})
+                        skipped.append({"path": abs_path, "error": os_reason(e)})
                         done[0] += st.st_size
                         continue
                     with f:
@@ -304,17 +318,18 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
         stats = {"seconds": round(secs, 2), "bytes_source": total_bytes, "bytes_tar": counter.n,
                  "bytes_uploaded": upload_result["size"], "files": len(snap_files), "skipped": len(skipped)}
         msg = (f"Sao lưu xong: {vn_int(len(snap_files))} file, gửi {vn_bytes(upload_result['size'])} "
-               f"trong {vn_num(secs)} giây")
+               f"trong {vn_secs(secs)}")
         if skipped:
-            msg += f" (bỏ qua {len(skipped)} file không đọc được)"
+            msg += f" (bỏ qua {vn_int(len(skipped))} file không đọc được)"
         progress(100, msg, cancellable=False)
         return {
             "success": True, "filename": filename, "size": upload_result["size"],
             "sha256": upload_result["sha256"], "components": comps,
-            "missing": [p for p in paths if p not in used_paths] if do_files and paths else [], "kho_skipped": khos,
+            "missing": missing, "kho_skipped": khos, "unreadable": skipped,
             "snapshot_summary": {"total_files": len(snap_files),
                                  "total_size": snapshot["total_size"] if do_files else 0,
-                                 "components": comps, "skipped": len(skipped)},
+                                 "components": comps, "skipped": len(skipped), "registry": bool(reg_files),
+                                 "databases": [os.path.relpath(b, sql_dir)[:-4] for b in bak_files]},
             "stats": stats,
         }
     finally:

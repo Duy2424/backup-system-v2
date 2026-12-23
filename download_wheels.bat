@@ -19,11 +19,18 @@ if not defined REQ (
 )
 if not exist wheels mkdir wheels
 
-python -m pip download -r %REQ% --dest wheels --platform win_amd64 ^
+rem Python nao cung tai duoc, nhung lenh python co khi khong nam tren PATH, con lenh py co khi tro toi ban da go
+set PYBOOT=python
+py --version > nul 2>&1 && set "PYBOOT=py"
+py -3.11 --version > nul 2>&1 && set "PYBOOT=py -3.11"
+
+%PYBOOT% -m pip download -r %REQ% --dest wheels --platform win_amd64 ^
     --python-version 311 --implementation cp --only-binary :all:
 if errorlevel 1 (
-    echo [LOI] Tai that bai - kiem tra ket noi Internet.
-) else (
-    echo [OK] Da tai %REQ% vao thu muc wheels.
+    echo [LOI] Tai that bai. May nay can co Python va Internet.
+    if not defined NO_PAUSE pause
+    exit /b 1
 )
+echo [OK] Da tai %REQ% vao thu muc wheels.
 if not defined NO_PAUSE pause
+exit /b 0

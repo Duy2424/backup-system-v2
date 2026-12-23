@@ -20,9 +20,9 @@ class ChunkerParams:
 
     def __post_init__(self):
         if not (64 <= self.min_size <= self.avg_size <= self.max_size):
-            raise ValueError("Can 64 <= min <= avg <= max")
+            raise ValueError("Cần 64 <= min <= avg <= max")
         if self.avg_size < 256 or self.max_size < 1024:
-            raise ValueError("avg >= 256 va max >= 1024 (gioi han cua fastcdc)")
+            raise ValueError("avg phải từ 256, max phải từ 1024 (giới hạn của fastcdc)")
 
     def to_dict(self):
         return {"algorithm": ALGORITHM, **asdict(self)}

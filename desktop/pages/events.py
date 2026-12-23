@@ -33,7 +33,6 @@ class EventsPage(Page):
         self.table.itemSelectionChanged.connect(self._detail)
         c.add(self.table, 1)
         self.empty = EmptyState("bell", "Không có sự kiện nào")
-        self.empty.hide()
         c.add(self.empty)
         split = ListDetail(c)
         self.detail, self.dl = split.card, split.body
@@ -62,7 +61,7 @@ class EventsPage(Page):
                                    (e.get("title"), e.get("message")),
                                    pill_cell(ack, "warn") if ack == "Chờ xác nhận" else ack]))
         self.table.fill(rows)
-        self.count.setText(f"{d.get('alerts_open') or 0} cảnh báo chưa xác nhận")
+        self.count.setText(f"{fmt.fmt_int(d.get('alerts_open') or 0)} cảnh báo chưa xác nhận")
         self.table.setVisible(bool(rows))
         self.empty.hide()
         if not rows:

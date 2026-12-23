@@ -21,7 +21,7 @@ import requests
 from shared import config
 from shared.fileops import write_json
 from shared.fsacl import is_elevated, restrict_to_owner
-from shared.text import os_name
+from shared.text import os_name, tls_reason
 
 log = logging.getLogger("agent.identity")
 ENV_CODE = "BACKUP_AGENT_TOKEN"
@@ -94,6 +94,23 @@ def forget_enroll_code():
         log.warning("Không xoá được mã đăng ký khỏi %s: %s - hãy xoá dòng AGENT_TOKEN bằng tay", path, e)
 
 
+_OFFLINE = (("10061", "server chưa chạy, sai cổng, hoặc bị tường lửa chặn"),  # ma loi cua Windows
+            ("getaddrinfo", "không tìm thấy tên máy này, xem lại SERVER_URL hoặc Tailscale"),
+            ("10051|10065", "máy này không có đường tới server, xem lại mạng hoặc Tailscale"),
+            ("10053|10054|RemoteDisconnected", "kết nối bị ngắt giữa chừng"))
+
+
+def offline_reason(e, server_url):
+    """Vi sao khong goi duoc server va viec can lam. str(e) cua requests la mot dong dai toan ten lop Python."""
+    text = str(e)
+    if isinstance(e, requests.exceptions.SSLError):
+        return tls_reason(e, f"Khai file CA của công ty ở SERVER_CA trong {config.AGENT_CONFIG_FILE} rồi chạy lại agent.")
+    if isinstance(e, requests.Timeout):
+        hint = ". Server không dùng HTTPS thì SERVER_URL phải là http://" if server_url.startswith("https://") else ""
+        return f"server không trả lời kịp{hint}"
+    return next((reason for codes, reason in _OFFLINE if re.search(codes, text)), text)
+
+
 def identity_path():
     return config.AGENT_IDENTITY_FILE or os.path.join(config.INSTANCE_DIR, "agent_identity.json")
 
@@ -161,7 +178,8 @@ class Identity:
             r = s.post(f"{server_url.rstrip('/')}/api/agents/enroll", json=body, timeout=20, verify=verify,
                        headers={"X-Enroll-Token": code})
         except requests.RequestException as e:
-            raise EnrollError(f"Không kết nối được server {server_url}: {e.__class__.__name__}", retry=True) from None
+            raise EnrollError(f"Không kết nối được server {server_url}: {offline_reason(e, server_url)}",
+                              retry=True) from None
         try:
             d = r.json()
         except ValueError:

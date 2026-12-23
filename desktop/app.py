@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from desktop import APP_NAME, ORG_NAME, icons, theme
 from shared import config
+from shared.log import log_crashes
 
 log = logging.getLogger("desktop")
 
@@ -28,6 +29,7 @@ def _setup_logging():
     root.addHandler(h)
     root.setLevel(logging.INFO)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
+    log_crashes()
 
 
 def _windows_taskbar_id():

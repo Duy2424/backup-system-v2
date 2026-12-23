@@ -313,7 +313,7 @@ class SysinfoDialog(Dialog):
             ("Địa chỉ IP", ", ".join(d.get("ips") or []) or "–"),
             ("Agent", f"{d.get('agent_version')} · Python {d.get('python')} · engine {d.get('engine')}"),
             ("Quyền quản trị", "Có (SYSTEM / Administrator)" if d.get("elevated") else
-             "KHÔNG - sao lưu / khôi phục cấu hình mạng sẽ lỗi"),
+             "Không: vẫn sao lưu được, Windows chỉ từ chối khi khôi phục cấu hình mạng"),
             ("Server", d.get("server_url")), ("Kho v2", d.get("v2_repo") or "– (engine v1)"),
         ]
         self.body.addWidget(kv_grid(pairs, 130))
@@ -352,7 +352,6 @@ class AgentsPage(Page):
                                 "Bấm Thêm máy để lấy cấu hình cho agent trên máy cần sao lưu.",
                                 button("Thêm máy", "plus", "primary", on_click=self.add_machine))
         left.add(self.empty)
-        self.empty.hide()
         split = ListDetail(left)
         self.detail, self.dl = split.card, split.body
         self.lay.addWidget(split, 1)
@@ -361,7 +360,7 @@ class AgentsPage(Page):
     def open_with(self, select=None, add=False, **_):
         self._want = select
         if add:
-            QTimer.singleShot(0, self.add_machine)
+            QTimer.singleShot(0, self, self.add_machine)
 
     def refresh(self):
         self.load("agents", lambda: self.api.get("/api/ui/agents"), self._loaded)
@@ -375,7 +374,7 @@ class AgentsPage(Page):
             rpo = a.get("rpo") or {}
             name_tip = f"{a.get('hostname')} · mã {a.get('uid') or 'chưa đăng ký (bản cũ)'}"
             rows.append((a["id"], [(a["name"], name_tip), agent_pill_cell(a), ctrl, a.get("ip") or "–",
-                                   rpo_pill_cell(rpo.get("status")) if a.get("last_backup") or rpo else "–",
+                                   rpo_pill_cell(rpo) if a.get("last_backup") or rpo else "–",
                                    (fmt.fmt_relative(a.get("last_backup")), rpo.get("message")),
                                    a.get("version") or "–", (a.get("engine") or "–").upper()]))
         self.table.fill(rows)
@@ -416,7 +415,7 @@ class AgentsPage(Page):
         rpo = a.get("rpo") or {}
         if rpo:
             r = QHBoxLayout()
-            r.addWidget(rpo_pill(rpo.get("status")))
+            r.addWidget(rpo_pill(rpo))
             r.addWidget(label(rpo.get("message") or "", "muted", wrap=True), 1)
             self.dl.addLayout(r)
         elev = a.get("elevated")
@@ -432,8 +431,8 @@ class AgentsPage(Page):
             ("Đang làm", f"Tác vụ #{a['current_job']}" if a.get("current_job") else "–"),
         ], 120))
         if elev is False:
-            warn = label("Agent không chạy bằng quyền quản trị: sao lưu / khôi phục IP, tường lửa, route sẽ thất bại. "
-                         "Cài lại bằng deploy\\agent\\cai_dat_agent.ps1.", "errorText", wrap=True)
+            warn = label("Agent không chạy bằng quyền quản trị: vẫn sao lưu được nhưng Windows sẽ từ chối khi khôi phục IP, "
+                         "tường lửa, route. Cài lại bằng deploy\\agent\\cai_dat_agent.ps1.", "errorText", wrap=True)
             self.dl.addWidget(warn)
         self.dl.addWidget(hline())
         live = a.get("connected")

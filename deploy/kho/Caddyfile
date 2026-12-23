@@ -18,6 +18,7 @@
 	tls certs/server.crt certs/server.key {
 		client_auth {
 			mode require_and_verify
+			# Caddy 2.11 bao hai dong trusted_* la kieu cu nhung van nhan
 			trusted_ca_cert_file certs/ca.crt
 			# Danh sach may duoc phep, moi dong la "trusted_leaf_cert_file certs/clients/<ten>.crt".
 			# make_certs.ps1 sinh lai file nay, may nao mat dong la bi thu hoi.

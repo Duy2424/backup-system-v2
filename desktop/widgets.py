@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDialog
                                QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter,
                                QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
                                QToolButton, QVBoxLayout, QWidget)
-from shiboken6 import isValid
 
 from desktop import fmt, icons, theme
 
@@ -217,8 +216,11 @@ def _job_status(status):
     return fmt.JOB_STATUS.get(status, (status, ""))
 
 
-def _rpo(status):
-    return fmt.RPO.get(status or "do", fmt.RPO["do"])
+def _rpo(rpo):
+    rpo = rpo or {}
+    if not rpo.get("last_ok"):  # van do, nhung chua co han nao de qua
+        return "Chưa có bản", "err"
+    return fmt.RPO.get(rpo.get("status"), fmt.RPO["do"])
 
 
 def _agent_state(a):
@@ -237,12 +239,12 @@ def job_pill_cell(status):
     return pill_cell(*_job_status(status))
 
 
-def rpo_pill(status):
-    return Pill(*_rpo(status))
+def rpo_pill(rpo):
+    return Pill(*_rpo(rpo))
 
 
-def rpo_pill_cell(status):
-    return pill_cell(*_rpo(status))
+def rpo_pill_cell(rpo):
+    return pill_cell(*_rpo(rpo))
 
 
 def agent_pill(a):
@@ -408,6 +410,7 @@ class EmptyState(QWidget):
             lay.addWidget(action, 0, Qt.AlignHCenter)
         lay.addStretch(1)
         self._first = (title, text)
+        self.hide()  # so lieu chua ve thi chua biet la rong
 
     def show_for(self, filtered):
         """Noi ro vi sao rong: chua co gi (chu va nut goc), hay bo loc / o tim khong khop muc nao."""
@@ -923,7 +926,7 @@ class Toast(QFrame):
     def _gone(self):
         host = self.parent()
         self.deleteLater()
-        QTimer.singleShot(0, lambda: isValid(host) and restack_toasts(host))
+        QTimer.singleShot(0, host, lambda: restack_toasts(host))
 
 
 def restack_toasts(win):

@@ -40,7 +40,7 @@ if (-not $CaddyDir) { $CaddyDir = Split-Path -Parent $MyInvocation.MyCommand.Pat
 if (-not $OutDir) { $OutDir = Join-Path $CaddyDir 'certs' }
 $clientsDir = Join-Path $OutDir 'clients'
 $revokedDir = Join-Path $OutDir 'revoked'
-$namePattern = '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$'
+$namePattern = '^(?!ca$)[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$'   # ca.crt nam chung thu muc voi chung chi cua cac may
 
 function Find-OpenSsl {
     $c = Get-Command openssl -ErrorAction SilentlyContinue
@@ -78,12 +78,14 @@ function Sign-Cert([string]$name, [string]$keyPath, [string]$crtPath, [string]$e
 }
 
 function Update-AllowList {
-    $lines = @('# Danh sach may duoc phep goi API kho (allow-list cua Caddy). FILE NAY DO make_certs.ps1 SINH LAI.',
+    # Danh sach trong thi Caddy cho moi chung chi do CA ky, ke ca cai vua thu hoi, nen ca.crt luon nam trong do
+    $lines = @('# Danh sach may duoc phep goi API kho. File nay do make_certs.ps1 sinh lai.',
                '# Moi may mot dong:  trusted_leaf_cert_file certs/clients/<ten>.crt',
-               '# Thu hoi = make_certs.ps1 -Revoke <ten> roi khoi dong lai Caddy.',
+               '# Muon thu hoi thi chay make_certs.ps1 -Revoke <ten> roi khoi dong lai Caddy.',
+               '# Dung xoa dong ca.crt: danh sach trong thi chung chi da thu hoi lai vao duoc.',
                "# Cap nhat: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
     $certs = @()
-    if (Test-Path $clientsDir) { $certs = @(Get-ChildItem -LiteralPath $clientsDir -Filter '*.crt' | Sort-Object Name) }
+    if (Test-Path -LiteralPath $clientsDir) { $certs = @(Get-ChildItem -LiteralPath $clientsDir -Filter '*.crt' | Sort-Object Name) }
     if ($PrintOnly -and $Client) { $certs = @([pscustomobject]@{ Name = "$Client.crt" }) }
     foreach ($c in $certs) {
         $rel = ($OutDir.TrimEnd('\') -replace [regex]::Escape($CaddyDir.TrimEnd('\')), '').TrimStart('\') -replace '\\', '/'
@@ -92,7 +94,8 @@ function Update-AllowList {
     }
     if ($certs.Count -eq 0) { $lines += '# (chua co may nao - moi chung chi do ca.crt ky deu vao duoc)' }
     Write-Text (Join-Path $CaddyDir 'clients.caddy') (($lines -join "`r`n") + "`r`n")
-    Write-Host "Allow-list: $($certs.Count) may -> $(Join-Path $CaddyDir 'clients.caddy')"
+    $count = @($certs | Where-Object { $_.Name -ne 'ca.crt' }).Count
+    Write-Host "Allow-list: $count may -> $(Join-Path $CaddyDir 'clients.caddy')"
 }
 
 if (-not ($InitCA -or $Server -or $Client -or $Revoke)) {
@@ -109,7 +112,7 @@ New-Dir $clientsDir
 
 if ($InitCA) {
     $caKey = Join-Path $OutDir 'ca.key'
-    if ((Test-Path $caKey) -and -not $Force) {
+    if ((Test-Path -LiteralPath $caKey) -and -not $Force) {
         Write-Host "CA da co ($caKey). Dung -Force neu muon tao lai (moi chung chi cu se khong con hop le)."
     } else {
         Invoke-OpenSsl @('req', '-x509', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
@@ -130,7 +133,7 @@ if ($Server) {
 if ($Client) {
     if ($Client -notmatch $namePattern) { Write-Host "Ten may khong hop le: $Client (chu, so, . _ -)"; exit 1 }
     $crt = Join-Path $clientsDir "$Client.crt"
-    if ((Test-Path $crt) -and -not $Force) { Write-Host "Da co chung chi cho $Client (dung -Force de cap lai)"; exit 1 }
+    if ((Test-Path -LiteralPath $crt) -and -not $Force) { Write-Host "Da co chung chi cho $Client (dung -Force de cap lai)"; exit 1 }
     $ext = "basicConstraints=CA:FALSE`nkeyUsage=critical,digitalSignature`nextendedKeyUsage=clientAuth`n"
     Sign-Cert $Client (Join-Path $clientsDir "$Client.key") $crt $ext
     if (-not $PrintOnly) { Copy-Item -LiteralPath (Join-Path $OutDir 'ca.crt') -Destination (Join-Path $clientsDir 'ca.crt') -Force }
@@ -138,7 +141,7 @@ if ($Client) {
     Write-Host "   $crt"
     Write-Host "   $(Join-Path $clientsDir "$Client.key")"
     Write-Host "   $(Join-Path $clientsDir 'ca.crt')"
-    Write-Host "Dung: python -m core ... --repo https://<IP Tailscale PC>:8443 --cert <ten>.crt --key <ten>.key --ca ca.crt"
+    Write-Host "Dung: .venv\Scripts\python -m core ... --repo https://<IP Tailscale PC>:8443 --cert <ten>.crt --key <ten>.key --ca ca.crt"
 }
 
 if ($Revoke) {
@@ -149,7 +152,7 @@ if ($Revoke) {
     foreach ($ext in 'crt', 'key') {
         $src = Join-Path $clientsDir "$Revoke.$ext"
         if ($PrintOnly) { Write-Host "MOVE $src -> $(Join-Path $revokedDir "$Revoke.$stamp.$ext")"; $moved++; continue }
-        if (Test-Path $src) { Move-Item -LiteralPath $src -Destination (Join-Path $revokedDir "$Revoke.$stamp.$ext"); $moved++ }
+        if (Test-Path -LiteralPath $src) { Move-Item -LiteralPath $src -Destination (Join-Path $revokedDir "$Revoke.$stamp.$ext"); $moved++ }
     }
     if ($moved -eq 0) { Write-Host "Khong co chung chi nao ten $Revoke"; exit 1 }
     Write-Host "Da thu hoi $Revoke (chuyen vao certs\revoked\). Khoi dong lai Caddy de ap dung."

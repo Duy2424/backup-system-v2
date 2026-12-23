@@ -66,6 +66,7 @@ def api_agent_enroll():
                                                 str(d.get("version") or "")[:20] or None, ip, info or None)
     except database.EnrollRefused as e:
         enroll_limiter.fail(ip)
+        log.warning("Từ chối đăng ký máy từ %s: %s", ip, e)
         raise ApiError(401, str(e), f"enroll_{e.code}") from None
     except database.AgentConflict as e:
         raise ApiError(409, str(e), "conflict") from None
@@ -140,12 +141,12 @@ def api_poll():
     uid = g.agent_user["id"]
     aid = _touch_agent(current_job=None)
     me = rt().hub.open_poll("job", aid)
+    # Lam truoc: job giao vao ket noi cua agent vua tat thi agent moi khong he biet, chay lai chu khong bao that bai
+    for jid in database.requeue_lost_jobs(uid, aid):
+        log.warning("Job #%s: máy #%s hỏi việc tiếp mà chưa nhận được job này - giao lại", jid, aid)
     if request.args.get("startup") == "1":
         for j in database.fail_running_jobs(aid, "Agent khởi động lại khi tác vụ đang chạy"):
             notify.job_finished(j, host=database.agent_label(g.agent), user_id=uid)
-    else:
-        for jid in database.requeue_lost_jobs(uid, aid):
-            log.warning("Job #%s: máy #%s hỏi việc tiếp mà chưa nhận được job này - giao lại", jid, aid)
     wait = _float(request.args.get("wait"), 0, 0, 25)
     with_rpc = request.args.get("rpc") == "1"  # agent moi: luc ranh chi giu mot long-poll cho ca viec lan dieu khien
     st = rt()

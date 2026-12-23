@@ -14,7 +14,7 @@ from datetime import datetime
 import requests
 
 from shared import config, database
-from shared.text import vn_bytes, vn_int, vn_num
+from shared.text import vn_bytes, vn_int, vn_secs
 
 log = logging.getLogger("notify")
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -35,7 +35,11 @@ def settings():
 
 def telegram(method, token, http_timeout=15, **params):
     for attempt in (0, 1):
-        r = requests.post(API.format(token=token, method=method), json=params, timeout=http_timeout)
+        try:
+            r = requests.post(API.format(token=token, method=method), json=params, timeout=http_timeout)
+        except requests.RequestException as e:  # loi goc kem ca URL co token, khong duoc de lot ra log hay len app
+            raise RuntimeError("Telegram không trả lời kịp" if isinstance(e, requests.Timeout) else
+                               "Không kết nối được api.telegram.org, hãy kiểm tra mạng và tường lửa của server") from None
         try:
             d = r.json()
         except ValueError:
@@ -91,7 +95,7 @@ def send_event(ev, buttons=True, force=False):
         database.set_event_telegram(ev["id"], m["message_id"])
         LAST_ERROR = ""
         return m["message_id"]
-    except (requests.RequestException, RuntimeError) as e:
+    except RuntimeError as e:
         LAST_ERROR = str(e)
         log.warning("Không gửi được Telegram cho sự kiện #%s: %s", ev["id"], e)
         return None
@@ -124,7 +128,7 @@ def send_digest(evs, title=None):
         m = telegram("sendMessage", s["token"], chat_id=s["chat_id"], text=text[:4000], parse_mode="HTML")
         LAST_ERROR = ""
         return m["message_id"]
-    except (requests.RequestException, RuntimeError) as e:
+    except RuntimeError as e:
         LAST_ERROR = str(e)
         log.warning("Không gửi được tin tóm tắt Telegram (%d sự kiện): %s", len(evs), e)
         return None
@@ -236,7 +240,7 @@ def after_web_ack(ev):
         try:
             telegram("editMessageText", s["token"], chat_id=s["chat_id"], message_id=ev["telegram_msg_id"],
                      text=format_event(ev), parse_mode="HTML")
-        except (requests.RequestException, RuntimeError) as e:
+        except RuntimeError as e:
             log.info("Không sửa được tin Telegram của sự kiện #%s: %s", ev["id"], e)
     if SYNC:
         _edit()
@@ -304,7 +308,7 @@ def from_webhook(payload, user_id=None):
     if t == "verify":
         ok = payload.get("result") == "OK"
         msg = (f"{vn_int(payload.get('ok', 0))}/{vn_int(payload.get('checked', 0))} file khớp SHA-256, "
-               f"{vn_bytes(payload.get('bytes', 0))}, {vn_num(payload.get('seconds', 0), 1)} giây"
+               f"{vn_bytes(payload.get('bytes', 0))}, {vn_secs(payload.get('seconds', 0))}"
                f" (snapshot {str(payload.get('snapshot', ''))[:12]})")
         if not ok and payload.get("failed"):
             msg += "; lỗi: " + "; ".join(f"{f.get('path')}: {f.get('error')}" for f in payload["failed"][:3])
@@ -317,7 +321,7 @@ def from_webhook(payload, user_id=None):
         return notify("anomaly", f"CỔNG CHẶN BẤT THƯỜNG: không gửi gì lên kho{where}", msg, "err", user_id, data=payload)
     if t == "verify_sql":
         ok = payload.get("result") == "OK"
-        msg = f"CSDL {payload.get('database')} khôi phục ra {payload.get('restored_as')}, DBCC CHECKDB mã {payload.get('checkdb_exit')}, {payload.get('seconds')} giây"
+        msg = f"CSDL {payload.get('database')} khôi phục ra {payload.get('restored_as')}, DBCC CHECKDB mã {payload.get('checkdb_exit')}, {vn_secs(payload.get('seconds') or 0)}"
         return notify("verify", ("Khôi phục thử CSDL: OK" if ok else "Khôi phục thử CSDL: LỖI") + where, msg,
                       "ok" if ok else "err", user_id, data=payload, buttons=not ok)
     title = str(payload.get("title") or payload.get("type") or "Thông báo")
@@ -349,7 +353,7 @@ class TelegramPoller(threading.Thread):
                                   allowed_updates=["message", "callback_query"]):
                     self.offset = u["update_id"] + 1
                     self.handle(u, s["token"])
-            except (requests.RequestException, RuntimeError) as e:
+            except RuntimeError as e:
                 log.warning("Telegram getUpdates lỗi: %s", e)
                 self._halt.wait(self.idle)
             except Exception:  # noqa: BLE001

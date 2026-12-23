@@ -19,8 +19,9 @@ def ts(v):
         return s
 
 
-def job_out(j, names=None):
-    """names la {agent_id: ten hien thi}, de app biet job chay tren may nao."""
+def job_out(j, names=None, full=False):
+    """names la {agent_id: ten hien thi}, de app biet job chay tren may nao. full: kem ket qua chi tiet, co the dai hang
+    chuc KB nen danh sach chi bao la co."""
     p = database.load_json(j.get("params")) or {}
     names = names or {}
     params = {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
@@ -36,7 +37,7 @@ def job_out(j, names=None):
             "cancel_requested": bool(j.get("cancel_requested")),
             "agent_id": j.get("agent_id"), "agent_name": names.get(j.get("agent_id")),
             "claimed_by": j.get("claimed_by"), "claimed_by_name": names.get(j.get("claimed_by")),
-            "params": params, "result": j.get("result") or None}
+            "params": params, "has_result": bool(j.get("result")), **({"result": j.get("result") or None} if full else {})}
 
 
 def backup_kind(filename):
@@ -51,7 +52,7 @@ def backup_out(b):
             "components": ss.get("components") or [], "files": ss.get("total_files"),
             "source_bytes": ss.get("total_size"), "paths": database.load_json(b.get("paths")) or [],
             "stats": st if isinstance(st := database.load_json(b.get("stats")) or {}, dict) else {},
-            "kind": backup_kind(b["filename"]),
+            "kind": backup_kind(b["filename"]), "databases": ss.get("databases"), "registry": bool(ss.get("registry")),
             "copy": ss.get("copy"), "host": b.get("host"), "agent_id": b.get("agent_id")}
 
 
