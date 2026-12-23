@@ -12,6 +12,7 @@ from desktop import fmt
 from desktop.pages.base import FormDialog, Page
 from desktop.widgets import (Card, Dialog, EmptyState, Table, button, choose, confirm, fill_combo, first_online,
                              fit_to_screen, label, toast)
+from shared.text import file_error
 
 SOURCE = {"capture": "Chụp từ máy", "manual": "Nhập tay", "import": "Nhập file"}
 
@@ -23,7 +24,7 @@ def _save(path, data):
         with open(path, "wb") as f:
             f.write(data)
     except OSError as e:
-        raise OSError(f"Không ghi được {fmt.file_error(e, path)}") from None
+        raise OSError(f"Không ghi được {file_error(e, path)}") from None
 
 
 def text_dialog(parent, title, text, save_name=None):
@@ -40,7 +41,7 @@ def text_dialog(parent, title, text, save_name=None):
     row.addStretch(1)
     if save_name:
         def save():
-            p, _ = QFileDialog.getSaveFileName(dlg, "Lưu file", save_name)
+            p, _ = QFileDialog.getSaveFileName(dlg, "Lưu file", fmt.file_name(save_name))
             if p:
                 try:
                     _save(p, text.encode("utf-8"))
@@ -248,7 +249,6 @@ class NetworkPage(Page):
         self.ptable.activated_id.connect(lambda _i: self.view_profile())
         c.add(self.ptable, 1)
         self.pempty = EmptyState("network", "Chưa có profile mạng", " ")  # chu doi tuy da co may tram chua, xem refresh
-        self.pempty.hide()
         c.add(self.pempty)
         pl.addWidget(c, 1)
         tabs.addTab(pw, "Profile mạng")
@@ -349,7 +349,7 @@ class NetworkPage(Page):
         j = d.get("job") if isinstance(d, dict) else None
         if j:
             toast(f"Đã tạo tác vụ #{j['id']}: {fmt.job_title(j)} trên {fmt.job_machine(j)}")
-            self.ctx.navigate("jobs", select=j["id"])
+            self.show_job(j)
 
     def capture(self):
         dlg = CaptureDialog(self, self.api, self.agents, self.comps or fmt.COMPONENTS)
@@ -364,7 +364,7 @@ class NetworkPage(Page):
             with open(p, encoding="utf-8-sig") as f:
                 state = json.load(f)
         except OSError as e:
-            return toast(f"Không đọc được {fmt.file_error(e, p)}", "err")
+            return toast(f"Không đọc được {file_error(e, p)}", "err")
         except (ValueError, RecursionError) as e:  # JSON hong, khong phai UTF-8, long qua sau
             where = f" (dòng {e.lineno}, cột {e.colno})" if isinstance(e, json.JSONDecodeError) else ""
             return toast(f"{os.path.basename(p)} không phải file JSON hợp lệ{where}", "err")
@@ -511,11 +511,13 @@ class NetworkPage(Page):
         if not b or not r:
             return
         opts = [("import", "Nhập script .rsc")]
+        ways = ["Nhập script .rsc chỉ thêm vào cấu hình đang chạy và dừng ở mục đầu tiên router đã có sẵn, "
+                "nên hợp với router vừa xoá trắng."]
         if b.get("has_binary"):
             opts.append(("binary", "Nạp file .backup (router khởi động lại)"))
-        mode = choose(self, "Khôi phục router",
-                      f"Khôi phục “{r['name']}” từ bản #{b['id']} ({fmt.fmt_date(b.get('created_at'))}).\n"
-                      "Cấu hình hiện tại của router sẽ bị thay. Chọn cách khôi phục:", opts, danger=True)
+            ways.append("Nạp file .backup thay toàn bộ cấu hình hiện tại.")
+        mode = choose(self, "Khôi phục router", "\n\n".join([
+            f"Khôi phục “{r['name']}” từ bản #{b['id']} ({fmt.fmt_date(b.get('created_at'))})", *ways]), opts, danger=True)
         if not mode:
             return
         self.act(lambda: self.api.post(f"/api/ui/net/router-backups/{b['id']}/restore",

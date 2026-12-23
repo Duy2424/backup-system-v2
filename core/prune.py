@@ -1,8 +1,9 @@
 """
 Don kho theo chinh sach giu ban, mac dinh 24 gio / 7 ngay / 4 tuan / 3 thang.
 
-Chay tren may giu kho, sau khi tat API kho. Trinh tu: chep blob con dung sang pack moi, xoa snapshot het han, xoa pack
-thua, roi dung lai index va kiem tra cac snapshot con giu. Bi ngat giua chung thi chi con thua vai pack mo coi.
+Chay tren may giu kho, sau khi tat API kho. Trinh tu: xoa snapshot het han, xoa pack khong con ai dung, chep mau con dung
+trong cac pack con lai sang pack moi, roi dung lai index va kiem tra cac snapshot con giu. Xoa truoc chep sau thi o dia day
+van don duoc. Bi ngat giua chung thi chi con thua vai pack mo coi.
 
 Prune lay khoa doc quyen (core/locks.py) nen khong chay duoc khi API kho dang bat hoac dang co ban sao luu ghi thang vao
 thu muc kho. Trong luc don, ban sao luu moi bi tu choi. Ke hoach lap truoc khi co khoa duoc xet lai truoc khi xoa.
@@ -39,6 +40,11 @@ class AdminLocalRepo(LocalRepo):
 
     def delete_snapshot(self, sid):
         self._rm(self.root / "snapshots" / sid)
+
+    def clear_tmp(self):
+        """File ghi do luc mat dien. Chi goi khi giu khoa doc quyen, vi luc do khong ai dang ghi."""
+        for p in (self.root / "tmp").glob("*.tmp"):
+            self._rm(p)
 
     def delete_pack(self, pid):
         self._rm(self._pack_path(pid))
@@ -135,9 +141,16 @@ def run_prune(repo, plan, log=print):
         now = frozenset(s["id"] for s in be.list_snapshots())
         if now != plan.snapshots:
             raise RepoError("Kho đã có snapshot mới từ lúc lập kế hoạch dọn - chạy lại lệnh dọn kho")
+        be.clear_tmp()
         be._index = None
         before = sum(be._pack_path(p).stat().st_size for p in be.list_packs())
-        # 1. Chep blob con dung sang pack moi. Blob giu nguyen, chi ma hoa lai index.
+        # 1. Xoa snapshot het han, roi cac pack chi rieng chung dung
+        for sid in plan.forget:
+            be.delete_snapshot(sid)
+            log(f"Xoá snapshot {sid[:12]}")
+        for pid in plan.delete_packs:
+            be.delete_pack(pid)
+        # 2. Chep blob con dung sang pack moi roi xoa pack cu. Blob giu nguyen, chi ma hoa lai index.
         for pid, live in plan.repack.items():
             data = be.get_pack(pid)
             entries = {e.id.hex(): e for e in packer.verify_pack(data, pid, repo.keys, read_data=False)}
@@ -151,16 +164,10 @@ def run_prune(repo, plan, log=print):
                 w.add(e.id, packer.blob_of(data, e), e.raw_length)
             new_id, new_data, _ = w.finish()
             be.put_pack(new_id, new_data)
+            be._rm(be._pack_path(pid))  # khong goi delete_pack, vi no bat put_pack doc lai index cua ca kho
             log(f"Chép lại pack {pid[:12]}: giữ {len(live)} mẩu -> {new_id[:12]}")
-        # 2. Xoa snapshot het han
-        for sid in plan.forget:
-            be.delete_snapshot(sid)
-            log(f"Xoá snapshot {sid[:12]}")
-        # 3. Xoa pack khong con dung va pack da chep lai
-        for pid in plan.delete_packs + list(plan.repack):
-            be.delete_pack(pid)
         log(f"Xoá {len(plan.delete_packs) + len(plan.repack)} pack")
-        # 4. Kiem tra lai. Van dang giu khoa doc quyen nen goi ban kiem tra khong lay khoa dung chung.
+        # 3. Kiem tra lai. Van dang giu khoa doc quyen nen goi ban kiem tra khong lay khoa dung chung.
         be._index = None
         rep = repo._check(read_data=False, progress=None)
         if rep["errors"]:

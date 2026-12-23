@@ -178,7 +178,7 @@ class BackupPage(Page):
         # chon may dau tien (dang truc tuyen).
         first = self.agent.count() == 0
         cur = self.agent.currentData()
-        self.agents = [a for a in d.get("agents") or []]
+        self.agents = d.get("agents") or []
         self.agent.blockSignals(True)
         self.agent.clear()
         if len(self.agents) != 1:
@@ -216,7 +216,7 @@ class BackupPage(Page):
         else:
             bits = [f"Engine {(a.get('engine') or '?').upper()}"]
             if a.get("elevated") is False:
-                bits.append("agent KHÔNG có quyền quản trị - phần cấu hình mạng sẽ lỗi")
+                bits.append("agent không có quyền quản trị: vẫn sao lưu được, Windows chỉ từ chối khi khôi phục cấu hình mạng")
             if not a.get("online"):
                 bits.append("máy đang ngoại tuyến: tác vụ chờ tới khi máy bật lại")
             if a.get("engine") == "v1":
@@ -330,7 +330,7 @@ class BackupPage(Page):
             self._show_job(j)
             self._job_timer.start()
             # The Tien do nam duoi nut vua bam, thuong ngoai man hinh, nen keo toi do de thay viec dang chay
-            QTimer.singleShot(0, lambda: self.area.ensureWidgetVisible(self.progress_card))
+            QTimer.singleShot(0, self, lambda: self.area.ensureWidgetVisible(self.progress_card))
 
         def err(e):
             set_busy(self.go, False)

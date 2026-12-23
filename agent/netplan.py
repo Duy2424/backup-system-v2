@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass, field
 
 from agent import network_advanced, router_win, system_state, winexec
+from shared.text import file_error, os_reason
 
 NET_COMPONENTS = system_state.NETWORK_COMPONENTS
 
@@ -69,7 +70,8 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         for b, c, how in matched:
             if c is None:
                 warnings.append(f"Card '{b['name']}' (MAC {b.get('mac')}) không ghép được với card nào trên máy này"
-                                + (" (trùng card đã ghép)" if how == "trùng" else "") + " - dùng --map")
+                                + (" (trùng card đã ghép)" if how == "trùng" else "")
+                                + ", hãy ghi tên card đích vào ô Ghép card mạng (dòng lệnh: --map)")
                 continue
             target = {k: v for k, v in b.items() if not (k == "ipv4" and "ipv4" not in comps)
                       and not (k == "ipv6" and "ipv6" not in comps)}
@@ -96,14 +98,28 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
                               _preview(system_state.restore_firewall_state, fw),
                               (lambda: system_state.restore_firewall_state(fw))))
     na_b, na_c = backup_state.get("network_advanced", {}), current_state.get("network_advanced", {})
+    names = {k.lower(): v for k, v in (mapping or {}).items()}
+    names.update((old["name"].lower(), new["name"]) for old, new, _ in matched if new)
+    br = backup_state.get("router")
+    if br:
+        backup_state = {**backup_state, "router": {**br, **{k: _rename_alias(br.get(k), names)
+                                                            for k in ("forwarding", "arp_static", "routes")}}}
+    backup_state = system_state.each_route_once(backup_state, current_state, comps)
     if "route" in comps and na_b.get("routing_table"):
+        ours = [r for r in backup_state["network_advanced"]["routing_table"] if not r.get("by_card")]
         have = {(r["destination"], r["mask"], r["gateway"]) for r in na_c.get("routing_table", [])}
-        add = [r for r in na_b["routing_table"] if (r["destination"], r["mask"], r["gateway"]) not in have]
+        add = [r for r in ours if (r["destination"], r["mask"], r["gateway"]) not in have]
         if add:
             steps.append(Step("route", f"Thêm {len(add)} persistent route",
                               [f"{r['destination']}/{r['mask']} via {r['gateway']}" for r in add],
                               _preview(network_advanced.restore_routing_table, add),
                               (lambda a=add: network_advanced.restore_routing_table(a))))
+        wrong, now = network_advanced.metric_changes(ours, na_c.get("routing_table")), na_c.get("routing_table")
+        if wrong:
+            steps.append(Step("route", f"Đổi metric của {len(wrong)} persistent route",
+                              [f"{r['destination']}/{r['mask']} via {r['gateway']}: {old['metric']} -> {r['metric']}" for r, old in wrong],
+                              _preview(network_advanced.change_route_metric, wrong, now),
+                              (lambda w=wrong, n=now: network_advanced.change_route_metric(w, n))))
     if "hosts" in comps and na_b.get("hosts_file") and na_b["hosts_file"] != na_c.get("hosts_file"):
         steps.append(Step("hosts", "Ghi lại file hosts (bản cũ giữ ở hosts.bak)",
                           [f"{len(na_b['hosts_file'].splitlines())} dòng"], [network_advanced.HOSTS_PATH],
@@ -114,8 +130,8 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
             ("port_proxy", "portproxy", "portproxy", network_advanced.restore_port_proxy)):
         items = na_b.get(key) or []
         if comp in comps and items:
-            have = {json.dumps(x, sort_keys=True) for x in na_c.get(key, [])}
-            add = [x for x in items if json.dumps(x, sort_keys=True) not in have]
+            now = na_c.get(key) or []
+            add = network_advanced.shares_to_restore(items, now) if comp == "shares" else [x for x in items if x not in now]
             if add:
                 steps.append(Step(comp, f"{label}: {len(add)} mục", [x.get("name") or str(x) for x in add[:10]],
                                   _preview(fn, add), (lambda f=fn, a=add: f(a))))
@@ -126,8 +142,8 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         cur = na_c.get("firewall_rules", [])
         todo, skipped, _ = network_advanced.plan_firewall_rules(rules, cur)
         warnings += [f"Bỏ qua rule tường lửa {s}" for s in skipped]
-        names = {n.lower() for n, _, _ in todo}
-        add = [r for r in rules if str(r.get("name", "")).lower() in names]
+        changed = {n.lower() for n, _, _ in todo}
+        add = [r for r in rules if str(r.get("name", "")).lower() in changed]
         if add:
             steps.append(Step("firewall", f"rule tường lửa: {len(add)} mục", [r.get("name") for r in add[:10]],
                               _preview(network_advanced.restore_firewall_rules, add, cur),
@@ -137,9 +153,7 @@ def build_plan(backup_state, current_state, mapping=None, only=None):
         if d.get("realtime_enabled") != current_state.get("defender", {}).get("realtime_enabled"):
             steps.append(Step("defender", "Windows Defender", [f"realtime -> {d.get('realtime_enabled')}"],
                               ["Set-MpPreference ..."], (lambda: system_state.restore_defender_state(d))))
-    names = {k.lower(): v for k, v in (mapping or {}).items()}
-    names.update((old["name"].lower(), new["name"]) for old, new, _ in matched if new)
-    steps += _router_steps(backup_state, current_state, comps, names)
+    steps += _router_steps(backup_state, current_state, comps)
     return steps, warnings
 
 
@@ -148,13 +162,11 @@ def _rename_alias(items, names):
     return [dict(x, alias=names.get(str(x.get("alias")).lower(), x.get("alias"))) for x in items or []]
 
 
-def _router_steps(b, c, comps, names):
+def _router_steps(b, c, comps):
     """Buoc ap cho router (forwarding, NAT, ARP, route IPv4 va IPv6), Wi-Fi, proxy. Chi lay phan khac hien tai."""
     steps = []
     if "router" in comps and b.get("router"):
-        br, cr = dict(b["router"]), c.get("router") or {}
-        for k in ("forwarding", "arp_static", "routes"):
-            br[k] = _rename_alias(br.get(k), names)
+        br, cr = b["router"], c.get("router") or {}
         cur_f = {(f.get("alias"), f.get("family")): str(f.get("forwarding", "")).lower() for f in cr.get("forwarding") or []}
         fwd = [f for f in br.get("forwarding") or []
                if cur_f.get((f.get("alias"), f.get("family"))) not in (None, str(f.get("forwarding", "")).lower())]
@@ -168,18 +180,18 @@ def _router_steps(b, c, comps, names):
             steps.append(Step("router", "Định tuyến: IP forwarding", changes,
                               _preview(router_win.restore_forwarding, sub),
                               (lambda s=sub: router_win.restore_forwarding(s))))
-        for key, title, ident, fn in (
-                ("nat", "NAT (New-NetNat)", ("name",), lambda v: router_win.restore_nat(v, cr)),
-                ("nat_static", "Ánh xạ cổng NAT", ("nat", "protocol", "external_port"), lambda v: router_win.restore_nat(v, cr)),
-                ("arp_static", "ARP tĩnh", ("alias", "ip"), router_win.restore_arp),
-                ("routes", "Persistent route IPv4 + IPv6 (theo card)", ("prefix", "next_hop", "alias"),
-                 lambda v: router_win.restore_routes(v, cr))):
-            have = {tuple(str(x.get(i)) for i in ident) for x in cr.get(key) or []}
-            add = [x for x in br.get(key) or [] if tuple(str(x.get(i)) for i in ident) not in have]
+        for key, title, fn in (
+                ("nat", "NAT (New-NetNat)", lambda v: router_win.restore_nat(v, cr)),
+                ("nat_static", "Ánh xạ cổng NAT", lambda v: router_win.restore_nat(v, cr)),
+                ("arp_static", "ARP tĩnh", router_win.restore_arp),
+                ("routes", "Persistent route IPv4 + IPv6 (theo card)", lambda v: router_win.restore_routes(v, cr))):
+            add = router_win.lacking(key, br.get(key), cr.get(key))
+            if key == "routes":
+                add += [r for r, _ in router_win.metric_changes(br[key], cr.get(key))]
             if not add:
                 continue
             sub = {key: add}
-            label = [" ".join(str(x.get(i, "")) for i in ident if x.get(i) not in (None, "")) for x in add[:10]]
+            label = [router_win.describe(key, x) + (f" metric {x['metric']}" if x.get("metric") else "") for x in add]
             steps.append(Step("router", f"{title}: {len(add)} mục", label, _preview(fn, sub), (lambda f=fn, s=sub: f(s))))
     if "wifi" in comps and b.get("wifi"):
         have = {w.get("name") for w in c.get("wifi") or []}
@@ -189,13 +201,10 @@ def _router_steps(b, c, comps, names):
                               [f"{w['name']}" + ("" if w.get("has_key") else " (không có mật khẩu)") for w in add],
                               [f'netsh wlan add profile filename="<{w["name"]}.xml>" user=all' for w in add],
                               (lambda a=add: router_win.restore_wifi(a))))
-    if "proxy" in comps and b.get("proxy") and b["proxy"] != c.get("proxy"):
-        p = b["proxy"]
-        w, u = p.get("winhttp") or {}, p.get("user") or {}
-        steps.append(Step("proxy", "Proxy",
-                          [f"WinHTTP -> {'truy cập thẳng' if w.get('direct', True) else w.get('server')}",
-                           f"Người dùng -> {u.get('server') if u.get('enable') else 'tắt'}"],
-                          _preview(router_win.restore_proxy, p), (lambda: router_win.restore_proxy(p))))
+    p = b.get("proxy") if "proxy" in comps else None
+    changes = router_win.compare({"proxy": p}, c) if p else []
+    if changes:
+        steps.append(Step("proxy", "Proxy", changes, _preview(router_win.restore_proxy, p), (lambda: router_win.restore_proxy(p))))
     return steps
 
 
@@ -217,7 +226,21 @@ def apply(steps, log=print):
         try:
             s.run()
         except Exception as e:  # noqa: BLE001 - mot buoc loi khong chan buoc khac
-            log(f"  LỖI: {e}")
+            log(f"  LỖI: {os_reason(e)}")
+
+
+def read_state(path):
+    """Doc ban chup cua lenh export, system_state.json trong ban sao luu, hoac profile luu ra file tu app. Khong phai cac
+    loai do thi tra ve None."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (ValueError, RecursionError):  # khong phai JSON, khong phai UTF-8, long qua sau
+        return None
+    if isinstance(data, dict) and "name" in data and "state" in data:
+        data = data["state"]
+    known = {"adapters", "firewall", "defender", "network_advanced", "router", "wifi", "proxy"}
+    return data if isinstance(data, dict) and known & data.keys() else None
 
 
 def main(argv=None):
@@ -238,24 +261,42 @@ def main(argv=None):
         if name == "apply":
             p.add_argument("--yes", action="store_true", help="xác nhận áp thật")
     a = ap.parse_args(argv)
+    try:
+        return _run(a, ap.error)
+    except OSError as e:
+        ap.error(file_error(e, e.filename))
+    except winexec.CaptureError as e:
+        ap.error(str(e))
+
+
+def _run(a, refuse):
     if a.cmd == "export":
         st = system_state.capture_system_state()
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(st, f, ensure_ascii=False, indent=1)
         print(f"Đã ghi {a.out}: {len(st.get('adapters', []))} card mạng")
         return 0
-    with open(a.state, encoding="utf-8-sig") as f:
-        backup = json.load(f)
+    only = [c.strip() for c in a.only.split(",")] if a.only else None
+    if wrong := [c for c in only or () if c not in NET_COMPONENTS]:
+        refuse(f"--only không có thành phần {', '.join(wrong)}. Chọn trong: {', '.join(NET_COMPONENTS)}")
+    if any("=" not in m for m in a.map):
+        refuse('--map ghi theo dạng "Tên card cũ=Tên card mới"')
     mapping = dict(m.split("=", 1) for m in a.map)
-    only = a.only.split(",") if a.only else None
-    steps, warnings = build_plan(backup, system_state.capture_system_state(only, firewall_rule_limit=None),
-                                 mapping, only)
+    backup = read_state(a.state)
+    if backup is None:
+        refuse(f"{a.state} không phải file cấu hình mạng")
+    steps, warnings = build_plan(backup, system_state.capture_system_state(only), mapping, only)
     print(render(steps, warnings))
     if a.cmd == "apply":
         if not a.yes:
             print("\nChưa áp. Kiểm tra kế hoạch trên rồi chạy lại với --yes.")
             return 1
         apply(steps)
+        # Windows tu choi thi khong nem loi: doc lai may, buoc nao con trong ke hoach la chua ap duoc
+        left, _ = build_plan(backup, system_state.capture_system_state(only), mapping, only)
+        for s in left:
+            print(f"CHƯA ÁP ĐƯỢC: {s.title}")
+        return 1 if left else 0
     return 0
 
 

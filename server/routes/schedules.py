@@ -52,7 +52,7 @@ def ui_schedule_create():
         raise ApiError(400, "Giờ chạy phải dạng HH:MM", "bad_time")
     dow = _int(d.get("day_of_week") or 0, 0, 0, 6)
     jt = d.get("job_type") if d.get("job_type") in scheduler.JOB_TYPES else "backup"
-    comps = _components(d.get("components") or config.BACKUP_COMPONENTS) if jt == "backup" else []
+    comps = _components(d.get("components", config.BACKUP_COMPONENTS)) if jt == "backup" else []
     opts = _copy_options(d, comps)
     sid = scheduler.create_schedule(g.user["id"], name, stype, hours, tod, dow, opts.get("paths"),
                                     comps, job_type=jt,

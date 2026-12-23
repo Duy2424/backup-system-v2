@@ -7,13 +7,17 @@ van tay khoa SSH cua router, lan sau khoa doi thi tu choi ket noi.
 Chay tay: python -m agent.mikrotik 192.168.88.1 admin --password ... --out cau_hinh.rsc
 """
 import base64
+import errno
 import hashlib
 import io
 import logging
 import re
 import socket
+import sys
 import time
 from datetime import datetime
+
+from shared.text import file_error, os_reason
 
 log = logging.getLogger("agent.mikrotik")
 
@@ -27,9 +31,43 @@ class RouterError(RuntimeError):
     pass
 
 
+class RouterSilent(RouterError):
+    """Lenh da toi router nhung khong nhan duoc tron cau tra loi."""
+
+
 def fingerprint(key):
     """Van tay SHA-256 kieu OpenSSH: SHA256:base64, bo dau = o cuoi."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+
+
+def last_line(text):
+    """Dong cuoi router tra loi, cung la dong noi ly do khi lenh bi tu choi."""
+    return (text.strip().splitlines() or ["router không trả lời gì"])[-1].strip()[:300]
+
+
+def _why(e):
+    """Ly do khong noi duoc router, noi cho nguoi quan tri biet xem lai cho nao."""
+    codes = {x.errno for x in getattr(e, "errors", {}).values()} | {getattr(e, "errno", None)}  # errors: theo tung dia chi IP
+    if isinstance(e, socket.gaierror):
+        return "không tìm thấy tên này trong DNS"
+    if codes & {errno.ENETUNREACH, errno.EHOSTUNREACH}:
+        return "máy trạm không có đường tới địa chỉ này, xem lại route hoặc VPN"
+    if errno.ECONNREFUSED in codes:
+        return "router từ chối cổng này. Xem lại cổng SSH trong IP > Services và tường lửa của router"
+    if "banner" in str(e):
+        return ("cổng này không phải SSH, hoặc router chưa cho địa chỉ của máy trạm vào (mục Available From trong "
+                "IP > Services)")
+    return os_reason(e)
+
+
+def _is_config(text):
+    """Ban /export mo dau bang dong chu thich hoac ten menu, cau tu choi cua router thi khong."""
+    return text.lstrip().startswith(("#", "/"))
+
+
+def missing_menus(rsc):
+    """Menu nao xuat khong kip thi router ghi mot dong '#error exporting "/menu" (timeout)' roi di tiep."""
+    return re.findall(r'^#error exporting "?([^"\s]+)', rsc, re.M)
 
 
 def parse_kv(text):
@@ -83,7 +121,7 @@ class MikroTik:
             if isinstance(e, TimeoutError):
                 raise RouterError(f"Hết thời gian chờ kết nối {self.host}:{self.port}") from None
             if isinstance(e, (OSError, paramiko.SSHException)):
-                raise RouterError(f"Không kết nối được {self.host}:{self.port}: {e}") from None
+                raise RouterError(f"Không kết nối được {self.host}:{self.port}, {_why(e)}") from None
             raise
         self.client = c
         return self
@@ -101,17 +139,35 @@ class MikroTik:
 
     # --- lenh
     def run(self, cmd, stdin_data=None, timeout=120):
+        import paramiko
         log.info("router %s> %s", self.host, cmd)
-        stdin, stdout, stderr = self.client.exec_command(cmd, timeout=timeout)
-        if stdin_data:
-            stdin.write(stdin_data)
-            stdin.flush()
-        out = stdout.read().decode("utf-8", errors="replace")
-        err = stderr.read().decode("utf-8", errors="replace")
-        return out.replace("\r\n", "\n"), err.replace("\r\n", "\n")
+        lost = "Mất kết nối tới router giữa chừng"
+        try:
+            stdin, stdout, stderr = self.client.exec_command(cmd, timeout=timeout)
+        except (OSError, EOFError, paramiko.SSHException):
+            raise RouterError(lost) from None
+        try:
+            if stdin_data:
+                stdin.write(stdin_data)
+                stdin.flush()
+            out, err = (f.read().decode("utf-8", errors="replace").replace("\r\n", "\n") for f in (stdout, stderr))
+        except TimeoutError:
+            raise RouterSilent(f"Router không trả lời trong {timeout} giây") from None
+        except (OSError, EOFError, paramiko.SSHException):
+            raise RouterSilent(lost) from None
+        if not stdout.channel.eof_received:
+            # Dut mang thi paramiko tra phan da nhan nhu da doc het. Cho luong SSH dung han roi moi hoi con ket noi khong
+            session = self.client.get_transport()
+            session.join(0.2)
+            if not session.is_active():
+                raise RouterSilent(lost)
+        return out, err
 
     def info(self):
-        res = parse_kv(self.run("/system resource print")[0])
+        text = "".join(self.run("/system resource print"))
+        res = parse_kv(text)
+        if not res.get("version"):
+            raise RouterError(f"Đăng nhập được nhưng thiết bị không trả lời như router MikroTik: {last_line(text)}")
         ident = parse_kv(self.run("/system identity print")[0])
         return {"identity": ident.get("name", ""), "version": res.get("version", ""),
                 "board": res.get("board-name", ""), "architecture": res.get("architecture-name", ""),
@@ -119,14 +175,19 @@ class MikroTik:
 
     def export(self):
         out, err = self.run("/export show-sensitive terse")
-        if any(s in (out + err).lower() for s in _BAD_SYNTAX):  # RouterOS 6 khong co show-sensitive
+        if not _is_config(out) and any(s in (out + err).lower() for s in _BAD_SYNTAX):  # RouterOS 6 khong co show-sensitive
             out, err = self.run("/export terse")
-        if not out.strip() or any(s in out.lower() for s in _BAD_SYNTAX):
-            raise RouterError(f"Router không trả về cấu hình: {(err or out).strip()[:200]}")
+        if not _is_config(out):
+            raise RouterError(f"Router không trả về cấu hình: {last_line(out + err)}")
         return out
 
     def _sftp(self):
-        return self.client.open_sftp()
+        import paramiko
+        try:
+            return self.client.open_sftp()
+        except (OSError, EOFError, paramiko.SSHException):
+            raise RouterError("Router không cho truyền file qua SFTP. Tài khoản SSH cần có quyền ftp, "
+                              "đơn giản nhất là thuộc nhóm full") from None
 
     def _remove(self, name):
         """Xoa file tam tren router, trong do co mat khau va khoa. Mat ket noi giua chung thi thoi, giu loi goc."""
@@ -137,9 +198,9 @@ class MikroTik:
 
     def binary_backup(self):
         name = f"bks-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        out, err = self.run(f"/system backup save name={name} dont-encrypt=yes")
-        if "fail" in (out + err).lower():
-            raise RouterError(f"Router không tạo được bản .backup: {(out + err).strip()[:200]}")
+        said = "".join(self.run(f"/system backup save name={name} dont-encrypt=yes"))
+        if said.strip() and "saved" not in said.lower():
+            raise RouterError(f"Router không tạo được bản .backup: {last_line(said)}")
         name += ".backup"
         data, size, sftp = b"", -1, self._sftp()
         try:
@@ -173,22 +234,33 @@ class MikroTik:
             sftp.close()
 
     def import_rsc(self, text):
-        """Nhap script .rsc vao cau hinh hien tai (gop, khong xoa cau hinh cu). Tra ve dau ra cua router."""
+        """Nhap script .rsc vao cau hinh hien tai (gop, khong xoa cau hinh cu). Tra ve (thanh cong, cau tra loi).
+
+        Khong dung verbose=yes: phien SSH khong co terminal thi router chay rieng tung dong, lenh nam tren hai dong
+        (vd /interface wifi roi set ...) bao loi "bad command name"."""
         self.upload(RESTORE_RSC, text.encode("utf-8"))
         try:
-            out, err = self.run(f"/import file-name={RESTORE_RSC} verbose=yes", timeout=300)
+            said = "".join(self.run(f"/import file-name={RESTORE_RSC}", timeout=300))
+        except RouterSilent as e:
+            raise RouterError(f"{e}, có thể script đã chạy được một phần") from None
         finally:
             self._remove(RESTORE_RSC)
-        return (out + err).strip()
+        return "successfully" in said.lower(), said.strip()
 
     def load_backup(self, data):
-        """Nap ban .backup. Router hoi xac nhan roi khoi dong lai, mat ket noi luc nay la binh thuong."""
+        """Nap ban .backup, tra ve (thanh cong, cau tra loi). Router hoi xac nhan roi khoi dong lai, mat ket noi luc nay la
+        binh thuong."""
         self.upload(RESTORE_BIN, data)
         try:
-            out, err = self.run(f'/system backup load name={RESTORE_BIN} password=""', stdin_data="y\n", timeout=30)
-            return (out + err).strip() or "Router đang khởi động lại để nạp bản sao lưu"
-        except (OSError, EOFError, socket.timeout) as e:
-            return f"Router đang khởi động lại ({e.__class__.__name__})"
+            said = "".join(self.run(f'/system backup load name={RESTORE_BIN} password=""', stdin_data="y\n", timeout=30))
+        except RouterSilent:
+            said = ""
+        if not said.strip():
+            return True, "Router đang khởi động lại để nạp bản sao lưu"
+        ok = bool(re.search(r"restoring|restored|rebooting|\[y/n\]:?$", last_line(said), re.I))
+        if not ok:
+            self._remove(RESTORE_BIN)
+        return ok, said.strip()
 
 
 # --- tien ich cho agent
@@ -224,16 +296,20 @@ def main(argv=None):
     ap.add_argument("--binary", help="ghi thêm .backup ra file này")
     a = ap.parse_args(argv)
     pw = a.password if a.password is not None else getpass.getpass("Mật khẩu router: ")
-    res = backup({"host": a.host, "port": a.port, "username": a.username, "password": pw}, want_binary=bool(a.binary))
-    print(res["info"])
-    if a.out:
-        with open(a.out, "w", encoding="utf-8") as f:
-            f.write(res["rsc"])
-    else:
-        print(res["rsc"])
-    if a.binary:
-        with open(a.binary, "wb") as f:
-            f.write(base64.b64decode(res["binary_b64"]))
+    try:
+        res = backup({"host": a.host, "port": a.port, "username": a.username, "password": pw}, want_binary=bool(a.binary))
+        print(res["info"])
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(res["rsc"])
+        else:
+            print(res["rsc"])
+        if a.binary:
+            with open(a.binary, "wb") as f:
+                f.write(base64.b64decode(res["binary_b64"]))
+    except (RouterError, OSError) as e:
+        print(f"LỖI: {file_error(e, e.filename) if isinstance(e, OSError) else e}", file=sys.stderr)
+        return 2
     return 0
 
 

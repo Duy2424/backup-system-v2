@@ -47,13 +47,13 @@ def _tailscale_status():
                 "ips": [ip for ip in (me.get("TailscaleIPs") or []) if ":" not in ip],
                 "backend": d.get("BackendState"), "tailnet": (d.get("CurrentTailnet") or {}).get("Name")}
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        log.debug("tailscale status loi: %s", e)
+        log.debug("tailscale status lỗi: %s", e)
         return None
 
 
 def server_addresses(port, scheme="http", ttl=60):
     """Tra ve {"recommended": url, "candidates": [{"url", "kind", "note"}], "tailscale": {...}|None, "hostname"}."""
-    if _cache["value"] and time.monotonic() - _cache["at"] < ttl and _cache["value"]["port"] == port:
+    if _cache["value"] and time.monotonic() - _cache["at"] < ttl and _cache["of"] == (scheme, str(port)):
         return _cache["value"]
     host = socket.gethostname()
     ts = _tailscale_status()
@@ -77,7 +77,7 @@ def server_addresses(port, scheme="http", ttl=60):
     cands += lan
     cands.append({"url": f"{scheme}://{host}:{port}", "kind": "hostname", "note": "Tên máy Windows (cần DNS/NetBIOS)"})
     v = {"recommended": cands[0]["url"], "candidates": cands, "tailscale": ts, "hostname": host, "port": port}
-    _cache.update(at=time.monotonic(), value=v)
+    _cache.update(at=time.monotonic(), value=v, of=(scheme, str(port)))
     return v
 
 

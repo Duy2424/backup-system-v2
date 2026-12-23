@@ -3,9 +3,9 @@
 Đồ án chuyên ngành Mạng máy tính, Trường Đại học Công nghệ TP.HCM (HUTECH).
 Phát triển tiếp từ đồ án cơ sở của Đỗ Hồng Anh Duy (MSSV 2380603083, lớp 23DTHC3, GVHD Nguyễn Văn Cẩn).
 
-Hệ thống sao lưu kiểu server - agent cho doanh nghiệp nhỏ. Nó sao lưu file, và cả cấu hình mạng của Windows: IPv4/IPv6,
-tường lửa, route, hosts, SMB share, portproxy, Defender. Khi phải dựng lại một máy chủ, đây thường là phần mất nhiều
-thời gian nhất.
+Hệ thống sao lưu kiểu server - agent cho doanh nghiệp nhỏ. Ngoài file, nó sao lưu cả cấu hình mạng của Windows (card
+mạng, tường lửa, route, NAT, SMB share, proxy...) và cấu hình router MikroTik. Khi phải dựng lại một máy chủ, đây thường
+là phần mất nhiều thời gian nhất.
 
 ## Thành phần
 
@@ -68,7 +68,8 @@ Phần được chọn có thể chứa luôn cả kho, ví dụ chọn cả ổ
 ghi rõ trong kết quả. File mật khẩu kho và khoá riêng của máy cũng không được đưa vào bản sao lưu.
 
 Khoá chính nằm ở máy agent, được bọc bằng mật khẩu qua scrypt. Server và kho không có khoá này. Ai lấy được ổ đĩa của
-kho cũng không đọc được nội dung hay tên file.
+kho cũng không đọc được nội dung hay tên file. Riêng bản `.bkup` của cách cũ (`ENGINE=v1`) mã hoá bằng khoá của tài
+khoản, và khoá đó do server giữ.
 
 ### Cổng chặn bất thường
 
@@ -76,13 +77,48 @@ Agent báo động khi file mồi `~bks_canary*` bị sửa hoặc xoá, hoặc 
 mã hoá (entropy cao, đuôi `.locked`, `.encrypted`...). Lúc đó sao lưu dừng, không có gì bị ghi đè, và tác vụ thất bại
 với lý do *Phát hiện bất thường*.
 
+### Cấu hình mạng
+
+Có thể chọn từng thành phần hoặc bấm "Chỉ cấu hình mạng":
+
+| Thành phần | Sao lưu những gì |
+|---|---|
+| IPv4, IPv6 | Phần đặt tay của từng card: địa chỉ, gateway, DNS, metric, MTU |
+| Tường lửa | Trạng thái và hành vi mặc định của 3 profile, các rule đang bật kèm phạm vi của từng rule |
+| Định tuyến tĩnh | Persistent route, cả loại thêm bằng `route -p` lẫn loại thêm bằng `netsh` |
+| Máy làm router | IP forwarding, NAT và ánh xạ cổng, ARP tĩnh, route IPv4/IPv6 theo card |
+| Thư mục chia sẻ | SMB share, quyền truy cập và các thiết lập như mã hoá, cache, giới hạn số người |
+| Port proxy | Cả bốn kiểu, từ v4tov4 tới v6tov6 |
+| File hosts, Wi-Fi | Nội dung file hosts, các profile Wi-Fi kèm mật khẩu |
+| Proxy | Proxy WinHTTP và proxy của người đang đăng nhập, kể cả khi agent chạy bằng SYSTEM |
+| Windows Defender | Bảo vệ thời gian thực, giám sát hành vi, quét file tải về |
+
+Phần nào Windows không trả lời được thì tác vụ thất bại và nêu tên phần đó. Agent không ghi tiếp một bản rỗng, vì lúc
+khôi phục bản rỗng có nghĩa là máy không có share hay route nào, và những mục đang có sẽ bị gỡ.
+
+Cấu hình cũng lưu được thành profile có tên, ví dụ "Máy kế toán 01", để áp sang máy khác. Card cũ được ghép với card mới
+theo MAC rồi tới tên, hoặc theo chỉ định của người dùng. Chạy thử profile thì app liệt kê từng bước kèm đúng lệnh sẽ
+chạy.
+
+### Router MikroTik
+
+Agent vào router bằng SSH và lấy hai bản: `.rsc` để đọc và so với lần trước xem cấu hình đã đổi chỗ nào, `.backup` để
+nạp lại nguyên trạng. Lần đầu agent ghi vân tay khoá SSH của router, lần sau khoá khác thì từ chối kết nối. Mật khẩu SSH
+được mã hoá AES-256-GCM trong CSDL. Tài khoản SSH nên thuộc nhóm `full`: thiếu quyền thì router từ chối xuất cấu hình
+hoặc truyền file, khi đó tác vụ báo lỗi kèm đúng câu router trả lời.
+
+Nạp `.backup` thay toàn bộ cấu hình rồi router khởi động lại, nên dùng trên đúng router đã sao lưu và cùng phiên bản
+RouterOS. Nhập `.rsc` thì chỉ thêm vào cấu hình đang chạy, gặp mục đã có sẵn là router dừng ở dòng đó, vì vậy cách này
+hợp với router vừa xoá trắng. Hai file nằm trong `storage\` của server và có cả mật khẩu đặt trên router, nên thư mục
+cài đặt phải được khoá quyền như ở phần Triển khai.
+
 ### Khôi phục
 
-Nút Chạy thử cho biết trước sẽ thêm, ghi đè, xoá bao nhiêu file và đổi mục cấu hình nào. Khi chạy thật, agent chỉ ghi
-những file thiếu hoặc khác. File thừa, ví dụ file `.locked` do ransomware tạo ra, chỉ bị xoá nếu người dùng tick chọn.
-Riêng kho v2 đang có trên máy thì agent luôn để nguyên, vì các bản sao lưu mới hơn chỉ nằm trong đó. Với bản có cấu hình
-thì có thêm ô "Áp lại cấu hình hệ thống". Kho hỏng một phần vẫn khôi phục được mọi file còn lành: agent nêu tên các file
-không lấy lại được và không bao giờ ghi ra file sai nội dung.
+Nút Chạy thử cho biết trước sẽ thêm, ghi đè, xoá bao nhiêu file và đổi mục cấu hình nào, danh sách nằm ở ô Kết quả chi
+tiết của tác vụ. Khi chạy thật, agent chỉ ghi những file thiếu hoặc khác. File thừa, ví dụ file `.locked` do ransomware
+tạo ra, chỉ bị xoá nếu người dùng tick chọn. Riêng kho v2 đang có trên máy thì agent luôn để nguyên, vì các bản sao lưu
+mới hơn chỉ nằm trong đó. Với bản có cấu hình thì có thêm ô "Áp lại cấu hình hệ thống". Kho hỏng một phần vẫn khôi phục
+được mọi file còn lành: agent nêu tên các file không lấy lại được và không bao giờ ghi ra file sai nội dung.
 
 Rule tường lửa được tạo lại đúng phạm vi đã chụp, gồm chương trình, dịch vụ, địa chỉ, cổng, profile, loại card, ICMP và
 edge traversal. Các rule cùng tên bị xoá và tạo lại theo nhóm, nhóm nào giống hệt trên máy thì để nguyên. Có những rule
@@ -90,12 +126,13 @@ mà `netsh` không tạo lại chính xác được: rule gắn với card cụ 
 phép, và rule trong bản sao lưu cũ chưa ghi phạm vi. Gặp loại này agent bỏ qua cả nhóm, không xoá gì. Nếu đang tạo lại
 mà lỗi, nó trả lại các rule cũ.
 
-Route, SMB share và portproxy được đưa về đúng như trong bản sao lưu, thiếu thì thêm, thừa thì gỡ. Gỡ share chỉ là bỏ
-chia sẻ, thư mục vẫn còn đó. Riêng route mặc định `0.0.0.0` không bị gỡ vì nó thuộc cấu hình IPv4 của card.
+Route, SMB share và portproxy được đưa về đúng như trong bản sao lưu, thiếu thì thêm, thừa thì gỡ. Route lấy lại cả
+metric, share lấy lại cả quyền truy cập và thiết lập. Gỡ share chỉ là bỏ chia sẻ, thư mục vẫn còn đó. Riêng route mặc
+định `0.0.0.0` không bị gỡ vì nó thuộc cấu hình IPv4 của card.
 
-Card mạng chỉ được đặt lại phần đặt tay: địa chỉ, gateway, DNS. Phần do DHCP hay router cấp thì không so, vì mỗi lần cấp
-một khác. Card giống bản sao lưu thì agent không chạy lệnh nào lên nó. Áp xong, agent đọc lại máy và so thêm một lần,
-mục nào Windows không cho đổi thì ghi rõ trong kết quả tác vụ. Agent không có quyền quản trị thì tác vụ báo thất bại.
+Card mạng chỉ được đặt lại phần đặt tay. Phần do DHCP hay router cấp thì không so, vì mỗi lần cấp một khác. Card giống
+bản sao lưu thì agent không chạy lệnh nào lên nó. Áp xong, agent đọc lại máy và so thêm một lần, mục nào Windows không
+cho đổi thì ghi rõ trong kết quả tác vụ. Agent không có quyền quản trị thì tác vụ báo thất bại.
 
 ### Xem và tải từng file trong bản kho v2
 
@@ -136,16 +173,47 @@ trạm ở đây không mở cổng nào. Hộp này lấy danh sách từ agent
 API kho trả 405 cho DELETE, PATCH, MOVE. PUT trùng ID thì bỏ qua. SHA-256 của pack được kiểm tra lúc kho nhận và lúc
 khôi phục, nên sửa một byte trong kho cũng bị phát hiện.
 
+Cài kho bằng `deploy\kho\cai_dat_kho.ps1` thì thư mục kho được khoá thêm bằng quyền NTFS: chỉ SYSTEM và Administrators
+sửa, xoá được file. Tài khoản chạy dịch vụ kho chỉ thêm được file, người đăng nhập bình thường chỉ đọc được.
+
+Đọc được file mật khẩu kho là giải mã được cả kho. Thư mục tự tạo ở `C:\` thì ai đăng nhập cũng đọc và sửa được, nên
+khoá nó lại, chỉ để SYSTEM và Administrators vào:
+
+```powershell
+icacls C:\backup-secrets /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+```
+
 Nếu ổ đĩa của kho làm hỏng một pack, chạy `python -m core check` để biết tên pack, xoá đúng file đó trong `packs\`, khởi
 động lại kho rồi sao lưu lại. Agent tự thấy kho thiếu mẩu và gửi lại, miễn là dữ liệu gốc còn trên máy.
+
+Vì chỉ thêm nên kho lớn dần, thỉnh thoảng phải dọn bản cũ. Làm việc này ngay trên máy giữ kho, trong cửa sổ PowerShell
+quyền Administrator, sau khi dừng dịch vụ kho:
+
+```powershell
+$KHO = "D:\kho-v2"; $PW = "C:\backup-secrets\kho.txt"          # file chứa mật khẩu kho
+$DICH_VU = Get-ScheduledTask -TaskPath \BackupSystem\ -TaskName BackupKho
+$DICH_VU | Disable-ScheduledTask | Stop-ScheduledTask           # chỉ Stop thì 5 phút sau nó tự chạy lại
+.venv\Scripts\python -m core prune --repo $KHO --password-file $PW           # liệt kê những gì sẽ xoá
+.venv\Scripts\python -m core prune --repo $KHO --password-file $PW --apply   # xoá thật
+$DICH_VU | Enable-ScheduledTask | Start-ScheduledTask
+```
+
+Mặc định mỗi máy giữ 24 bản theo giờ, 7 bản theo ngày, 4 bản theo tuần và 3 bản theo tháng, đổi được bằng các tham số
+như `--keep-daily 30`. Bản mới nhất của máy nào cũng được giữ. App vẫn liệt kê bản đã dọn, nhưng khôi phục bản đó thì
+tác vụ báo kho không còn.
 
 ### Theo dõi
 
 Trang Tổng quan hiện RPO, tức tuổi của bản sao lưu thành công gần nhất, tính riêng cho từng máy. Xanh là còn trong mục
 tiêu, mặc định 24 giờ. Vàng là đã trễ, hoặc lần gần nhất thất bại. Đỏ là đã quá hai lần mục tiêu, hoặc chưa có bản nào.
+Máy nào vừa quá hai lần mục tiêu thì có cảnh báo nêu tên máy đó, kể cả khi đang có máy khác đỏ từ trước.
 
 Sự kiện quan trọng nằm ở mục Cảnh báo, chờ xác nhận Bình thường hoặc Sự cố. App báo thêm ở khay hệ thống, và server gửi
 Telegram nếu đã cấu hình bot.
+
+Nhật ký `work\logs\server.log` ghi ai đăng nhập, lần nào gõ sai mật khẩu, ai đổi gì và từ máy nào. Ví dụ dòng
+`Thao tác: admin từ 10.1.0.5, DELETE /api/ui/schedules/7, trả 200` là admin vừa xoá lịch số 7. Server giữ khoảng 30 MB
+nhật ký gần nhất.
 
 ### Cloud bất biến
 
@@ -153,12 +221,18 @@ Server đẩy kho lên S3 có Object Lock. File cũ trong kho không bao giờ �
 sau cùng, và file nào cũng được kiểm MD5 khi tải lên. Ở chế độ COMPLIANCE, tài khoản root của cloud cũng không xoá hay
 sửa được trước hạn giữ. Muốn thử thì bấm "Thử xoá bản đang khoá": cloud phải trả lỗi từ chối.
 
+Hạn khoá tính từ lúc đẩy lên, trong khi bản sao lưu mới vẫn dùng lại các pack cũ. Vì vậy khi đẩy, server gia hạn cho
+những file kho còn giữ mà khoá còn dưới nửa hạn. Ngừng đẩy lâu hơn số ngày giữ thì khoá sẽ hết. Access key cần quyền
+liệt kê, đọc, ghi file và đọc, ghi hạn khoá (AWS gọi là `s3:GetObjectRetention` và `s3:PutObjectRetention`), không cần
+quyền xoá.
+
 Mất trắng máy chủ thì dùng "Dựng lại kho từ cloud". Server tải kho về, kiểm SHA-256 từng pack, sau đó khôi phục như bình
 thường.
 
 ## Cài đặt
 
-Cần Windows 10/11 hoặc Windows Server, và Python 3.11.
+Cần Windows 10/11 hoặc Windows Server, và [Python 3.11](https://www.python.org/downloads/release/python-3119/) bản
+64-bit. Python 3.12 cũng cài được, từ 3.13 trở lên thì chưa vì thư viện `fastcdc` không có gói dựng sẵn.
 
 ```bat
 install.bat            rem máy chủ / máy trạm (server + agent)
@@ -168,7 +242,8 @@ install.bat dev        rem máy phát triển: thêm PyInstaller để đóng g�
 
 `install.bat` tạo `.venv` và cài thư viện theo vai trò (`requirements.txt`, `requirements-console.txt`,
 `requirements-dev.txt`). Máy không có Internet thì chạy `download_wheels.bat <vai trò>` ở một máy có mạng rồi chép thư
-mục `wheels\` sang. Khi gọi hai file này từ script khác, đặt `NO_PAUSE=1` để chúng không dừng chờ bấm phím.
+mục `wheels\` sang, trường hợp này phải dùng đúng Python 3.11. Khi gọi hai file này từ script khác, đặt `NO_PAUSE=1` để
+chúng không dừng chờ bấm phím.
 
 ## Triển khai trong doanh nghiệp
 
@@ -185,8 +260,13 @@ Phần này dành cho nhiều máy thật, không dùng localhost.
    ```
 
    `-PublicUrl` là địa chỉ máy trạm dùng để tới server; script từ chối `localhost` và `127.0.0.1`. Server chạy nền bằng
-   SYSTEM khi máy khởi động và tự chạy lại khi lỗi. Tường lửa chỉ mở cổng 5000 cho dải Tailscale `100.64.0.0/10`, thêm
-   `-AllowLan` nếu muốn mở cho cả mạng LAN. Mật khẩu admin lần đầu nằm ở `instance\admin_password.txt`.
+   SYSTEM khi máy khởi động. Nếu nó dừng vì lỗi thì chậm nhất 5 phút sau Task Scheduler chạy lại, lý do nằm trong
+   `work\logs\server.log`. Đã cài như vậy thì không cần bấm `start_server.bat` nữa, bản chạy thêm sẽ tự thoát. Agent
+   cũng thế.
+
+   Tường lửa chỉ mở cổng 5000 cho dải Tailscale `100.64.0.0/10`. Thêm `-AllowLan` để mở cho mạng LAN cùng dải, hoặc tự
+   kê các dải được vào nếu công ty chia nhiều VLAN, ví dụ `-AllowFrom 10.1.0.0/16,10.2.0.0/16`. Cài xong script gọi thử
+   server rồi mới báo đang chạy. Mật khẩu admin lần đầu nằm ở `instance\admin_password.txt`.
 
    Kho chạy riêng bằng `kho\start_kho.bat`. Nó chỉ nghe 127.0.0.1, agent gửi dữ liệu tới kho qua server.
 
@@ -197,8 +277,29 @@ Phần này dành cho nhiều máy thật, không dùng localhost.
    junction hay symlink, hoặc nếu người dùng thường sửa được Python gốc mà `.venv` dùng.
 
    Nên để mã nguồn ở một thư mục riêng như `C:\BackupSystem`, không để trong thư mục cá nhân hay OneDrive, và tạo
-   `.venv` bằng bản Python cài cho mọi người dùng (`C:\Program Files`). Sau khi khoá, muốn cập nhật mã (`git pull`) phải
-   mở PowerShell quyền Administrator.
+   `.venv` bằng bản Python cài cho mọi người dùng (`C:\Program Files`).
+
+   Muốn cập nhật thì mở PowerShell quyền Administrator, tắt hẳn các tác vụ trước (chỉ dừng thì 5 phút sau chúng lại
+   chạy), lấy mã mới rồi chạy lại `install.bat`, vì phiên bản thư viện có thể đã đổi:
+
+   ```powershell
+   Get-ScheduledTask -TaskPath \BackupSystem\ | Disable-ScheduledTask | Stop-ScheduledTask
+   git pull
+   .\install.bat
+   ```
+
+   Cài xong thì bật lại:
+
+   ```powershell
+   Get-ScheduledTask -TaskPath \BackupSystem\ | Enable-ScheduledTask | Start-ScheduledTask
+   ```
+
+   Bản mới có đổi file trong `deploy\` thì chạy lại script cài với đúng tham số cũ thay cho lệnh bật lại, để tác vụ và
+   quyền thư mục được cập nhật theo. Máy trạm không có Git thì chép đè mã mới thay cho `git pull`, giữ lại
+   `agent\agent_config.txt` và `instance\`.
+
+   Có thể cập nhật server trước rồi tới từng máy trạm, vì agent cũ vẫn làm việc với server mới. Cột Phiên bản ở trang
+   Máy trạm cho biết máy nào chưa cập nhật.
 
 3. Trên máy của quản trị viên, chạy `desktop\start_console.bat` (hoặc `BackupConsole.exe`), nhập địa chỉ server và đăng
    nhập. Nếu server dùng HTTPS với chứng chỉ riêng của công ty thì tick "CA tự ký" và chọn file CA.
@@ -319,6 +420,37 @@ Bảng nhanh hơn nhờ tự vẽ nhãn trạng thái và thanh tiến độ, kh
 hiệu đổi dòng chọn cũng chỉ phát một lần, khi dòng chọn thật sự đổi. Trang Bản sao lưu tải 500 bản một lần, còn việc lọc
 theo máy làm ở server.
 
+## Những gì chưa có
+
+Nên biết trước khi dùng thật:
+
+- Quyền NTFS của file và thư mục không được sao lưu. File đang bị chương trình khác khoá thì bị bỏ qua và ghi tên trong
+  kết quả, vì agent chưa dùng bản chụp ổ đĩa (VSS).
+- SQL Server và Registry chỉ nằm trong bản `.bkup` khi chọn Toàn bộ. Agent tự tìm các SQL Server đang chạy trên máy,
+  muốn chỉ định một cái thì đặt biến môi trường hệ thống `BACKUP_SQL_INSTANCE`. Bản cài sẵn chạy bằng SYSTEM nên mỗi
+  CSDL phải được cấp quyền một lần bằng `scripts\sql\grant_system.sql`, còn khôi phục đè lên CSDL đang có thì SYSTEM cần
+  thêm vai trò `dbcreator`. CSDL nào không sao lưu được thì kết quả ghi tên và lý do. Registry chỉ nhập lại trên đúng
+  Windows đã tạo bản sao lưu.
+- Dùng kho v2 thì lên lịch sao lưu SQL Server bằng `scripts\sql\register_tasks.ps1` rồi cho agent sao lưu thư mục chứa
+  các file `.bak`. Script không xoá bản cũ nên thỉnh thoảng phải tự dọn thư mục đó.
+- CSDL của server không tự sao lưu. Nên định kỳ dừng server rồi chép các file `backup_system.db*` cùng `instance\` và
+  `storage\`. Mất CSDL thì dữ liệu trong kho v2 vẫn lấy lại được bằng `python -m core restore` và mật khẩu kho.
+- Server chỉ nói HTTP. Đi qua Tailscale hay VPN thì đường truyền đã được mã hoá, còn dùng thẳng trên LAN thì nên đặt sau
+  một reverse proxy có HTTPS như Caddy. Khi đó đặt biến môi trường hệ thống `BACKUP_TRUSTED_PROXY` bằng địa chỉ của
+  proxy, cùng máy thì là `127.0.0.1`, để server thấy đúng IP từng máy. Không đặt thì một máy gõ sai mật khẩu vài lần là
+  tất cả bị khoá đăng nhập. nginx phải tự thêm các header `X-Forwarded-*` và nới `client_max_body_size`, vì mặc định nó
+  chỉ cho gửi 1 MB. Chứng chỉ do CA riêng của công ty cấp thì chép file CA sang từng máy trạm rồi khai ở `SERVER_CA`
+  trong `agent\agent_config.txt`.
+- Chỉ có một server, chưa có máy dự phòng tự thay. Server dừng thì lịch tự động cũng dừng.
+- Rule tường lửa được thêm hay bật sau lúc sao lưu thì agent để yên và không nhắc tới. Rule đang tắt mà trùng tên với
+  rule được tạo lại sẽ mất, và rule có sẵn của Windows khi tạo lại không còn tên nhóm.
+- NAT, ánh xạ cổng và ARP tĩnh chỉ được thêm lại, không gỡ mục thừa, vì WSL, Docker và Hyper-V cũng tự tạo các mục này.
+- Chưa sao lưu VLAN, card gộp (teaming), VPN và hậu tố DNS của card. Thiết bị mạng mới hỗ trợ MikroTik.
+- Router RouterOS 6 đời cũ chỉ có khoá `ssh-rsa` dùng SHA-1. Để còn kết nối được, thư viện paramiko giữ ở bản 4.
+- Cảnh báo chỉ hiện trong app và gửi qua Telegram, chưa có email.
+- File `.exe` đóng gói chưa có chữ ký số. Tải bằng trình duyệt thì Windows SmartScreen hỏi trước khi cho chạy, còn máy
+  bật Smart App Control thì chặn hẳn. Công ty có chứng chỉ ký mã thì nên ký trước khi phát cho các máy.
+
 ## Chạy thử nhanh trên một máy
 
 Chạy `install.bat console` trước, rồi mở PowerShell tại thư mục mã nguồn. Kho v2 và lệnh `python -m core` dùng được
@@ -369,6 +501,6 @@ core/          chia mẩu, mã hoá, pack, kho, cổng chặn bất thường, C
 shared/        cấu hình, CSDL SQLite, mã hoá file .bkup
 config/        mẫu lịch giới hạn tốc độ gửi (JSON)
 deploy/        cài server và agent (SYSTEM, tường lửa), cài kho (Caddy mTLS, NTFS chặn xoá), đóng gói .exe;
-               common/ khoá quyền thư mục cài đặt
+               common/ khoá quyền thư mục cài đặt, đăng ký tác vụ chạy nền
 scripts/       sao lưu và kiểm tra SQL Server
 ```

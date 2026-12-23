@@ -6,7 +6,7 @@ from flask import Blueprint, current_app, g, jsonify, request, send_file
 
 from shared import database
 from server import netstore
-from server.routes.common import ApiError, _body, _json_obj, _new_job, _pick, _target_agent, ui_auth
+from server.routes.common import ApiError, _body, _components, _json_obj, _new_job, _target_agent, ui_auth
 
 bp = Blueprint("network", __name__)
 
@@ -63,9 +63,7 @@ def ui_profile_create():
     if netstore.name_taken(g.user["id"], name):
         raise ApiError(409, f"Đã có profile tên '{name}'", "exists")
     if mode == "capture":
-        comps = _pick(d.get("components") or netstore.PROFILE_COMPONENTS, netstore.PROFILE_COMPONENTS)
-        if not comps:
-            raise ApiError(400, "Chọn ít nhất một thành phần", "no_components")
+        comps = _components(d.get("components", netstore.PROFILE_COMPONENTS), netstore.PROFILE_COMPONENTS)
         return _net_job("net_capture", {"name": name, "description": desc, "components": comps})
     if mode == "manual":
         state = _net_err(netstore.manual_state, d)
@@ -118,7 +116,7 @@ def ui_profile_apply(pid):
     if not isinstance(mapping, dict) or len(mapping) > 32 or not all(
             isinstance(k, str) and isinstance(v, str) and 0 < len(k) < 129 and len(v) < 129 for k, v in mapping.items()):
         raise ApiError(400, "Ghép card không hợp lệ", "bad_map")
-    only = _pick(d.get("components"), netstore.PROFILE_COMPONENTS) or None
+    only = _components(d["components"], netstore.PROFILE_COMPONENTS) if d.get("components") is not None else None
     return _net_job("net_apply", {"profile_id": pid, "profile_name": p["name"], "dry_run": bool(d.get("dry_run")),
                                   "map": {k: v for k, v in mapping.items() if v and v != k}, "components": only})
 

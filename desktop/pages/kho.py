@@ -165,11 +165,11 @@ class KhoPage(Page):
 
     def verify(self):
         self.act(lambda: self.api.post("/api/ui/kho/verify", {"sample": self.sample.value(), "agent_id": self.agent.currentData()}),
-                 lambda d: self.ctx.navigate("jobs", select=d["job"]["id"]), button=self.b_verify,
+                 lambda d: self.show_job(d["job"]), button=self.b_verify,
                  ok_msg=lambda d: f"Đã giao khôi phục thử cho {fmt.job_machine(d['job'])}")
 
     def check(self, full):
         b = self.b_full if full else self.b_check
         self.act(lambda: self.api.post("/api/ui/kho/check", {"full": full, "agent_id": self.agent.currentData()}),
-                 lambda d: self.ctx.navigate("jobs", select=d["job"]["id"]), button=b,
+                 lambda d: self.show_job(d["job"]), button=b,
                  ok_msg=lambda d: f"Đã giao kiểm tra kho cho {fmt.job_machine(d['job'])}")

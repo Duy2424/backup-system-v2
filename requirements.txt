@@ -10,14 +10,15 @@
 # cryptography  AES-256-GCM, scrypt/HKDF, va AES-CBC de doc ban sao luu cu
 # zstandard     nen zstd da luong
 
-flask==3.0.0
-werkzeug==3.0.1
+flask==3.1.3
+werkzeug==3.1.9
 waitress==3.0.2
-requests==2.31.0
-cryptography==42.0.5
+requests==2.34.2
+cryptography==51.0.1
 zstandard==0.23.0
-# SSH/SFTP toi router MikroTik, de sao luu va khoi phuc cau hinh router
-paramiko==3.5.0
+# SSH/SFTP toi router MikroTik, de sao luu va khoi phuc cau hinh router. Khong len ban 5: ban do bo ssh-rsa, router
+# chay RouterOS 6 doi cu se khong ket noi duoc.
+paramiko==4.0.0
 # Day kho len S3, MinIO, Backblaze B2 hay Wasabi co Object Lock, de ban sao khong sua xoa duoc
 boto3==1.35.90
 

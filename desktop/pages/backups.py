@@ -15,6 +15,22 @@ PAGE = 500  # so ban moi lan tai; server phan trang nen hang nghin ban khong tai
 STATUS = {"completed": ("Hoàn tất", "ok"), "failed": ("Lỗi", "err"), "pending": ("Đang tạo", "info")}
 
 
+def _system_parts(b):
+    """[(chu o o tick, chu o cau hoi xac nhan)] cua phan cau hinh he thong. Ban .bkup chon toan bo con giu CSDL SQL
+    Server va Registry. Ban cu khong ghi lai la co nhung gi nen databases la None."""
+    parts, dbs = [("Áp lại cấu hình hệ thống (IP, DNS, tường lửa, route…)",
+                   "Cấu hình mạng / tường lửa của máy được thay bằng bản cũ")], b.get("databases")
+    if dbs:
+        names = ", ".join(dbs[:5]) + ("…" if len(dbs) > 5 else "")
+        parts.append((f"{fmt.fmt_int(len(dbs))} CSDL SQL Server",
+                      f"CSDL SQL Server {names} sẽ bị GHI ĐÈ, dữ liệu nhập sau lúc sao lưu sẽ mất"))
+    if b.get("registry"):
+        parts.append(("Registry", "Registry được nhập lại từ bản cũ, nếu đúng là máy đã tạo bản này"))
+    if dbs is None and b.get("kind") == "bkup" and b.get("backup_type") == "full":
+        parts.append(("CSDL SQL Server và Registry (nếu có)", "CSDL SQL Server và Registry (nếu có) được thay bằng bản cũ"))
+    return parts
+
+
 class RestoreDialog(FormDialog):
     def __init__(self, parent, api, b, agents, dry=False):
         super().__init__(parent)
@@ -68,7 +84,8 @@ class RestoreDialog(FormDialog):
         opt = QVBoxLayout()
         opt.setContentsMargins(24, 0, 0, 0)
         self.delete_extra = QCheckBox("Xoá file thừa (có trên máy nhưng không có trong bản sao lưu)")
-        self.restore_system = QCheckBox("Áp lại cấu hình hệ thống (IP, DNS, tường lửa, route…)")
+        self.system_parts = _system_parts(b)
+        self.restore_system = QCheckBox(", ".join(tick for tick, _ in self.system_parts))
         self.restore_system.setChecked(self.has_sys)
         opt.addWidget(self.delete_extra)
         opt.addWidget(self.restore_system)
@@ -128,7 +145,7 @@ class RestoreDialog(FormDialog):
             if self.delete_extra.isChecked():
                 items.append("File không có trong bản sao lưu sẽ bị XOÁ")
             if self.restore_system.isChecked():
-                items.append("Cấu hình mạng / tường lửa của máy được thay bằng bản cũ")
+                items += [warning for _, warning in self.system_parts]
             if not confirm(self, "Khôi phục về vị trí gốc", "Khôi phục ghi trực tiếp lên dữ liệu đang dùng:", items,
                            "Khôi phục", danger=True, detail="Khuyên: bấm Chạy thử trước để xem sẽ thay đổi những gì."):
                 return
@@ -178,7 +195,6 @@ class BackupsPage(Page):
         c.add(self.table, 1)
         self.empty = EmptyState("archive", "Chưa có bản sao lưu nào", "Tạo bản đầu tiên ở trang Sao lưu ngay.",
                                 button("Sao lưu ngay", "upload", "primary", on_click=lambda: self.ctx.navigate("backup")))
-        self.empty.hide()
         c.add(self.empty)
         split = ListDetail(c)
         self.detail, self.dl = split.card, split.body
@@ -254,8 +270,8 @@ class BackupsPage(Page):
                                    pill_cell(st, kind)]))
         self.table.fill(rows)
         more = self.total > len(self.items)
-        self.count.setText(f"{len(rows)} / {self.total} bản" if not more
-                           else f"{len(rows)} bản (mới nhất {len(self.items)} / {self.total})")
+        shown, loaded, total = map(fmt.fmt_int, (len(rows), len(self.items), self.total))
+        self.count.setText(f"{shown} bản (mới nhất {loaded} / {total})" if more else f"{shown} / {total} bản")
         self.more.setVisible(more and len(self.items) < 5000)
         self.table.setVisible(bool(rows))
         self.empty.hide()
@@ -305,8 +321,10 @@ class BackupsPage(Page):
             pairs += [("Nơi lưu", cp.get("dest")), ("Chế độ", "Lưu bản mới" if cp.get("mode") == "new" else "Thay thế bản cũ")]
         else:
             pairs += [("File", b.get("filename")), ("Dung lượng", fmt.fmt_bytes(b.get("size")))]
+            if b.get("databases"):
+                pairs.append(("CSDL SQL Server", ", ".join(b["databases"])))
         if s.get("skipped"):
-            pairs.append(("Bỏ qua", f"{s['skipped']} file không đọc được"))
+            pairs.append(("Bỏ qua", f"{fmt.fmt_int(s['skipped'])} file không đọc được"))
         if s.get("anomaly_alarm"):
             pairs.append(("Bất thường", "Có dấu hiệu bất thường - kiểm tra trước khi dùng"))
         self.dl.addWidget(kv_grid(pairs, 120))
@@ -352,4 +370,4 @@ class BackupsPage(Page):
         if dlg.exec() and dlg.job:
             j = dlg.job
             toast(f"Đã tạo tác vụ #{j['id']}: {fmt.job_title(j)} trên {fmt.job_machine(j)}")
-            self.ctx.navigate("jobs", select=j["id"])
+            self.show_job(j)

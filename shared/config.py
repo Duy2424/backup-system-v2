@@ -16,7 +16,7 @@ import sys
 BASE_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False)
             else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IS_WINDOWS = platform.system() == "Windows"
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 
 def _env(name, default=None):
@@ -43,9 +43,7 @@ def _read_kv(path):
 WORK_DIR = _env("BACKUP_WORK_DIR", os.path.join(BASE_DIR, "work"))
 BACKUP_TEMP_DIR = os.path.join(WORK_DIR, "backup_temp")
 RESTORE_TEMP_DIR = os.path.join(WORK_DIR, "restore_temp")
-SNAPSHOTS_DIR = os.path.join(WORK_DIR, "snapshots")
 LOGS_DIR = os.path.join(WORK_DIR, "logs")
-SQL_BACKUP_TEMP = os.path.join(WORK_DIR, "sql_backups")
 INSTANCE_DIR = _env("BACKUP_INSTANCE_DIR", os.path.join(BASE_DIR, "instance"))
 STORAGE_DIR = _env("BACKUP_STORAGE_DIR", os.path.join(BASE_DIR, "storage"))
 DB_PATH = _env("BACKUP_DB", os.path.join(BASE_DIR, "backup_system.db"))
@@ -59,6 +57,9 @@ SERVER_PORT = int(_env("BACKUP_PORT", "5000"))
 SECRET_KEY = _env("BACKUP_SECRET_KEY")  # khong dat thi server tu sinh va luu
 ADMIN_PASSWORD = _env("BACKUP_ADMIN_PASSWORD")  # chi dung khi CSDL chua co user nao
 COOKIE_SECURE = _env("BACKUP_COOKIE_SECURE", "0") == "1"
+# Server dung sau reverse proxy: dia chi cua proxy, de lay dia chi that cua tung may trong X-Forwarded-For. Khong khai thi
+# may nao cung mang dia chi cua proxy, mot may do mat khau la tat ca bi khoa dang nhap.
+TRUSTED_PROXY = _env("BACKUP_TRUSTED_PROXY") or None
 MAX_UPLOAD_BYTES = int(_env("BACKUP_MAX_UPLOAD_GB", "64")) * 1024 ** 3
 # Agent giu long-poll khoang 20 giay moi lan. Im lang lau hon nguong nay thi coi la offline.
 AGENT_ONLINE_SECONDS = int(_env("BACKUP_AGENT_ONLINE_SECONDS", "45"))
@@ -152,8 +153,8 @@ else:
     DEFAULT_BACKUP_PATHS = [os.path.expanduser("~")]
 
 # --- SQL Server
-SQL_SERVER_INSTANCE = _env("SQL_INSTANCE", "localhost")
-SQL_DATABASES = []  # de rong thi tu tim
+# De rong thi lay moi instance dang chay tren may. SQL_INSTANCE la ten cu cua bien nay.
+SQL_SERVER_INSTANCE = _env("BACKUP_SQL_INSTANCE", _env("SQL_INSTANCE", ""))
 
 # --- loai tru
 # Mau glob, so voi ten (khong phai ca duong dan), khong phan biet hoa thuong. Khong so theo chuoi con vi "AC" se loai
@@ -185,6 +186,5 @@ def exclude_abs_paths():
 
 
 def ensure_dirs(*extra):
-    for d in (WORK_DIR, BACKUP_TEMP_DIR, RESTORE_TEMP_DIR, SNAPSHOTS_DIR, LOGS_DIR,
-              SQL_BACKUP_TEMP, INSTANCE_DIR, STORAGE_DIR, *extra):
+    for d in (WORK_DIR, BACKUP_TEMP_DIR, RESTORE_TEMP_DIR, LOGS_DIR, INSTANCE_DIR, STORAGE_DIR, *extra):
         os.makedirs(d, exist_ok=True)

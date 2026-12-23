@@ -12,10 +12,14 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.errors import RepoError  # noqa: E402
-from core.repo_local import MAX_SNAPSHOT  # noqa: E402
-from kho.app import VERSION, create_app  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
+from shared.startup import installed, open_port  # noqa: E402
+from shared.text import os_reason  # noqa: E402
+
+with installed("install.bat"):
+    from core.errors import RepoError
+    from core.repo_local import MAX_SNAPSHOT
+    from kho.app import VERSION, create_app
 
 log = logging.getLogger("kho")
 THREADS = 8
@@ -24,7 +28,7 @@ THREADS = 8
 def web_server(app, host, port, threads=THREADS):
     """Tao server waitress voi cau hinh dung khi chay that."""
     from waitress import create_server
-    return create_server(app, host=host, port=port, threads=threads,
+    return create_server(app, sockets=open_port(host, port), threads=threads,
                          max_request_body_size=MAX_SNAPSHOT + 2 * 1024 * 1024, channel_timeout=300, ident="backup-kho")
 
 
@@ -43,7 +47,10 @@ def main(argv=None):
     if not args.kho:
         ap.error("cần --kho <thư mục> hoặc biến môi trường KHO_DIR")
     kho = os.path.abspath(args.kho)
-    os.makedirs(kho, exist_ok=True)
+    try:
+        os.makedirs(kho, exist_ok=True)
+    except OSError as e:
+        ap.error(f"không tạo được thư mục kho {kho} ({os_reason(e)}). Đổi chỗ bằng --kho hoặc biến KHO_DIR")
     setup_logging("kho", args.log_dir or os.path.join(kho, "logs"))
 
     try:
@@ -55,7 +62,7 @@ def main(argv=None):
     idx = repo._load_index()  # dung lai index tu footer va bang ID, tinh ca pack ghi xong dung luc sap
     log.info("KHO v2 %s - thư mục %s: %d pack, %s mẩu, %d snapshot, %s",
              VERSION, kho, len(repo.list_packs()), f"{len(idx):,}", len(repo.list_snapshots()),
-             "đã init" if repo.exists() else "CHƯA init (chạy: python -m core init --repo http://...)")
+             "đã init" if repo.exists() else "CHƯA init (chạy: .venv\\Scripts\\python -m core init --repo http://...)")
     log.info("Nghe http://%s:%s - KHÔNG có lệnh xoá. Dừng: Ctrl+C", args.host, args.port)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         log.warning("Đang nghe %s (không chỉ loopback): chỉ làm vậy khi mạng đã được bảo vệ (Tailscale/firewall)", args.host)
@@ -66,6 +73,9 @@ def main(argv=None):
             log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
             app.run(host=args.host, port=args.port, threaded=True)
             return 0
+        except OSError as e:
+            log.error("%s", e)
+            return 2
         srv.print_listen("Serving on http://{}:{}")
         srv.run()
         return 0

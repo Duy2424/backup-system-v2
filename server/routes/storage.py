@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+from pathlib import Path
 from urllib.parse import quote
 
 import requests
@@ -21,6 +22,16 @@ STREAM_BUF = 1024 * 1024
 
 log = logging.getLogger("server")
 bp = Blueprint("storage", __name__)
+
+
+def remove_partial_uploads():
+    """Phan file nhan do luc server bi tat. Agent gui lai tu dau voi ten khac nen khong ai dung toi nua."""
+    for p in Path(config.STORAGE_DIR).glob("user_*/.*.part"):
+        try:
+            p.unlink()
+            log.info("Dọn file nhận dở: %s", p.name)
+        except OSError as e:
+            log.warning("Không xoá được %s: %s", p, e)
 
 
 # --- file .bkup (chi them, khong xoa)

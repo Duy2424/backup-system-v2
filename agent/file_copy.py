@@ -16,6 +16,7 @@ from datetime import datetime
 from shared import config
 from shared.fileops import TMP_HEAD, copy_file, make_writable, retry_locked, temp_name, under_any
 from shared.snapshot import ExcludeMatcher, is_link, is_link_path, long_path, strip_long
+from shared.text import os_reason, vn_bytes, vn_int, vn_mb, vn_num
 
 log = logging.getLogger("agent.copy")
 
@@ -123,7 +124,7 @@ def _walk_files(root, errors):
             with os.scandir(cur) as it:
                 entries = sorted(it, key=lambda e: e.name)
         except OSError as e:
-            errors.append({"path": strip_long(cur), "error": str(e), "rel": rel_dir, "dir": True})
+            errors.append({"path": strip_long(cur), "error": os_reason(e), "rel": rel_dir, "dir": True})
             continue
         subdirs = []
         for e in entries:
@@ -135,7 +136,7 @@ def _walk_files(root, errors):
                     continue
                 size = e.stat(follow_symlinks=False).st_size
             except OSError as err:
-                errors.append({"path": strip_long(e.path), "error": str(err), "rel": rel})
+                errors.append({"path": strip_long(e.path), "error": os_reason(err), "rel": rel})
                 continue
             out.append((rel, strip_long(e.path), size))
         stack.extend(reversed(subdirs))
@@ -157,10 +158,10 @@ class _Progress:
         self.done += n
         if self.cb:
             pct = self.start + (self.span * self.done / self.total if self.total else self.span)
-            self.cb(pct, f"Đã chép {self.done / 1048576:,.1f}/{self.total / 1048576:,.1f} MB")
+            self.cb(pct, f"Đã chép {vn_num(self.done / 1048576)}/{vn_mb(self.total)}")
 
 
-def _discard(p):
+def discard(p):
     """Xoa file / thu muc tam, ke ca file chi-doc (Windows khong cho xoa khi con thuoc tinh do). Khong nem loi."""
     def writable_then_retry(fn, path, _exc):
         try:
@@ -228,7 +229,7 @@ def _clean_leftovers(folder, items):
             elif time.time() - os.stat(long_path(p)).st_mtime < STALE_TMP:
                 continue  # co the la may khac dang chep vao cung noi luu
             log.info("Dọn bản chép dở của lần chạy bị ngắt: %s", p)
-            _discard(p)
+            discard(p)
         except OSError as e:
             log.warning("Không dọn được %s: %s", p, e)
 
@@ -253,7 +254,7 @@ def _put_in_place(tmp, it):
         except OSError as e:
             log.error("Không trả lại được bản cũ %s -> %s: %s", old, target, e)
         raise
-    _discard(old)
+    discard(old)
 
 
 def _copy_item(it, files, errs, tmp, prog):
@@ -273,10 +274,10 @@ def _copy_item(it, files, errs, tmp, prog):
         except OSError as e:
             if not _source_failed(e, src):
                 raise
-            errs.append({"path": src, "error": str(e), "rel": rel})
+            errs.append({"path": src, "error": os_reason(e), "rel": rel})
             prog(size)
             if rel:
-                _discard(os.path.join(tmp, rel))  # phan da chep do
+                discard(os.path.join(tmp, rel))  # phan da chep do
                 if not isinstance(e, FileNotFoundError):  # file da bi xoa thi ban moi khong co no
                     _keep_previous(it, rel, tmp)
             continue
@@ -312,14 +313,14 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
             try:
                 files = [("", it["source"], os.path.getsize(long_path(it["source"])))]
             except OSError as e:  # file vua bi xoa sau khi lap ke hoach
-                skipped.append({"path": it["source"], "error": str(e)})
+                skipped.append({"path": it["source"], "error": os_reason(e)})
                 failed.append(skipped[-1])
                 continue
         work.append((it, files, errs))
     total = sum(sz for _, files, _ in work for *_, sz in files)
     prog = _Progress(total, progress_cb, 2, 96)
     if progress_cb:
-        progress_cb(1, f"Chép {len(items)} mục ({total / 1048576:,.1f} MB) vào {dest}"
+        progress_cb(1, f"Chép {len(items)} mục ({vn_bytes(total)}) vào {dest}"
                        f" - {'thay thế bản cũ' if mode == 'replace' else 'lưu thành bản mới'}")
     out, n_files, n_bytes = [], 0, 0
     for it, files, errs in work:
@@ -329,7 +330,7 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
             if done:
                 _put_in_place(tmp, it)
         finally:
-            _discard(tmp)  # loi, huy hoac khong doc duoc nguon; chep xong thi ten tam khong con
+            discard(tmp)  # loi, huy hoac khong doc duoc nguon; chep xong thi ten tam khong con
         skipped += [{"path": e["path"], "error": e["error"]} for e in errs]
         if not done:
             failed.append({"path": it["source"], "error": errs[-1]["error"]})
@@ -347,8 +348,8 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
     if skipped and not out:
         raise CopyError("Không sao lưu được mục nào - " + "; ".join(f"{e['path']}: {e['error']}" for e in skipped[:3]))
     if progress_cb:
-        progress_cb(99, f"Đã chép {n_files} file vào {dest}")
-    return {"dest": dest, "mode": mode, "items": out, "files": n_files, "bytes": n_bytes, "skipped": skipped[:500],
+        progress_cb(99, f"Đã chép {vn_int(n_files)} file vào {dest}")
+    return {"dest": dest, "mode": mode, "items": out, "files": n_files, "bytes": n_bytes, "skipped": skipped,
             "failed": failed}
 
 
@@ -384,6 +385,7 @@ def restore_copies(items, target_dir=None, delete_extra=False, dry_run=False, pr
 
     Tra ve summary {to_add, to_overwrite, to_delete, unchanged, missing:[...]}, neu co thi kem errors, delete_errors,
     delete_skipped (ly do khong xoa file thua) va kept_own (so file giu nguyen vi la cua kho v2 hoac cua he thong).
+    Chay thu tai cho thi them write_paths, delete_paths la cac file se ghi, se xoa.
     """
     items = items or []
     matcher = ExcludeMatcher.from_config(config)
@@ -407,7 +409,7 @@ def restore_copies(items, target_dir=None, delete_extra=False, dry_run=False, pr
             try:
                 st = os.stat(long_path(src))
             except OSError as e:
-                errs.append({"path": src, "error": str(e)})
+                errs.append({"path": src, "error": os_reason(e)})
                 continue
             what = ("add" if not os.path.exists(long_path(dst))
                     else "same" if _same(st.st_size, st.st_mtime, dst) else "own" if ours(dst) else "overwrite")
@@ -428,14 +430,16 @@ def restore_copies(items, target_dir=None, delete_extra=False, dry_run=False, pr
     n_own += sum(1 for p in plan if p[0] == "own")
     if n_own:
         summary["kept_own"] = n_own
+    todo = [p for p in plan if p[0] in ("add", "overwrite")]
+    if dry_run and not target_dir:
+        summary.update(write_paths=[strip_long(p[2]) for p in todo], delete_paths=[strip_long(p) for p in deletes])
     if not dry_run:
-        todo = [p for p in plan if p[0] in ("add", "overwrite")]
         prog = _Progress(sum(p[3] for p in todo), progress_cb, 5, 90)
         for _, src, dst, size in todo:
             try:
                 copy_file(src, dst, prog, atomic=True)  # ngat giua chung thi file dich van la ban cu
             except OSError as e:  # mot file loi (dang mo, het quyen...) khong dung ca lan khoi phuc
-                errors.append({"path": strip_long(dst), "error": str(e)})
+                errors.append({"path": strip_long(dst), "error": os_reason(e)})
                 prog(size)
         for p in deletes:
             try:
@@ -443,7 +447,7 @@ def restore_copies(items, target_dir=None, delete_extra=False, dry_run=False, pr
                 os.remove(long_path(p))
             except OSError as e:
                 log.warning("Không xoá được %s: %s", p, e)
-                summary.setdefault("delete_errors", []).append({"path": p, "error": str(e)})
+                summary.setdefault("delete_errors", []).append({"path": p, "error": os_reason(e)})
     if errors:
         summary["errors"] = errors[:200]
         summary["errors_count"] = len(errors)

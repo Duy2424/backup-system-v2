@@ -193,3 +193,8 @@ class Page(QWidget):
             elif getattr(e, "status", None) != 401:
                 toast(str(e), "err")
         tasks.run(fn, ok, err, owner=self)
+
+    def show_job(self, j):
+        """Sang trang Tac vu xem viec vua giao. Server tra loi cham ma nguoi dung da tu sang trang khac thi de yen."""
+        if self.isVisible():
+            self.ctx.navigate("jobs", select=j["id"])

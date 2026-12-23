@@ -5,7 +5,7 @@
 .DESCRIPTION
     1. Task chay bang SYSTEM khi may khoi dong, khong can ai dang nhap, loi thi tu chay lai.
     2. Tuong lua chi cho TCP <Port> tu dai dia chi Tailscale 100.64.0.0/10. Them -AllowLan de cho ca mang LAN cung
-       subnet, hoac -NoFirewall de bo qua buoc nay.
+       subnet, -AllowFrom de tu ke cac dai duoc vao (nhieu VLAN, VPN cong ty), hoac -NoFirewall de bo qua buoc nay.
     3. -PublicUrl la dia chi may tram dung de toi server: ten MagicDNS hoac IP 100.x cua Tailscale. App quan tri dua dia
        chi nay vao cau hinh agent khi them may, nen khong dung localhost hay 127.0.0.1.
     4. Task SYSTEM nap ma tu thu muc chuong trinh, nen script khoa quyen thu muc do: chi SYSTEM va Administrators sua
@@ -17,6 +17,8 @@
     powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://may-chu.tailnet-abc.ts.net:5000
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://100.101.102.103:5000 -AllowLan
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File deploy\server\cai_dat_server.ps1 -PublicUrl http://10.1.0.10:5000 -AllowFrom 10.1.0.0/16,10.2.0.0/16
 #>
 [CmdletBinding()]
 param(
@@ -28,6 +30,7 @@ param(
     [string]$RepoDir = '',
     [string]$PythonExe = '',
     [string]$TaskName = 'BackupServer',
+    [int]$WaitSeconds = 60,
     [switch]$Uninstall,
     [switch]$PrintOnly
 )
@@ -36,10 +39,10 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $lib = Join-Path $here '..\common\khoa_thu_muc.ps1'
 if (-not (Test-Path -LiteralPath $lib)) { throw "Thieu $lib - chep ca thu muc deploy\ (server + common)." }
 . $lib
-if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $here '..\..')).Path }
+if (-not $RepoDir) { $RepoDir = (Resolve-Path -LiteralPath (Join-Path $here '..\..')).Path }
 if (-not $PythonExe) {
     $venv = Join-Path $RepoDir '.venv\Scripts\python.exe'
-    if (Test-Path $venv) { $PythonExe = $venv } else { $PythonExe = 'python.exe' }
+    if (Test-Path -LiteralPath $venv) { $PythonExe = $venv } else { $PythonExe = 'python.exe' }
 }
 $taskPath = '\BackupSystem\'
 $ruleName = "BackupSystem - Server API TCP $Port"
@@ -67,7 +70,7 @@ if ($PublicUrl -match '^(https?://)?(127\.|localhost|\[?::1\]?)') {
 Lock-InstallDir -Dir $RepoDir -PrintOnly:$PrintOnly
 
 # --- 1. tuong lua: mo cho Tailscale, them LAN neu chon
-$remote = @($AllowFrom)
+$remote = @($AllowFrom -split '[,; ]+' | Where-Object { $_ })
 if ($AllowLan) { $remote += 'LocalSubnet' }
 $desc = "RULE '$ruleName': inbound TCP $Port Allow tu $($remote -join ', ')"
 if ($NoFirewall) { Write-Host 'Bo qua tuong lua (-NoFirewall)' }
@@ -99,15 +102,16 @@ if ($PrintOnly) {
     Write-Host "TASK $taskPath$TaskName [AtStartup SYSTEM, RunLevel Highest]: $PythonExe $arg  (cwd $RepoDir)"
     exit 0
 }
-$action = New-ScheduledTaskAction -Execute $PythonExe -Argument $arg -WorkingDirectory $RepoDir
-$trigger = New-ScheduledTaskTrigger -AtStartup
-$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
-    -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskPath $taskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
-    -Settings $settings -Description 'Backup server - SYSTEM luc khoi dong (deploy\server\cai_dat_server.ps1)' -Force | Out-Null
-Start-ScheduledTask -TaskPath $taskPath -TaskName $TaskName
-Write-Host "Da cai task $taskPath$TaskName va chay ngay. Log: $RepoDir\work\logs\server.log"
-$pw = Join-Path $RepoDir 'instance\admin_password.txt'
-if (Test-Path $pw) { Write-Host "Lan dau: mat khau admin o $pw - dang nhap app quan tri, doi mat khau roi xoa file nay." }
-Write-Host 'App quan tri: python -m desktop  (hoac BackupConsole.exe), nhap dia chi server o man hinh dang nhap.'
+Install-ServiceTask -TaskPath $taskPath -TaskName $TaskName -Execute $PythonExe -Argument $arg -Dir $RepoDir `
+    -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+    -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) `
+    -Description 'Backup server - SYSTEM luc khoi dong (deploy\server\cai_dat_server.ps1)'
+Write-Host "Da cai task $taskPath$TaskName"
+$name = if ($env:BACKUP_HOST -and $env:BACKUP_HOST -ne '0.0.0.0') { $env:BACKUP_HOST } else { '127.0.0.1' }
+if (-not (Wait-Until { Invoke-RestMethod -Uri "http://${name}:$Port/api/ping" -TimeoutSec 5 } $WaitSeconds)) {
+    throw "Sau $WaitSeconds giay van chua goi duoc http://${name}:$Port - xem ly do trong $RepoDir\work\logs\server.log"
+}
+Write-Host "Server dang chay o http://${name}:$Port. Log: $RepoDir\work\logs\server.log"
+$pw = Join-Path $RepoDir 'instance\admin_password.txt'  # lan dau, server chay len moi tao file nay
+if (Test-Path -LiteralPath $pw) { Write-Host "Mat khau admin lan dau o $pw - dang nhap app quan tri, doi mat khau roi xoa file nay." }
+Write-Host 'App quan tri: desktop\start_console.bat (hoac BackupConsole.exe), nhap dia chi server o man hinh dang nhap.'
