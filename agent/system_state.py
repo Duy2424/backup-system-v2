@@ -9,7 +9,8 @@ import logging
 import platform
 
 from agent import network_advanced, router_win
-from agent.winexec import IS_WINDOWS, run_cmd, run_ps, safe_arg
+from agent.winexec import IS_WINDOWS, CaptureError, bare_arg, ps_str, read_json, run_cmd, run_ps, safe_arg
+from shared.text import os_reason
 
 log = logging.getLogger("agent.system")
 
@@ -23,7 +24,7 @@ _PS_CAPTURE = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
 $want = @(__WANT__)
-$r = [ordered]@{}
+$r = [ordered]@{ failed = @() }
 if ($want -contains 'adapters') {
   # Lay hang loat roi noi theo ifIndex (Get-NetIPConfiguration -Detailed cham gap ~15 lan)
   $ads = @{}; foreach ($n in @(Get-NetAdapter)) { $ads[[int]$n.ifIndex] = $n }
@@ -33,6 +34,7 @@ if ($want -contains 'adapters') {
   $gw = @{ DestinationPrefix = '0.0.0.0/0', '::/0' }
   $gws = @{}; foreach ($g in @(Get-NetRoute @gw) + @(Get-NetRoute @gw -PolicyStore PersistentStore)) {
     $k = "$($g.ifIndex)-$([int]$g.AddressFamily)"; if (-not $gws.ContainsKey($k)) { $gws[$k] = $g.NextHop } }
+  $kept = @{}; foreach ($g in @(Get-NetRoute -DestinationPrefix '::/0' -PolicyStore PersistentStore)) { $kept[[int]$g.ifIndex] = $g.NextHop }
   $ips = @(Get-NetIPAddress | Where-Object { $ads.ContainsKey([int]$_.InterfaceIndex) })
   $list = New-Object System.Collections.ArrayList
   # Lay ca card chua co dia chi: vua chuyen ve DHCP thi vai giay sau moi duoc cap
@@ -45,19 +47,23 @@ if ($want -contains 'adapters') {
     $own = @($ips | Where-Object { $_.InterfaceIndex -eq $idx -and $_.IPAddress -notlike 'fe80*' -and
                                    [string]$_.PrefixOrigin -eq 'Manual' })
     $reg = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip{0}\Parameters\Interfaces\' ; $id = $na.InterfaceGuid
+    $i4 = $ifs["$idx-2"]; $i6 = $ifs["$idx-23"]
     [void]$list.Add([ordered]@{
       name = $na.Name; mac = $na.MacAddress; status = [string]$na.Status; index = $idx
       v4_ip = $v4.IPAddress; v4_prefix = $v4.PrefixLength; v4_gateway = @($gws["$idx-2"])
-      v4_dns = $dns["$idx-2"]; v4_dhcp = [string]$ifs["$idx-2"].Dhcp
+      v4_dns = $dns["$idx-2"]; v4_dhcp = [string]$i4.Dhcp; v4_mtu = $i4.NlMtu
+      v4_metric = $(if ([string]$i4.AutomaticMetric -eq 'Disabled') { $i4.InterfaceMetric } else { 0 })
       v4_manual = @($own | Where-Object { [int]$_.AddressFamily -eq 2 } | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
       v4_dns_static = [bool](Get-ItemProperty (($reg -f '') + $id)).NameServer
-      v6_ip = $v6.IPAddress; v6_prefix = $v6.PrefixLength; v6_gateway = @($gws["$idx-23"])
-      v6_dns = $dns["$idx-23"]; v6_dhcp = [string]$ifs["$idx-23"].Dhcp
+      v6_ip = $v6.IPAddress; v6_prefix = $v6.PrefixLength; v6_gateway = @($gws["$idx-23"]); v6_gateway_manual = $kept[$idx]
+      v6_dns = $dns["$idx-23"]; v6_dhcp = [string]$i6.Dhcp
+      v6_metric = $(if ([string]$i6.AutomaticMetric -eq 'Disabled') { $i6.InterfaceMetric } else { 0 })
       v6_manual = @($own | Where-Object { [int]$_.AddressFamily -eq 23 } | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
       v6_dns_static = [bool](Get-ItemProperty (($reg -f '6') + $id)).NameServer
     })
   }
   $r.adapters = $list
+  if (-not $list.Count -or -not $ifs.Count) { $r.failed += 'Windows không trả về card mạng nào' }
 }
 if ($want -contains 'firewall') {
   try {
@@ -69,10 +75,7 @@ if ($want -contains 'firewall') {
         outbound = $(if ($fw.DefaultOutboundAction($p[1]) -eq 0) { 'Block' } else { 'Allow' }) } })
     $proto = @{ 1 = 'ICMPv4'; 6 = 'TCP'; 17 = 'UDP'; 58 = 'ICMPv6'; 256 = 'Any' }
     $edge = @('no', 'yes', 'deferapp', 'deferuser')
-    $all = @($fw.Rules | Where-Object { $_.Enabled -and $_.Name -notlike '@*' })
-    # __FWLIMIT__ ten dau (mac dinh 100), lay tron nhom cung ten: ap lai xoa theo ten roi them ca nhom
-    $keep = @{}; foreach ($x in $all) { if ($keep.Count -ge __FWLIMIT__) { break }; $keep[$x.Name] = 1 }
-    $r.firewall_rules = @($all | Where-Object { $keep.ContainsKey($_.Name) } | ForEach-Object {
+    $r.firewall_rules = @($fw.Rules | Where-Object { $_.Enabled -and $_.Name -notlike '@*' } | ForEach-Object {
         $pr = @(); if ($_.Profiles -band 1) { $pr += 'Domain' }; if ($_.Profiles -band 2) { $pr += 'Private' }; if ($_.Profiles -band 4) { $pr += 'Public' }
         # Thuoc tinh netsh khong tao lai duoc: rule do bi bo qua khi ap lai (khong tao ban rong hon)
         $u = @()
@@ -94,45 +97,7 @@ if ($want -contains 'firewall') {
           InterfaceType = [string]$_.InterfaceTypes
           Edge = $(if ($_.Direction -eq 1) { $edge[[int]$_.EdgeTraversalOptions] } else { '' })
           Unsupported = ($u -join ',') } })
-  } catch {
-    $r.firewall_profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object {
-      [ordered]@{ name = [string]$_.Name; enabled = [string]$_.Enabled
-                  inbound = [string]$_.DefaultInboundAction; outbound = [string]$_.DefaultOutboundAction } })
-    $rules = @(Get-NetFirewallRule -Enabled True | Where-Object { $_.DisplayName -notlike '@*' })
-    $keep = @{}; foreach ($x in $rules) { if ($keep.Count -ge __FWLIMIT__) { break }; $keep[$x.DisplayName] = 1 }
-    $rules = @($rules | Where-Object { $keep.ContainsKey($_.DisplayName) })
-    function Get-FwFilter($cmd) {
-      $h = @{}
-      try { & $cmd -All -ErrorAction Stop | ForEach-Object { $h[$_.InstanceID] = $_ } }
-      catch { foreach ($f in @($rules | & $cmd)) { $h[$f.InstanceID] = $f } }
-      return $h
-    }
-    function Join-FwList($v) { (@($v) | Where-Object { "$_" -ne '' }) -join ',' }
-    $pf = Get-FwFilter 'Get-NetFirewallPortFilter'; $af = Get-FwFilter 'Get-NetFirewallAddressFilter'
-    $apf = Get-FwFilter 'Get-NetFirewallApplicationFilter'; $sf = Get-FwFilter 'Get-NetFirewallServiceFilter'
-    $tf = Get-FwFilter 'Get-NetFirewallInterfaceTypeFilter'; $nf = Get-FwFilter 'Get-NetFirewallInterfaceFilter'
-    $sec = Get-FwFilter 'Get-NetFirewallSecurityFilter'
-    $edgeMap = @{ Block = 'no'; Allow = 'yes'; DeferToApp = 'deferapp'; DeferToUser = 'deferuser' }
-    $r.firewall_rules = @($rules | ForEach-Object { $id = $_.Name
-      $f = $pf[$id]; $a = $af[$id]; $p = $apf[$id]; $s = $sf[$id]; $t = $tf[$id]; $i = $nf[$id]; $c = $sec[$id]
-      $u = @()
-      if (-not ($f -and $a -and $p -and $s -and $t -and $i -and $c)) { $u += 'unknown' }
-      if ($i -and (Join-FwList $i.InterfaceAlias) -ne 'Any') { $u += 'interfaces' }
-      if ($p -and $p.Package) { $u += 'package' }
-      if ($_.Owner) { $u += 'owner' }
-      if ($c -and ("$($c.LocalUser)" -ne 'Any' -or "$($c.RemoteUser)" -ne 'Any' -or "$($c.RemoteMachine)" -ne 'Any')) { $u += 'authorized' }
-      if ($c -and "$($c.Authentication)" -ne 'NotRequired') { $u += 'ipsec' }
-      [ordered]@{ Name = $_.DisplayName; Direction = [string]$_.Direction; Action = [string]$_.Action
-                  Protocol = [string]$f.Protocol; LocalPort = (Join-FwList $f.LocalPort)
-                  RemotePort = (Join-FwList $f.RemotePort); Profile = [string]$_.Profile
-                  Program = $(if ($p -and "$($p.Program)" -ne 'Any') { [string]$p.Program } else { '' })
-                  Service = $(if ($s -and "$($s.Service)" -ne 'Any') { [string]$s.Service } else { '' })
-                  LocalIP = (Join-FwList $a.LocalAddress); RemoteIP = (Join-FwList $a.RemoteAddress)
-                  Icmp = $(if ($f -and "$($f.IcmpType)" -ne 'Any') { Join-FwList $f.IcmpType } else { '' })
-                  InterfaceType = $(if ($t) { [string]$t.InterfaceType } else { '' })
-                  Edge = $(if ("$($_.Direction)" -eq 'Inbound') { $edgeMap["$($_.EdgeTraversalPolicy)"] } else { '' })
-                  Unsupported = ($u -join ',') } })
-  }
+  } catch { if ([string](Get-Service MpsSvc).Status -eq 'Running') { $r.failed += "tường lửa: $_" } }
 }
 if ($want -contains 'defender') {
   try { $p = Get-MpPreference -ErrorAction Stop
@@ -142,13 +107,20 @@ if ($want -contains 'defender') {
   catch { $r.defender = @{ available = $false } }
 }
 if ($want -contains 'route') {
-  $r.routes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore PersistentStore | ForEach-Object {
-    [ordered]@{ prefix = $_.DestinationPrefix; next_hop = $_.NextHop; metric = $_.RouteMetric } })
+  $r.routes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore PersistentStore -ErrorVariable bad | ForEach-Object {
+    [ordered]@{ prefix = $_.DestinationPrefix; next_hop = $_.NextHop; metric = $_.RouteMetric; alias = $_.InterfaceAlias } })
+  if ($bad -and $bad[0].CategoryInfo.Category -ne 'ObjectNotFound') { $r.failed += "route: $($bad[0])" }
   $r.route_print = (route print -4 | Out-String)
 }
 if ($want -contains 'shares') {
-  $r.shares = @(Get-SmbShare | Where-Object { $_.Name -notlike '*$' } | ForEach-Object {
-    [ordered]@{ Name = $_.Name; Path = $_.Path; Description = $_.Description } })
+  try {
+    # Lay ca share an nhu Home$, chi bo thu Windows tu quan ly: C$, ADMIN$, may in, thu muc cua vai tro Domain Controller
+    $r.shares = @(Get-SmbShare -ErrorAction Stop | Where-Object { -not $_.Special -and
+        [string]$_.ShareType -eq 'FileSystemDirectory' -and $_.Name -notin 'print$', 'SYSVOL', 'NETLOGON' } | ForEach-Object {
+      [ordered]@{ Name = $_.Name; Path = $_.Path; Description = $_.Description; Security = $_.SecurityDescriptor
+        Settings = [ordered]@{ FolderEnumerationMode = [string]$_.FolderEnumerationMode; CachingMode = [string]$_.CachingMode
+          EncryptData = [bool]$_.EncryptData; ConcurrentUserLimit = [int]$_.ConcurrentUserLimit } } })
+  } catch { if ([string](Get-Service LanmanServer).Status -eq 'Running') { $r.failed += "SMB share: $_" } }
 }
 if ($want -contains 'portproxy') { $r.portproxy_text = (netsh interface portproxy show all | Out-String) }
 $r | ConvertTo-Json -Depth 6 -Compress
@@ -170,19 +142,6 @@ def prefix_to_mask(prefix):
         return "255.255.255.0"
 
 
-def detect_network_mode(ip):
-    """Doan che do mang theo dai IP cua lab VMware."""
-    if not ip or ip.count(".") != 3:
-        return "Unknown"
-    if ip.startswith(("192.168.10.", "192.168.146.", "192.168.137.")):
-        return "Host-only"
-    if ip.startswith("192.168.") and ip.split(".")[2] in ("80", "100", "110", "44"):
-        return "NAT"
-    if ip.startswith("100."):
-        return "Tailscale"
-    return "Unknown"
-
-
 def _adapters(raw, want_v4, want_v6):
     out = []
     for a in raw or []:
@@ -192,13 +151,15 @@ def _adapters(raw, want_v4, want_v6):
               "subnet_mask": prefix_to_mask(a["v4_prefix"]) if a.get("v4_prefix") is not None else None,
               "gateway": (_as_list(a.get("v4_gateway")) or [None])[0], "dns": _as_list(a.get("v4_dns")),
               "dhcp": "enabled" in str(a.get("v4_dhcp", "")).lower(),
-              "manual": _as_list(a.get("v4_manual")), "dns_static": bool(a.get("v4_dns_static"))}
+              "manual": _as_list(a.get("v4_manual")), "dns_static": bool(a.get("v4_dns_static")),
+              "metric": a.get("v4_metric") or 0, "mtu": a.get("v4_mtu")}
         v6 = {"ip": a.get("v6_ip"), "prefix": a.get("v6_prefix"), "subnet_mask": None,
-              "gateway": (_as_list(a.get("v6_gateway")) or [None])[0], "dns": _as_list(a.get("v6_dns")),
+              "gateway": (_as_list(a.get("v6_gateway")) or [None])[0], "gateway_manual": a.get("v6_gateway_manual"),
+              "dns": _as_list(a.get("v6_dns")),
               "dhcp": "enabled" in str(a.get("v6_dhcp", "")).lower(),
-              "manual": _as_list(a.get("v6_manual")), "dns_static": bool(a.get("v6_dns_static"))}
-        item = {"name": a.get("name"), "mac": a.get("mac"), "status": a.get("status"),
-                "index": a.get("index"), "mode": detect_network_mode(v4["ip"])}
+              "manual": _as_list(a.get("v6_manual")), "dns_static": bool(a.get("v6_dns_static")),
+              "metric": a.get("v6_metric") or 0}
+        item = {"name": a.get("name"), "mac": a.get("mac"), "status": a.get("status"), "index": a.get("index")}
         if want_v4:
             item["ipv4"] = v4
             # Ghi them IPv4 o cap goc cho phan khoi phuc / so sanh van doc theo dinh dang cu
@@ -219,7 +180,7 @@ def _firewall_profiles(raw):
         inbound = p.get("inbound") if p.get("inbound") in ("Block", "Allow") else "Block"
         outbound = p.get("outbound") if p.get("outbound") in ("Block", "Allow") else "Allow"
         res[name] = {"enabled": en in ("true", "1", "notconfigured"), "inbound": inbound, "outbound": outbound}
-    return res or network_advanced.firewall_profiles_netsh()
+    return res
 
 
 def _routes(raw_routes, route_print):
@@ -227,7 +188,7 @@ def _routes(raw_routes, route_print):
     for r in raw_routes or []:
         dest, _, plen = str(r.get("prefix", "")).partition("/")
         item = {"destination": dest, "mask": prefix_to_mask(plen or 32), "gateway": r.get("next_hop"),
-                "metric": r.get("metric", 1), "persistent": True}
+                "metric": r.get("metric", 1), "persistent": True, "alias": r.get("alias")}
         key = (item["destination"], item["mask"], item["gateway"])
         if dest and key not in seen:
             seen.add(key)
@@ -241,14 +202,12 @@ def _routes(raw_routes, route_print):
 
 
 def _read_hosts():
-    if not IS_WINDOWS:
-        return ""
     try:
-        with open(network_advanced.HOSTS_PATH, encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    except OSError as e:
-        log.warning("Khong doc duoc hosts: %s", e)
+        return network_advanced.read_hosts()
+    except FileNotFoundError:
         return ""
+    except OSError as e:
+        raise CaptureError(f"hosts: {os_reason(e)}") from e
 
 
 def _firewall_rule(r):
@@ -266,16 +225,11 @@ def _firewall_rule(r):
             "edge": s("Edge"), "unsupported": s("Unsupported"), "fmt": network_advanced.FIREWALL_RULE_FORMAT}
 
 
-def capture_system_state(components=None, firewall_rule_limit=100):
-    """
-    Chup cau hinh cua cac thanh phan duoc chon, None la tat ca. Khoa nao khong co trong ket qua nghia la thanh phan do
-    khong duoc sao luu.
-
-    firewall_rule_limit la so ten rule tuong lua toi da, moi ten lay tron nhom, None la lay het. So voi ban sao luu de
-    ap lai thi phai lay het, khong thi xoa nham rule nam ngoai danh sach so sanh.
-    """
-    comps = [c for c in (components or NETWORK_COMPONENTS)]
-    state = {"platform": platform.platform(), "hostname": platform.node(), "components": list(comps)}
+def capture_system_state(components=None):
+    """Chup cau hinh cua cac thanh phan duoc chon, None la tat ca. Khoa nao khong co trong ket qua nghia la thanh phan do
+    khong duoc sao luu. Khong doc duoc thi nem CaptureError."""
+    comps = list(components or NETWORK_COMPONENTS)
+    state = {"platform": platform.platform(), "hostname": platform.node(), "components": comps}
     want = set()
     if "ipv4" in comps or "ipv6" in comps:
         want.add("adapters")
@@ -285,13 +239,7 @@ def capture_system_state(components=None, firewall_rule_limit=100):
 
     data = {}
     if want and IS_WINDOWS:
-        limit = 1_000_000 if firewall_rule_limit is None else max(1, int(firewall_rule_limit))
-        out, _ = run_ps(_PS_CAPTURE.replace("__WANT__", ",".join(f"'{w}'" for w in sorted(want)))
-                        .replace("__FWLIMIT__", str(limit)))
-        try:
-            data = json.loads(out) if out.strip() else {}
-        except json.JSONDecodeError:
-            log.warning("Khong doc duoc JSON tu PowerShell: %s", out[:200])
+        data = read_json(_PS_CAPTURE.replace("__WANT__", ",".join(f"'{w}'" for w in sorted(want))))
 
     if "adapters" in want:
         state["adapters"] = _adapters(data.get("adapters"), "ipv4" in comps, "ipv6" in comps)
@@ -308,8 +256,9 @@ def capture_system_state(components=None, firewall_rule_limit=100):
     if "firewall" in comps:
         na["firewall_rules"] = [_firewall_rule(r) for r in data.get("firewall_rules") or []]
     if "shares" in comps:
-        na["network_shares"] = [{"name": s.get("Name", ""), "path": s.get("Path", ""),
-                                 "description": s.get("Description") or ""} for s in data.get("shares") or []]
+        na["share_fmt"] = network_advanced.SHARE_FORMAT
+        na["network_shares"] = [{"name": s.get("Name", ""), "path": s.get("Path", ""), "description": s.get("Description") or "",
+                                 "security": s.get("Security"), "settings": s.get("Settings")} for s in data.get("shares") or []]
     if "portproxy" in comps:
         na["port_proxy"] = network_advanced.parse_portproxy(data.get("portproxy_text") or "")
     if na:
@@ -345,16 +294,24 @@ def _own_settings(fam, v):
             except ValueError:
                 prefix = 24 if fam == "ipv4" else 64
         addr = [f"{v['ip']}/{prefix}"]
+    # Card IPv6 ghi DHCP bat ca khi gateway dat tay, nen gateway do duoc ghi rieng. Ban sao luu cu khong co muc nay.
+    gateway = v.get("gateway_manual", None if auto else v.get("gateway")) or None
     # fec0:0:0:ffff::1..3 la dia chi Windows tu dien khi card chua co DNS IPv6
     dns = [d for d in v.get("dns") or [] if not d.lower().startswith("fec0:0:0:ffff::")]
     return {"auto": auto, "sure": sure, "addr": [] if auto and fam == "ipv4" else addr,
-            "gateway": None if auto else v.get("gateway") or None, "dns": dns if v.get("dns_static", not auto) else []}
+            "gateway": gateway, "knows_gateway": fam == "ipv4" or not auto or "gateway_manual" in v,
+            "dns": dns if v.get("dns_static", not auto) else [], "metric": v.get("metric"), "mtu": v.get("mtu")}
 
 
 def _addr_diff(want, have):
     """(dia chi thieu, dia chi thua) so voi ban sao luu. Khong chac thi khong coi dia chi nao la thua."""
     return ([x for x in want["addr"] if x not in have["addr"]],
             [x for x in have["addr"] if x not in want["addr"]] if want["sure"] else [])
+
+
+def _link_diff(want, have):
+    """Metric (0 la tu dong) va MTU khac ban sao luu. Ban sao luu cu khong ghi thi khong xet."""
+    return {k: want[k] for k in ("metric", "mtu") if want[k] is not None and have.get(k) != want[k]}
 
 
 def _word(v):
@@ -378,10 +335,12 @@ def card_changes(b, c, families=("ipv4", "ipv6")):
         want, have = _own_settings(fam, v), _own_settings(fam, _family(c, fam) or {})
         switched = want["auto"] != have["auto"]
         changed = {"auto": switched, "addr": switched or any(_addr_diff(want, have)),
-                   "gateway": want["gateway"] != have["gateway"], "dns": want["dns"] != have["dns"]}
+                   "gateway": want["knows_gateway"] and want["gateway"] != have["gateway"], "dns": want["dns"] != have["dns"]}
         out += [f"IPv{fam[-1]} {label}: {_show(have, key)} -> {_show(want, key)}"
                 for key, label in (("auto", "DHCP"), ("addr", "địa chỉ"), ("gateway", "gateway"), ("dns", "DNS"))
                 if changed[key]]
+        out += [f"IPv{fam[-1]} {label}: {have[key] or 'tự động'} -> {want[key] or 'tự động'}"
+                for key, label in (("metric", "metric"), ("mtu", "MTU")) if key in _link_diff(want, have)]
     return out
 
 
@@ -395,7 +354,7 @@ def restore_network_adapter(a, current=None):
     """Dua card ve nhu ban sao luu. current la card do luc nay: co no thi chi chay lenh cho phan khac, card dang noi toi
     server khong bi dat lai vo co. Khong co thi dat lai het."""
     if not IS_WINDOWS:
-        log.info("(bo qua - khong phai Windows) restore adapter %s", a.get("name"))
+        log.info("Không phải Windows, bỏ qua khôi phục card %s", a.get("name"))
         return
     name = safe_arg(a.get("name"))
     if not name:
@@ -406,11 +365,12 @@ def restore_network_adapter(a, current=None):
             continue
         want = _own_settings(fam, v)
         for x in (*want["addr"], want["gateway"], *want["dns"]):
-            safe_arg(x)  # chan truoc lenh dau tien, khong de card doi duoc nua chung
+            bare_arg(x)  # chan truoc lenh dau tien, khong de card doi duoc nua chung
         have = _own_settings(fam, _family(current, fam) or {}) if current else None
         fn(name, want, have)
         if have is None or want["dns"] != have["dns"]:
             _restore_dns(fam, name, want)
+        _restore_link(fam, a["name"], _link_diff(want, have or {}))
 
 
 def _restore_ipv4(name, want, have):
@@ -435,12 +395,16 @@ def _restore_ipv6(name, want, have):
     # "set address" chi sua dia chi da co, them moi phai dung "add address"
     missing, extra = _addr_diff(want, have) if have else (want["addr"], [])
     for x in extra:
-        run_cmd(f'netsh interface ipv6 delete address interface="{name}" address={safe_arg(x).partition("/")[0]}')
+        run_cmd(f'netsh interface ipv6 delete address interface="{name}" address={bare_arg(x).partition("/")[0]}')
     for x in missing:
         run_cmd(f'netsh interface ipv6 add address interface="{name}" address={x}')
-    if want["gateway"] and not (have and have["gateway"] == want["gateway"]):
-        run_cmd(f'netsh interface ipv6 add route ::/0 "{name}" {want["gateway"]}')
-    log.info("%s IPv6 -> %s, thua %s", name, want["addr"] or "tu dong", extra)
+    old = have["gateway"] if have else None
+    if want["knows_gateway"] and want["gateway"] != old:
+        if old:
+            run_cmd(f'netsh interface ipv6 delete route ::/0 "{name}" {bare_arg(old)}')
+        if want["gateway"]:
+            run_cmd(f'netsh interface ipv6 add route ::/0 "{name}" {want["gateway"]}')
+    log.info("%s IPv6 -> %s, thừa %s", name, want["addr"] or "tự động", extra)
 
 
 def _restore_dns(fam, name, want):
@@ -450,6 +414,15 @@ def _restore_dns(fam, name, want):
             + (f"static {first} primary validate=no" if first else "source=dhcp" if want["auto"] else "static none"))
     for i, d in enumerate(rest, 2):
         run_cmd(f'netsh interface {fam} add dnsservers name="{name}" {d} index={i} validate=no')
+
+
+def _restore_link(fam, name, diff):
+    args = f"-InterfaceMetric {int(diff['metric'])}" if diff.get("metric") else "-AutomaticMetric Enabled" if "metric" in diff else ""
+    if diff.get("mtu"):
+        args += f" -NlMtuBytes {int(diff['mtu'])}"
+    if args:
+        run_ps(f"Set-NetIPInterface -InterfaceAlias {ps_str(name)} -AddressFamily IPv{fam[-1]} {args.strip()}")
+        log.info("%s IPv%s %s", name, fam[-1], args.strip())
 
 
 def restore_firewall_state(fw):
@@ -489,7 +462,40 @@ def _capture_before_restore(state):
         comps.append("firewall")
     if state.get("adapters"):
         comps += ["ipv4", "ipv6"]
-    return capture_system_state(comps, firewall_rule_limit=None) if comps else {}
+    if state.get("router"):
+        comps.append("router")
+    try:
+        return capture_system_state(comps) if comps else {}
+    except CaptureError as e:
+        log.warning("%s. Vẫn áp bản sao lưu, không gỡ mục thừa", e)
+        return {}
+
+
+def each_route_once(state, current, comps=("ipv4", "ipv6", "route", "router")):
+    """Ban sao luu voi moi route chi con o mot phan.
+
+    Windows giu gateway dat tay cua card nhu mot persistent route, con phan router chup lai ca nhung route cua phan route.
+    De nguyen thi mot thay doi hien ba lan, va lenh them route chay ca cho route vua duoc dat. Route co o phan khac roi thi
+    danh dau by_card trong bang route. Card khong con tren may thi de phan route lo, vi phan router them route theo ten
+    card."""
+    na, router = state.get("network_advanced") or {}, state.get("router") or {}
+
+    def key(r):
+        return str(r.get("prefix") or network_advanced.route_prefix(r)), str(r.get("next_hop") or r.get("gateway"))
+    gateways = {("0.0.0.0/0" if fam == "ipv4" else "::/0", str(_own_settings(fam, v)["gateway"]))
+                for a in state.get("adapters") or [] for fam in ("ipv4", "ipv6") if fam in comps and (v := _family(a, fam))}
+    table = {key(r) for r in na.get("routing_table") or []} if "route" in comps else set()
+    cards = {f.get("alias") for f in (current.get("router") or {}).get("forwarding") or []}
+    routes = [r for r in router.get("routes") or []
+              if key(r) not in gateways and (r.get("alias") in cards or key(r) not in table)] if "router" in comps else []
+    elsewhere = gateways | {key(r) for r in routes}
+    state = dict(state)
+    if "routing_table" in na:
+        state["network_advanced"] = {**na, "routing_table": [dict(r, by_card=True) if key(r) in elsewhere else r
+                                                             for r in na["routing_table"]]}
+    if "routes" in router:
+        state["router"] = {**router, "routes": routes}
+    return state
 
 
 def restore_system_state(state):
@@ -497,38 +503,49 @@ def restore_system_state(state):
 
     Ap xong thi doc lai va tra ve danh sach khac biet con lai. Netsh bi tu choi (thieu quyen quan tri), Tamper Protection
     chan, card da go ra khoi may deu khong nem loi, chi so lai moi biet."""
+    if IS_WINDOWS and state.get("adapters") == []:
+        # Ban cu gap PowerShell loi van ghi: khong card, khong share, tuong lua tat. Ap vao la go sach va tat tuong lua.
+        return ["Bản sao lưu không có card mạng nào vì lúc đó không đọc được cấu hình Windows, nên không áp cấu hình"]
     current = _capture_before_restore(state)
+    want = each_route_once(state, current)
     cards = {str(c.get("name")).lower(): c for c in current.get("adapters") or []}
     steps = []
-    if "adapters" in state:
+    if "adapters" in want:
         steps += [(f"card {a.get('name')}", lambda a: restore_network_adapter(a, cards.get(str(a.get("name")).lower())), a)
-                  for a in state["adapters"]]
-    if "firewall" in state:
-        steps.append(("firewall", restore_firewall_state, state["firewall"]))
-    if "defender" in state:
-        steps.append(("defender", restore_defender_state, state["defender"]))
-    if state.get("network_advanced"):
+                  for a in want["adapters"]]
+    if "firewall" in want:
+        steps.append(("firewall", restore_firewall_state, want["firewall"]))
+    if "defender" in want:
+        steps.append(("defender", restore_defender_state, want["defender"]))
+    # Phan router di truoc vi no them route theo ten card. `route add` cua phan sau doi gateway phai toi duoc luc do.
+    if any(k in want for k in router_win.COMPONENTS):
+        steps.append(("router Windows", lambda s: router_win.restore(s, current), want))
+    if want.get("network_advanced"):
         steps.append(("mạng nâng cao",
                       lambda na: network_advanced.restore_network_advanced(na, current.get("network_advanced")),
-                      state["network_advanced"]))
-    if any(k in state for k in router_win.COMPONENTS):
-        steps.append(("router Windows", router_win.restore, state))
+                      want["network_advanced"]))
     for label, fn, arg in steps:
         try:
             fn(arg)
         except Exception as e:  # noqa: BLE001 - mot muc loi khong chan cac muc khac
-            log.error("Khoi phuc %s loi: %s", label, e)
-    if not IS_WINDOWS:
-        return []
-    left = compare_system_state(state, capture_system_state(state.get("components"), firewall_rule_limit=None))
+            log.error("Khôi phục %s lỗi: %s", label, e)
+    left = differences(state) if IS_WINDOWS else []
     for x in left:
-        log.warning("Con khac ban sao luu: %s", x)
+        log.warning("Còn khác bản sao lưu: %s", x)
     return left
 
 
+def differences(state):
+    """Khac biet giua ban sao luu va may luc nay. Khong doc duoc may thi tra ve ly do: phan file van phai chay tiep."""
+    try:
+        return compare_system_state(state, capture_system_state(state.get("components")))
+    except CaptureError as e:
+        return [str(e)]
+
+
 def compare_system_state(backup_state, current_state):
-    """Danh sach khac biet (chuoi) giua luc sao luu va hien tai."""
-    diffs = []
+    """Danh sach khac biet (chuoi) giua luc sao luu va hien tai, moi muc mot dong."""
+    backup_state, diffs = each_route_once(backup_state, current_state), []
     cur = {str(a.get("name")).lower(): a for a in current_state.get("adapters", [])}
     for b in backup_state.get("adapters", []):
         c = cur.get(str(b.get("name")).lower())

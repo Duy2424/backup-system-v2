@@ -12,6 +12,7 @@ import requests
 from core import FORMAT_VERSION, packer
 from core.backend import Backend
 from core.errors import IntegrityError, NotFound, RepoError
+from shared.text import server_said, tls_reason
 
 log = logging.getLogger("core.http")
 RETRY_STATUS = {429, 500, 502, 503, 504}
@@ -62,11 +63,10 @@ class HttpRepo(Backend):
     # --- goi va thu lai
     def _error(self, r):
         try:
-            d = r.json()
-            code, msg = d.get("error", ""), d.get("message", r.text[:200])
+            code = r.json().get("error", "")
         except (ValueError, AttributeError):  # khong phai JSON, hoac JSON khong phai object (proxy tra loi thay)
-            code, msg = "", r.text[:200]
-        text = f"{r.request.method} {r.url} -> {r.status_code} {code}: {msg}"
+            code = ""
+        text = f"{r.request.method} {r.url} -> {r.status_code} {code}: {server_said(r)}"
         if r.status_code == 404:
             return NotFound(text)
         if r.status_code == 400 and code in ("hash_mismatch", "bad_pack", "bad_snapshot"):
@@ -83,7 +83,7 @@ class HttpRepo(Backend):
                 data = body() if callable(body) else body
                 r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
             except requests.exceptions.SSLError as e:
-                raise RepoError(f"Lỗi TLS/mTLS với {self.base}: {e}") from None
+                raise RepoError(f"Lỗi HTTPS với {self.base}: {tls_reason(e, 'Xem lại file CA đã khai.')}") from None
             except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError,
                     requests.exceptions.ContentDecodingError) as e:  # ke ca khi dut luc dang nhan do
                 last = f"mất kết nối: {e.__class__.__name__}"

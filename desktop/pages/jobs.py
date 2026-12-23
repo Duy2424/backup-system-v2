@@ -13,6 +13,11 @@ from desktop.widgets import (Card, EmptyState, ListDetail, Table, bar_cell, butt
 AGENTS_EVERY = 30.0  # giay; danh sach may (cho o loc) it doi nen khong tai lai moi 2,5 giay
 
 
+def _arrows(text):
+    """Hai ky tu "->" bi ngat lam doi o cuoi dong."""
+    return text.replace("->", "→")
+
+
 class JobsPage(Page):
     key = "jobs"
     title = "Tác vụ"
@@ -49,7 +54,6 @@ class JobsPage(Page):
         self.table.itemSelectionChanged.connect(self._detail)
         c.add(self.table, 1)
         self.empty = EmptyState("activity", "Chưa có tác vụ nào")
-        self.empty.hide()
         c.add(self.empty)
         split = ListDetail(c)
         self.detail, self.dl = split.card, split.body
@@ -120,7 +124,7 @@ class JobsPage(Page):
         self.dl.addLayout(top)
         self.dl.addWidget(progress(j.get("progress") or 0, {"completed": "ok", "failed": "err"}.get(j["status"])))
         if j.get("message"):
-            self.dl.addWidget(label(j["message"], wrap=True, select=True))
+            self.dl.addWidget(label(_arrows(j["message"]), wrap=True, select=True))
         secs = fmt.seconds_between(j.get("started_at"), j.get("completed_at")) if j.get("started_at") else None
         p = j.get("params") or {}
         pairs = [("Loại", fmt.JOB_TYPE.get(j["type"], j["type"])),
@@ -142,19 +146,16 @@ class JobsPage(Page):
         if j.get("cancel_requested") and j["status"] in ("pending", "running"):
             pairs.append(("Huỷ", "Đã yêu cầu huỷ - chờ máy trạm dừng"))
         self.dl.addWidget(kv_grid(pairs, 110))
-        res = j.get("result")
-        if res:
+        if j.get("has_result"):
             self.dl.addWidget(hline())
             self.dl.addWidget(label("Kết quả chi tiết", "h3"))
             t = QPlainTextEdit()
             t.setObjectName("mono")
             t.setReadOnly(True)
-            try:
-                t.setPlainText(json.dumps(json.loads(res) if isinstance(res, str) else res, ensure_ascii=False, indent=2))
-            except (TypeError, ValueError):
-                t.setPlainText(str(res))
+            t.setPlaceholderText("Đang tải…")
             t.setMinimumHeight(180)
             self.dl.addWidget(t)
+            self._load_result(j["id"], t, sig)
         if j["status"] in ("pending", "running") and not j.get("cancel_requested"):
             self.dl.addWidget(button("Huỷ tác vụ", "stop", "danger", on_click=lambda: self.cancel(j)))
         if j.get("backup_id") and j["type"] == "backup" and j["status"] == "completed":
@@ -168,6 +169,22 @@ class JobsPage(Page):
             row.addStretch(1)
             self.dl.addLayout(row)
         self.dl.addStretch(1)
+
+    def _load_result(self, jid, box, sig):
+        """Ket qua chi tiet khong nam trong danh sach, tai rieng cho viec dang mo."""
+        def ok(r):
+            if self._sig != sig:  # da mo viec khac, o nay khong con
+                return
+            res = r["job"].get("result") or ""
+            try:
+                res = json.dumps(json.loads(res), ensure_ascii=False, indent=2)
+            except ValueError:
+                pass
+            box.setPlainText(_arrows(res))
+
+        def err(_e):
+            self._sig = None  # lan lam moi sau dung lai o nay va tai lai
+        self.load("result", lambda: self.api.get(f"/api/ui/jobs/{jid}"), ok, err)
 
     def retry(self, j, force):
         if force and not confirm(

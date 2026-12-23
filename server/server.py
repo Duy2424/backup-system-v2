@@ -21,15 +21,17 @@ from datetime import timedelta
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from flask import Flask, jsonify, request  # noqa: E402
+from flask import Flask, g, jsonify, request  # noqa: E402
 from werkzeug.routing import IntegerConverter  # noqa: E402
 
 from shared import config, database  # noqa: E402
 from shared.fsacl import restrict_to_owner  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
+from shared.startup import hold_alone, open_port  # noqa: E402
 from server import agenthub, cloud, monitor, netinfo, notify, scheduler  # noqa: E402
 from server.routes import register_blueprints  # noqa: E402
-from server.routes.common import ApiError, LoginLimiter, Runtime  # noqa: E402
+from server.routes.common import WRITE_METHODS, ApiError, LoginLimiter, Runtime  # noqa: E402
+from server.routes.storage import remove_partial_uploads  # noqa: E402
 
 log = logging.getLogger("server")
 
@@ -65,6 +67,9 @@ def longpoll_limit():
     return max(1, min(threads, config.CONNECTION_LIMIT // 2))
 
 
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")
+
+
 def web_server(app, host, port):
     """Tao waitress voi cau hinh dung khi chay that."""
     from waitress import create_server
@@ -74,10 +79,11 @@ def web_server(app, host, port):
     # sockmap: bang socket cua waitress. len() cua no la con so waitress so voi connection_limit, ke ca ket noi
     # keep-alive dang ranh, nen server biet dung luc nao dong may.
     sockmap = {}
-    srv = create_server(app, map=sockmap, host=host, port=port, threads=config.SERVER_THREADS,
+    srv = create_server(app, map=sockmap, sockets=open_port(host, port), threads=config.SERVER_THREADS,
                         connection_limit=config.CONNECTION_LIMIT, max_request_body_size=config.MAX_UPLOAD_BYTES,
                         channel_timeout=30, cleanup_interval=10, ident="backup-server",
-                        asyncore_use_poll=sys.platform != "win32")
+                        asyncore_use_poll=sys.platform != "win32", trusted_proxy=config.TRUSTED_PROXY,
+                        trusted_proxy_headers=PROXY_HEADERS if config.TRUSTED_PROXY else ())
     app.config["open_sockets"], app.config["socket_map"] = sockmap.__len__, sockmap
     return srv
 
@@ -174,6 +180,14 @@ def create_app(start_scheduler=False):
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
+    @app.after_request
+    def _who_did_what(resp):
+        """Ghi ai vua doi gi, tu may nao, de sau con tra duoc ai da xoa lich hay doi cau hinh cloud."""
+        if request.method in WRITE_METHODS and "user" in g:
+            log.info("Thao tác: %s từ %s, %s %s, trả %s", g.user["username"], request.remote_addr, request.method,
+                     request.path, resp.status_code)
+        return resp
+
     # --- route, xem server/routes/
     register_blueprints(app)
 
@@ -189,10 +203,10 @@ def create_app(start_scheduler=False):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="Backup server (web + API + kho)")
-    ap.add_argument("--host", default=config.SERVER_HOST, help="dia chi nghe (mac dinh 0.0.0.0; thu tren may: 127.0.0.1)")
+    ap.add_argument("--host", default=config.SERVER_HOST, help="địa chỉ nghe (mặc định 0.0.0.0, chỉ thử trên máy này thì 127.0.0.1)")
     ap.add_argument("--port", type=int, default=config.SERVER_PORT)
     ap.add_argument("--set-public-url", metavar="URL",
-                    help="luu dia chi may tram dung de toi server (vd http://may-chu.tailnet.ts.net:5000) roi thoat")
+                    help="lưu địa chỉ máy trạm dùng để tới server (vd http://may-chu.tailnet.ts.net:5000) rồi thoát")
     args = ap.parse_args(argv)
     if args.set_public_url is not None:
         url = args.set_public_url.strip().rstrip("/")
@@ -205,6 +219,10 @@ def main(argv=None):
         print(f"Đã lưu địa chỉ cho máy trạm: {url or '(xoá)'}")
         return
     setup_logging("server", config.LOGS_DIR)
+    alone = hold_alone(os.path.join(config.WORK_DIR, "server.lock"))
+    if not alone:  # hai bo lich cung giao viec tren mot CSDL
+        log.error("Server ở thư mục này đang chạy rồi (tác vụ cài sẵn hoặc cửa sổ khác) nên không chạy thêm")
+        sys.exit(2)
     app = create_app(start_scheduler=True)
     log.info("BACKUP SERVER %s - nghe http://%s:%s", config.VERSION, args.host, args.port)
     log.info("Dữ liệu: kho=%s | CSDL=%s", config.STORAGE_DIR, config.DB_PATH)
@@ -221,6 +239,10 @@ def main(argv=None):
         log.warning("Chưa cài waitress - dùng server thử nghiệm của Flask")
         app.run(host=args.host, port=args.port, threaded=True)
         return
+    except OSError as e:
+        log.error("%s", e)
+        sys.exit(2)
+    remove_partial_uploads()  # chi co mot server tren thu muc nay nen khong con ai dang nhan file
     lp = longpoll_limit()
     log.info("Sức chứa: %d luồng, tối đa %d kết nối, %d long-poll đồng thời (phần còn lại để trống cho app / yêu "
              "cầu ngắn; máy vượt ngưỡng chuyển sang hỏi ngắn) - agent bản mới mỗi máy giữ 1 kết nối, bản cũ giữ 2",

@@ -46,10 +46,10 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $lib = Join-Path $here '..\common\khoa_thu_muc.ps1'
 if (-not (Test-Path -LiteralPath $lib)) { throw "Thieu $lib - chep ca thu muc deploy\ (agent + common) sang may nay." }
 . $lib
-if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $here '..\..')).Path }
+if (-not $RepoDir) { $RepoDir = (Resolve-Path -LiteralPath (Join-Path $here '..\..')).Path }
 if (-not $Exe -and -not $PythonExe) {
     $venv = Join-Path $RepoDir '.venv\Scripts\python.exe'
-    if (Test-Path $venv) { $PythonExe = $venv } else { $PythonExe = 'python.exe' }
+    if (Test-Path -LiteralPath $venv) { $PythonExe = $venv } else { $PythonExe = 'python.exe' }
 }
 $taskPath = '\BackupSystem\'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -103,7 +103,7 @@ if ($ServerUrl -or $Token -or $AgentName) {
     if ($PrintOnly) {
         Write-Host "CONFIG $cfg :" $(if ($ServerUrl) { "SERVER_URL=$ServerUrl" }) $(if ($Token) { 'AGENT_TOKEN=***' }) $(if ($AgentName) { "AGENT_NAME=$AgentName" })
     } else {
-        $lines = if (Test-Path $cfg) { Get-Content $cfg -Encoding UTF8 } else { @() }
+        $lines = if (Test-Path -LiteralPath $cfg) { Get-Content -LiteralPath $cfg -Encoding UTF8 } else { @() }
         if ($ServerUrl) { $lines = Set-CfgLine $lines 'SERVER_URL' $ServerUrl.TrimEnd('/') }
         if ($Token) { $lines = Set-CfgLine $lines 'AGENT_TOKEN' $Token }
         if ($AgentName) { $lines = Set-CfgLine $lines 'AGENT_NAME' $AgentName }
@@ -115,13 +115,13 @@ if ($ServerUrl -or $Token -or $AgentName) {
         Write-Host "Da ghi cau hinh vao $cfg"
     }
 }
-if (-not $PrintOnly -and (Test-Path $cfg)) {
-    $text = Get-Content $cfg -Encoding UTF8
+if (-not $PrintOnly -and (Test-Path -LiteralPath $cfg)) {
+    $text = Get-Content -LiteralPath $cfg -Encoding UTF8
     $url = ($text | Where-Object { $_ -match '^\s*SERVER_URL\s*=' } | Select-Object -Last 1) -replace '^\s*SERVER_URL\s*=\s*', ''
     if ($url -match '127\.0\.0\.1|localhost') {
         Write-Host "CANH BAO: SERVER_URL=$url chi dung khi agent chay CUNG may voi server."
     }
-    $hasId = Test-Path (Join-Path $RepoDir 'instance\agent_identity.json')
+    $hasId = Test-Path -LiteralPath (Join-Path $RepoDir 'instance\agent_identity.json')
     $tok = (($text | Where-Object { $_ -match '^\s*AGENT_TOKEN\s*=' } | Select-Object -Last 1) -replace '^\s*AGENT_TOKEN\s*=\s*', '').Trim()
     if (-not $hasId -and -not $tok) {
         Write-Host 'CANH BAO: may chua dang ky va AGENT_TOKEN con trong - tao MA DANG KY o app quan tri > May tram > Them may.'
@@ -130,8 +130,8 @@ if (-not $PrintOnly -and (Test-Path $cfg)) {
     }
     # file mat khau kho chi de SYSTEM va Administrators doc
     $pw = ($text | Where-Object { $_ -match '^\s*V2_PASSWORD_FILE\s*=' } | Select-Object -Last 1) -replace '^\s*V2_PASSWORD_FILE\s*=\s*', ''
-    if ($pw -and (Test-Path $pw)) {
-        & icacls $pw /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+    if ($pw -and (Test-Path -LiteralPath $pw)) {
+        Protect-SecretFile $pw
         Write-Host "Da khoa quyen file mat khau kho $pw (chi SYSTEM + Administrators)"
     }
 }
@@ -144,8 +144,6 @@ if ($PrintOnly) {
     Write-Host "TASK $taskPath$TaskName [$when, RunLevel Highest]: $exePath $arg  (cwd $RepoDir)"
     exit 0
 }
-$action = if ($arg) { New-ScheduledTaskAction -Execute $exePath -Argument $arg -WorkingDirectory $RepoDir }
-          else { New-ScheduledTaskAction -Execute $exePath -WorkingDirectory $RepoDir }
 if ($Mode -eq 'System') {
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
@@ -153,12 +151,9 @@ if ($Mode -eq 'System') {
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
 }
-# loi thi moi phut chay lai mot lan, toi da 999 lan; khong gioi han thoi gian chay, dung pin van chay
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
-    -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskPath $taskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
-    -Settings $settings -Description "Backup agent - $when, quyen cao nhat (deploy\agent\cai_dat_agent.ps1)" -Force | Out-Null
-Start-ScheduledTask -TaskPath $taskPath -TaskName $TaskName
+Install-ServiceTask -TaskPath $taskPath -TaskName $TaskName -Execute $exePath -Argument $arg -Dir $RepoDir `
+    -Trigger $trigger -Principal $principal `
+    -Description "Backup agent - $when, quyen cao nhat (deploy\agent\cai_dat_agent.ps1)"
 Write-Host "Da cai task $taskPath$TaskName ($when) va chay ngay. Log: $RepoDir\work\logs\agent.log"
 if ($Token) {
     # Cho agent dang ky bang dung ma vua dien. File identity khong luu ma, chi luu dau van tay sha256(ma)[:16].
@@ -168,7 +163,7 @@ if ($Token) {
     $done = $false
     for ($i = 0; $i -lt 30 -and -not $done; $i++) {
         Start-Sleep -Seconds 1
-        try { $done = ((Get-Content -LiteralPath $idFile -Raw -ErrorAction Stop | ConvertFrom-Json).enrolled_with -eq $fp) } catch { }
+        try { $done = ((Get-Content -LiteralPath $idFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).enrolled_with -eq $fp) } catch { }
     }
     if ($done) { Write-Host 'Agent da dang ky voi server bang ma vua dien (ma da bi xoa khoi agent_config.txt).' }
     else { Write-Host "Agent chua dang ky xong sau 30 giay - xem $RepoDir\work\logs\agent.log (ma sai / het han / da dung het, hoac khong toi duoc server)." }

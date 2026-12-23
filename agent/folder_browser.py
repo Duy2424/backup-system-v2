@@ -7,6 +7,7 @@ import platform
 import string
 
 from shared.fileops import iso_time
+from shared.text import os_reason
 
 IS_WINDOWS = platform.system() == "Windows"
 MAX_FILES = 200
@@ -75,7 +76,7 @@ def list_directory(path):
     except PermissionError:
         return {"error": "Không có quyền truy cập thư mục này"}
     except OSError as e:
-        return {"error": str(e)}
+        return {"error": os_reason(e)}
     folders.sort(key=lambda x: x["name"].lower())
     files.sort(key=lambda x: x["name"].lower())
     parent = os.path.dirname(path.rstrip("\\/"))

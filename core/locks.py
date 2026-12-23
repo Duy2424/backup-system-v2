@@ -9,7 +9,10 @@ File trong <kho>/locks/:
   prune.lock                khoa doc quyen
 
 Ben nao cung tao khoa cua minh truoc roi moi tim khoa cua ben kia, nen hai tien trinh chay dua khong the cung lot qua.
-Khoa dang dung duoc lam moi moi phut. Khoa de yen qua STALE_SECONDS la cua tien trinh da chet, bo qua.
+
+Tien trinh bi giet thi de lai file khoa. Tren cung mot may Windows thi biet ngay: ben giu khoa mo file do suot, ma Windows
+khong cho doi ten file dang mo. Con lai thi theo gio sua: khoa dang dung duoc lam moi moi phut, khoa de yen qua
+STALE_SECONDS la cua tien trinh da chet.
 """
 import json
 import logging
@@ -21,27 +24,57 @@ import time
 from pathlib import Path
 
 from core.errors import RepoError
+from shared.text import file_error
 
 log = logging.getLogger("core.locks")
 
+WINDOWS = os.name == "nt"
+SHARING_VIOLATION = 32  # ma loi Windows khi file dang mo o tien trinh khac
 STALE_SECONDS = 15 * 60
 REFRESH_SECONDS = 60
+DYING_SECONDS = 2
 EXCLUSIVE_NAME = "prune.lock"
 SHARED_GLOB = "shared-*.lock"
 
 
-def _is_stale(path, now=None):
+def _is_stale(path):
+    """Tien trinh giu khoa nay da chet chua. Khong chac thi coi nhu con song."""
     try:
-        return (now or time.time()) - path.stat().st_mtime > STALE_SECONDS
+        info = json.loads(path.read_bytes())
+        if WINDOWS and info.get("open") and info.get("host") == socket.gethostname():
+            os.rename(path, path)
+            return True
+    except (OSError, ValueError, AttributeError) as e:
+        if getattr(e, "winerror", None) == SHARING_VIOLATION:
+            return False
+    try:
+        return time.time() - path.stat().st_mtime > STALE_SECONDS
     except FileNotFoundError:
         return True
-    except OSError:  # Windows: vua bi xoa nhung noi khac con mo (diet virus, SMB), coi nhu con song
+    except OSError:  # Windows: vua bi xoa nhung noi khac con mo (diet virus, SMB)
         return False
 
 
-def _info(kind):
-    return json.dumps({"kind": kind, "pid": os.getpid(), "host": socket.gethostname(),
+def _held(check):
+    """Goi lai check() cho toi khi khoa duoc nha hoac het gio. Tien trinh vua bi dung con giu file khoa them mot nhip, va co
+    khi trinh diet virus dang mo file do."""
+    end = time.monotonic() + DYING_SECONDS
+    while (found := check()) and time.monotonic() < end:
+        time.sleep(0.05)
+    return found
+
+
+def _create(path, kind):
+    """Tao file khoa va giu no mo. Tra ve so hieu file, dong lai la nha khoa."""
+    info = json.dumps({"kind": kind, "pid": os.getpid(), "host": socket.gethostname(), "open": WINDOWS,
                        "time": time.strftime("%Y-%m-%dT%H:%M:%S")}).encode()
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    try:
+        os.write(fd, info)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
 
 
 def live_shared(root):
@@ -59,6 +92,7 @@ class RepoLock:
         self.exclusive = exclusive
         self.best_effort = best_effort and not exclusive
         self.path = None
+        self._fd = None
         self._stop = threading.Event()
         self._thread = None
 
@@ -78,10 +112,10 @@ class RepoLock:
             tries -= 1
             try:
                 self.dir.mkdir(parents=True, exist_ok=True)
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                self._fd = _create(path, "prune")
                 break
             except FileExistsError:
-                if tries and _is_stale(path):
+                if tries and not _held(lambda: not _is_stale(path)):
                     log.warning("Bỏ khoá dọn kho cũ của tiến trình đã dừng: %s", path)
                     self._unlink(path)
                     continue
@@ -89,12 +123,10 @@ class RepoLock:
                                 f"(hoặc chờ {STALE_SECONDS // 60} phút để khoá tự hết hạn)") from None
             except OSError as e:  # Windows: khoa cu da xoa nhung noi khac con mo (diet virus, SMB)
                 if not tries:
-                    raise RepoError(f"Không tạo được khoá {path}: {e}") from None
+                    raise RepoError(f"Không tạo được khoá {file_error(e, path)}") from None
                 time.sleep(0.2)
-        with os.fdopen(fd, "wb") as f:
-            f.write(_info("prune"))
         self.path = path
-        users = live_shared(self.dir.parent)  # da dat khoa cua minh, gio moi tim ben dang dung
+        users = _held(lambda: live_shared(self.dir.parent))  # da dat khoa cua minh, gio moi tim ben dang dung
         if users:
             self.release()
             raise RepoError(f"Kho đang được dùng ({len(users)} tiến trình: dịch vụ API kho, sao lưu, khôi phục hoặc "
@@ -107,14 +139,14 @@ class RepoLock:
         path = self.dir / f"shared-{secrets.token_hex(8)}.lock"
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(_info("shared"))
+            self._fd = _create(path, "shared")
             self.path = path
         except OSError as e:
             if not self.best_effort:
-                raise RepoError(f"Không tạo được khoá trong {self.dir}: {e}") from None
+                raise RepoError(f"Không tạo được khoá trong {file_error(e, self.dir)}") from None
             log.warning("Không tạo được khoá trong %s (%s) - tiếp tục không khoá", self.dir, e)
         ex = self.dir / EXCLUSIVE_NAME
-        if ex.exists() and not _is_stale(ex):  # da dat khoa cua minh, gio moi xem co prune nao dang chay
+        if _held(lambda: ex.exists() and not _is_stale(ex)):  # da dat khoa cua minh, gio moi tim prune dang chay
             self.release()
             raise RepoError("Kho đang được dọn (prune) - thử lại sau khi dọn xong")
 
@@ -123,6 +155,7 @@ class RepoLock:
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(5)
         if self.path is not None:
+            os.close(self._fd)
             self._unlink(self.path)
             self.path = None
 

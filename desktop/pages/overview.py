@@ -106,7 +106,6 @@ class OverviewPage(Page):
         # Chua co su kien thi hien dong nay, khong de tro lai moi tieu de bang
         self.events_empty = EmptyState("bell", "Chưa có sự kiện nào",
                                        "Sao lưu xong / lỗi, máy đăng ký, cảnh báo RPO… sẽ hiện ở đây.")
-        self.events_empty.hide()
         ec.add(self.events_empty)
         self.lay.addWidget(ec)
         self.lay.addStretch(1)
@@ -121,7 +120,8 @@ class OverviewPage(Page):
         kind = {"xanh": "ok", "vang": "warn", "do": "err"}.get(st, "info")
         title = {"xanh": "Hệ thống an toàn - bản sao lưu đạt mục tiêu RPO",
                  "vang": "Cần chú ý - bản sao lưu trễ hoặc lần gần nhất bị lỗi",
-                 "do": "Chưa an toàn - bản sao lưu đã quá hạn"}.get(st, "Chưa có dữ liệu RPO")
+                 "do": "Chưa an toàn - bản sao lưu đã quá hạn" if rpo.get("last_ok") else
+                       "Chưa an toàn - chưa có bản sao lưu nào"}.get(st, "Chưa có dữ liệu RPO")
         target = rpo.get("target_hours")
         msg = rpo.get("message") or ""
         if target and "mục tiêu" not in msg:  # thong diep da noi muc tieu thi khong lap lai
@@ -131,7 +131,7 @@ class OverviewPage(Page):
             msg = "Thêm máy trạm (cài agent rồi đăng ký bằng mã) để bắt đầu sao lưu - RPO được tính từ bản đầu tiên."
         self.banner.set(kind, title, msg)
         n_alert = d.get("alerts_open") or 0
-        self.alert_btn.setText(f"{n_alert} cảnh báo chưa xác nhận")
+        self.alert_btn.setText(f"{fmt.fmt_int(n_alert)} cảnh báo chưa xác nhận")
         self.alert_btn.setVisible(bool(n_alert))
 
         agents = d.get("agents") or []
@@ -178,7 +178,7 @@ class OverviewPage(Page):
             cur = a.get("current_job")
             rows.append((m.get("agent_id"), [
                 (m.get("name"), f"{m.get('hostname')} · {m.get('ip') or ''}"), agent_pill_cell(a),
-                rpo_pill_cell((m.get("rpo") or {}).get("status")),
+                rpo_pill_cell(m.get("rpo")),
                 (fmt.fmt_relative(m.get("last_backup")), (m.get("rpo") or {}).get("message")),
                 f"Tác vụ #{cur}" if cur else "–"]))
         self.machines.fill(rows)

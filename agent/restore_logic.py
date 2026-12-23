@@ -17,10 +17,10 @@ import zstandard
 
 from shared import config
 from shared.encryption_utils import open_decrypt_stream
-from shared.fileops import copy_file, make_writable, retry_locked, set_attrs, under_any
+from shared.fileops import copy_file, make_writable, replacing, retry_locked, set_attrs, under_any
 from shared.snapshot import (ExcludeMatcher, compare_snapshots, create_snapshot, long_path, path_key, real_name,
                              strip_long)
-from shared.text import vn_int, vn_mb, vn_num
+from shared.text import os_reason, vn_int, vn_mb, vn_num, vn_secs
 from agent import sql_registry, system_state
 from agent.remote_storage import RemoteStorageClient
 
@@ -29,6 +29,7 @@ log = logging.getLogger("agent.restore")
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 COPY_BUF = 1024 * 1024
 HIDDEN_ATTRS = 0x1 | 0x2 | 0x4  # READONLY, HIDDEN, SYSTEM
+OTHER_WINDOWS = "Registry không nhập vì bản này của một Windows khác (máy khác, hoặc Windows đã cài lại hay nâng cấp)"
 
 
 class _CountingReader:
@@ -74,13 +75,12 @@ def extract_stream(tar, dest_root, dest_for=None, errors=None):
                 os.makedirs(long_path(dest), exist_ok=True)
                 continue
             os.makedirs(long_path(os.path.dirname(dest)), exist_ok=True)
-            make_writable(dest)
-            with open(long_path(dest), "wb") as out:
+            with replacing(dest) as out:
                 shutil.copyfileobj(tar.extractfile(m), out, COPY_BUF)
         except OSError as e:
             if errors is None or e.errno == errno.ENOSPC:
                 raise
-            errors.append({"path": strip_long(dest), "error": str(e)})
+            errors.append({"path": strip_long(dest), "error": os_reason(e)})
             continue
         try:
             os.utime(long_path(dest), (m.mtime, m.mtime))
@@ -123,9 +123,10 @@ def _extra_files(backup_snap, extra, current):
 def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, delete_extra=False,
                     target_dir=None, restore_system=True):
     """
-    Tra ve {success, dry_run, compare_result, system_diffs, system_applied, system_left (khac biet con lai sau khi ap cau
-    hinh he thong), components, backup_date}. Neu co thi kem errors va
-    errors_count (file khong ghi duoc), delete_errors, kept_unreadable, delete_skipped (xem _extra_files).
+    Tra ve {success, dry_run, target, compare_result, system_diffs, system_applied, system_left (khac biet con lai sau
+    khi ap cau hinh he thong), components, backup_date}. Neu co thi kem errors va errors_count (file khong ghi duoc),
+    delete_errors, kept_unreadable, delete_skipped (xem _extra_files), databases (so file .bak trong target), va khi chay
+    thu tai cho la write_paths, delete_paths (cac file se ghi, se xoa).
 
     progress_cb(percent, message) co the nem JobCancelled.
     """
@@ -134,6 +135,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
             progress_cb(int(p), m)
         log.info("[%3d%%] %s", int(p), m)
 
+    restore_system = restore_system and not target_dir
     t0 = time.perf_counter()
     work_dir = os.path.join(config.RESTORE_TEMP_DIR, f"restore_{datetime.now():%Y%m%d_%H%M%S_%f}")
     extract_dir = os.path.join(work_dir, "x")
@@ -157,8 +159,11 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                          f"Đã tải và giải mã {vn_num(got[0] / 1048576, 0)}/{vn_mb(total, 0)}")
 
         def dest_for(name):
-            # Khoi phuc ra thu muc khac thi ghi thang _data/... vao dich, khong qua thu muc tam
+            # Khoi phuc ra thu muc khac thi ghi thang _data/... va _sql/... vao dich, khong qua thu muc tam
             top, _, rest = name.partition("/")
+            if target_dir and top == "_sql" and rest:
+                notes["databases"] = notes.get("databases", 0) + 1
+                return None if dry_run else _safe_dest(target_dir, name)
             if target_dir and top == "_data" and rest:
                 return None if dry_run else _safe_dest(target_dir, rest)
             return _safe_dest(extract_dir, name)
@@ -222,28 +227,40 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                     gone, n_kept, why = _extra_files(backup_snap, compare_result["extra"], current_snap["files"])
                     compare_result["extra"], s["to_delete"] = gone, len(gone)
                     notes.update({"delete_skipped": why} if why else {"kept_unreadable": n_kept})
-                progress(72, f"So sánh: thêm {s['to_add']}, ghi đè {s['to_overwrite']}, "
-                             f"thừa {s['to_delete']}, giữ nguyên {s['unchanged']}")
+                    if dry_run:
+                        notes["delete_paths"] = [current_snap["files"][rel]["abs_path"] for rel in gone]
+                if dry_run:
+                    notes["write_paths"] = [backup_snap["files"][rel].get("abs_path") or rel
+                                            for rel in compare_result["modified"] + lost]
+                progress(72, f"So sánh: thêm {vn_int(s['to_add'])}, ghi đè {vn_int(s['to_overwrite'])}, "
+                             f"thừa {vn_int(s['to_delete'])}, giữ nguyên {vn_int(s['unchanged'])}")
             sys_diffs = []
-            if backup_state and restore_system:
-                current_state = system_state.capture_system_state(backup_state.get("components"), firewall_rule_limit=None)
-                sys_diffs = system_state.compare_system_state(backup_state, current_state)
+            databases = sql_registry.saved_databases(os.path.join(extract_dir, "_sql")) if restore_system else []
+            reg_dir = os.path.join(extract_dir, "_registry")
+            has_registry = restore_system and os.path.isdir(reg_dir)
+            same_windows = has_registry and sql_registry.same_windows(metadata, backup_state)
+            if restore_system and dry_run:
+                sys_diffs = [f"CSDL {sql_registry.database_label(i, db)} sẽ bị ghi đè" for i, db, _ in databases]
+                if has_registry:
+                    sys_diffs.append("Registry sẽ được nhập lại" if same_windows else OTHER_WINDOWS)
+                if backup_state:
+                    sys_diffs += system_state.differences(backup_state)
 
             if not dry_run:
-                # SQL va Registry, neu co
-                sql_dir = os.path.join(extract_dir, "_sql")
-                if restore_system and os.path.isdir(sql_dir):
-                    for bak in sorted(f for f in os.listdir(sql_dir) if f.endswith(".bak")):
-                        progress(75, f"Khôi phục CSDL {bak}")
-                        sql_registry.restore_sql_database(os.path.join(sql_dir, bak), os.path.splitext(bak)[0])
-                reg_dir = os.path.join(extract_dir, "_registry")
-                if restore_system and os.path.isdir(reg_dir) and os.listdir(reg_dir):
+                left = notes["system_left"] = []
+                for instance, db, bak in databases:
+                    name = f"CSDL {sql_registry.database_label(instance, db)}"
+                    progress(75, f"Khôi phục {name}")
+                    why = sql_registry.restore_sql_database(instance, db, bak)
+                    if why:
+                        left.append(f"{name} không khôi phục được ({why})")
+                if has_registry:
                     progress(78, "Khôi phục Windows Registry")
-                    sql_registry.restore_registry(reg_dir)
+                    left += sql_registry.restore_registry(reg_dir) if same_windows else [OTHER_WINDOWS]
 
                 if backup_snap is not None and current_snap is not None:
                     if delete_extra:
-                        progress(80, f"Xoá {len(compare_result['extra'])} file thừa")
+                        progress(80, f"Xoá {vn_int(len(compare_result['extra']))} file thừa")
                         for rel in compare_result["extra"]:
                             p = current_snap["files"][rel]["abs_path"]
                             try:
@@ -251,7 +268,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                                 os.remove(long_path(p))
                             except OSError as e:
                                 log.warning("Không xoá được %s: %s", p, e)
-                                notes.setdefault("delete_errors", []).append({"path": p, "error": str(e)})
+                                notes.setdefault("delete_errors", []).append({"path": p, "error": os_reason(e)})
                     todo = compare_result["modified"] + compare_result["missing"]
                     progress(85, f"Ghi {vn_int(len(todo))} file")
                     for rel in todo:
@@ -265,7 +282,7 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                             if e.errno == errno.ENOSPC:
                                 raise
                             log.warning("Không ghi được %s: %s", info.get("abs_path") or rel, e)
-                            errors.append({"path": info.get("abs_path") or rel, "error": str(e)})
+                            errors.append({"path": info.get("abs_path") or rel, "error": os_reason(e)})
 
         secs = time.perf_counter() - t0
         if dry_run:
@@ -273,14 +290,15 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
         else:
             # Bao 100% truoc khi doi mang, vi doi IP hay tuong lua co the cat ket noi toi server. Co file loi thi chua
             # bao xong, agent se bao that bai kem ten file.
-            progress(99 if errors else 100, f"Khôi phục xong trong {vn_num(secs)} giây" +
-                     (", đang áp dụng cấu hình hệ thống..." if backup_state and restore_system and not target_dir else ""))
-            if backup_state and restore_system and not target_dir:
-                notes.update(system_applied=True, system_left=system_state.restore_system_state(backup_state))
+            progress(99 if errors else 100, f"Khôi phục xong trong {vn_secs(secs)}" +
+                     (", đang áp dụng cấu hình hệ thống..." if backup_state and restore_system else ""))
+            if backup_state and restore_system:
+                notes["system_applied"] = True
+                notes["system_left"] = notes.get("system_left", []) + (system_state.restore_system_state(backup_state) or [])
 
         if errors:
             notes.update(errors=errors[:200], errors_count=len(errors))
-        return {"success": not errors, "dry_run": dry_run, "compare_result": compare_result,
+        return {"success": not errors, "dry_run": dry_run, "target": target_dir, "compare_result": compare_result,
                 "system_diffs": sys_diffs, "components": components,
                 "backup_date": metadata.get("created_at"), **notes}
     finally:

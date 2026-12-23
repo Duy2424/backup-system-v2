@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 from shared import config
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -392,6 +392,9 @@ def init_db(admin_password=None):
         # --- v8: ghi lai may dang ky bang ma nao
         if "enroll_token_id" not in _columns(conn, "agents"):
             conn.execute("ALTER TABLE agents ADD COLUMN enroll_token_id INTEGER")
+        # --- v9: dem ban sao luu chi can doc chi muc. Vai chuc nghin ban ma mo tung dong thi mat gan nua giay
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_totals ON backups(user_id, status, size)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_machine ON backups(user_id, agent_id, host)")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -528,7 +531,7 @@ def create_backup_record(user_id, filename, paths, backup_type="full"):
 def update_backup(backup_id, **kwargs):
     bad = set(kwargs) - _BACKUP_COLS
     if bad:
-        raise ValueError(f"Cot khong hop le: {bad}")
+        raise ValueError(f"Cột không hợp lệ: {bad}")
     if kwargs:
         with get_db() as conn:
             conn.execute(f"UPDATE backups SET {', '.join(f'{k}=?' for k in kwargs)} WHERE id=?",
@@ -609,7 +612,7 @@ def backup_stats(user_id):
         row = conn.execute(
             "SELECT COUNT(*) AS n, TOTAL(size) AS total FROM backups "  # TOTAL khong loi tran so nhu SUM
             "WHERE user_id=? AND status='completed'", (user_id,)).fetchone()
-        last = _one(conn, "SELECT * FROM backups WHERE user_id=? ORDER BY id DESC LIMIT 1", (user_id,))
+        last = _one(conn, "SELECT * FROM backups WHERE user_id=? AND status='completed' ORDER BY id DESC LIMIT 1", (user_id,))
     return {"total_backups": row["n"], "total_size": int(row["total"]), "last_backup": last}
 
 
@@ -733,7 +736,7 @@ def report_job(job_id, status=None, completed=False, **fields):
 def update_job(job_id, **kwargs):
     bad = set(kwargs) - _JOB_COLS
     if bad:
-        raise ValueError(f"Cot khong hop le: {bad}")
+        raise ValueError(f"Cột không hợp lệ: {bad}")
     kwargs["updated_at"] = now_iso()
     with get_db() as conn:
         conn.execute(f"UPDATE jobs SET {', '.join(f'{k}=?' for k in kwargs)} WHERE id=?",
@@ -1063,7 +1066,7 @@ def add_event(kind, title, message="", level="info", user_id=None, data=None):
     """Ghi mot su kien (sao luu xong, that bai, bat thuong, RPO doi mau, khoi phuc thu...). user_id None la cua ca he
     thong."""
     if level not in EVENT_LEVELS:
-        raise ValueError(f"level khong hop le: {level}")
+        raise ValueError(f"level không hợp lệ: {level}")
     with get_db() as conn:
         cur = conn.execute(
             "INSERT INTO events (user_id, level, kind, title, message, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1096,7 +1099,7 @@ def count_open_alerts(user_id=None):
 def ack_event(event_id, verdict, by):
     """Quan tri bam 'Binh thuong' hoac 'Su co', trong app hay bang nut Telegram."""
     if verdict not in ACK_VALUES:
-        raise ValueError(f"verdict khong hop le: {verdict}")
+        raise ValueError(f"verdict không hợp lệ: {verdict}")
     with get_db() as conn:
         conn.execute("UPDATE events SET ack=?, ack_by=?, ack_at=? WHERE id=?", (verdict, str(by)[:80], now_iso(), event_id))
         return _one(conn, "SELECT * FROM events WHERE id=?", (event_id,))

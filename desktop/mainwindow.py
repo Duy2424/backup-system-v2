@@ -56,7 +56,7 @@ class NavButton(QPushButton):
         return QSize(super().minimumSizeHint().width(), 31)
 
     def set_badge(self, n, tip=""):
-        self.badge.setText(str(n) if n else "")
+        self.badge.setText(fmt.fmt_int(n) if n else "")
         self.badge.setVisible(bool(n))
         self.badge.setToolTip(plain_tip(tip))
 
@@ -368,7 +368,9 @@ class MainWindow(QMainWindow):
         dlg = LoginDialog(self, message="Phiên đăng nhập đã hết hạn - đăng nhập lại để tiếp tục.",
                           server=self.api.base, username=self.api.user.get("username"))
         if dlg.exec() and dlg.api:
-            if dlg.api.user.get("id") != self.api.user.get("id") and self.controller:
+            # Tai khoan dau tien cua server nao cung mang so 1, nen phai so ca dia chi server
+            same = dlg.api.base == self.api.base and dlg.api.user.get("id") == self.api.user.get("id")
+            if not same and self.controller:
                 self._relogin = False
                 self.controller.restart(dlg.api)
                 return

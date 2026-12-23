@@ -282,7 +282,7 @@ class _AddressBar(QFrame):
             self.box_lay.addWidget(b)
             self.parts.append((sep, b, text, p))
         self.box_lay.addStretch(1)
-        QTimer.singleShot(0, self.fit)
+        QTimer.singleShot(0, self, self.fit)
         return segs[-1][0]
 
     def fit(self):
@@ -329,7 +329,7 @@ class _AddressBar(QFrame):
         self.box.show()
         self._editing(False)
         if fit:
-            QTimer.singleShot(0, self.fit)
+            QTimer.singleShot(0, self, self.fit)
 
     def _editing(self, on):
         self.setProperty("editing", on)

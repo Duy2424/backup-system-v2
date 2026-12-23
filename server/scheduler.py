@@ -41,7 +41,7 @@ def create_schedule(user_id, name, schedule_type, interval_hours, time_of_day, d
                     backup_paths, components=None, job_type="backup", options=None, agent_id=None):
     """agent_id la may chay lich nay, None thi may nao cua tai khoan nhan truoc cung duoc."""
     if job_type not in JOB_TYPES:
-        raise ValueError(f"job_type khong hop le: {job_type}")
+        raise ValueError(f"job_type không hợp lệ: {job_type}")
     nxt = compute_next_run(schedule_type, interval_hours, time_of_day, day_of_week).isoformat(timespec="seconds")
     with database.get_db() as conn:
         cur = conn.execute(

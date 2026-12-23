@@ -37,9 +37,10 @@ $rc1 = $LASTEXITCODE
 $out = ''
 $rc2 = -1
 if ($rc1 -eq 0) {
-    $out = (& sqlcmd -S $Instance -E -b -Q $check 2>&1) -join "`n"
+    $ErrorActionPreference = 'Continue'   # loi cua sqlcmd phai vao bao cao, khong dung script
+    $out = (& sqlcmd -S $Instance -E -C -b -Q $check 2>&1) -join "`n"
     $rc2 = $LASTEXITCODE
-    & sqlcmd -S $Instance -E -b -Q $drop | Out-Null
+    & sqlcmd -S $Instance -E -C -b -Q $drop | Out-Null
 }
 $ok = ($rc1 -eq 0 -and $rc2 -eq 0)
 $rep = [ordered]@{ type = 'verify_sql'; result = $(if ($ok) { 'OK' } else { 'LOI' }); database = $Database
@@ -52,6 +53,6 @@ Write-Host $json
 # webhook lay trong app quan tri, trang Cai dat.
 if ($NotifyUrl) {
     try { Invoke-RestMethod -Method Post -Uri $NotifyUrl -Body ([Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json; charset=utf-8' -TimeoutSec 15 | Out-Null }
-    catch { Write-Host "Khong gui duoc thong bao toi $NotifyUrl : $_" }
+    catch { Write-Host "Khong gui duoc thong bao toi $(($NotifyUrl -split '\?')[0]): $_" }
 }
 if ($ok) { exit 0 } else { exit 1 }

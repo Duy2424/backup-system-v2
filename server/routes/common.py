@@ -120,18 +120,15 @@ def _int(value, default, lo, hi):
         raise ApiError(400, "Giá trị số không hợp lệ", "bad_number") from None
 
 
-def _components(value):
-    comps = _pick(value, config.BACKUP_COMPONENTS)
+def _components(value, allowed=config.BACKUP_COMPONENTS):
+    """Cac ten hop le trong `value`, giu thu tu, bo trung. Khong con ten nao la nguoi dung da bo chon het: phai bao loi,
+    khong duoc hieu la tat ca."""
+    if not isinstance(value, (list, tuple)):
+        value = ()
+    comps = list(dict.fromkeys(c for c in value if isinstance(c, str) and c in allowed))
     if not comps:
         raise ApiError(400, "Chọn ít nhất một thành phần", "no_components")
     return comps
-
-
-def _pick(value, allowed):
-    """Danh sach ten nam trong `allowed` do client gui len. Sai kieu thi tra rong, giu thu tu, bo trung."""
-    if not isinstance(value, (list, tuple)):
-        return []
-    return list(dict.fromkeys(c for c in value if isinstance(c, str) and c in allowed))
 
 
 def _obj(value):
@@ -171,10 +168,13 @@ def _stats_obj(value, limit=64):
 
 
 def _summary_obj(value):
-    """Tom tat snapshot agent bao: tong so file, tong dung luong, so file bo qua. Gia tri nao khong phai so nguyen >= 0
-    thi bo."""
+    """Tom tat snapshot agent bao: tong so file, tong dung luong, so file bo qua (gia tri nao khong phai so nguyen >= 0
+    thi bo), CSDL SQL Server va Registry co trong ban .bkup."""
     v = _obj(value)
-    return {k: int(n) for k in ("total_files", "total_size", "skipped") if (n := _stat_num(v.get(k))) is not None}
+    out = {k: int(n) for k in ("total_files", "total_size", "skipped") if (n := _stat_num(v.get(k))) is not None}
+    if "databases" in v:
+        out.update(databases=_strs(v["databases"], 1000, 200), registry=v.get("registry") is True)
+    return out
 
 
 def _copy_items(value, limit=50):

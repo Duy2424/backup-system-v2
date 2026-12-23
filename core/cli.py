@@ -16,7 +16,7 @@ from core.chunker import ChunkerParams, KiB
 from core.errors import CoreError, WrongPassword
 from core.repo_local import LocalRepo
 from core.repository import Repository, init_repo
-from shared.text import vn_int, vn_mb, vn_num
+from shared.text import file_error, vn_int, vn_mb, vn_num
 
 
 def _console():
@@ -89,9 +89,10 @@ def cmd_backup(args):
         return 4
     if not args.quiet:
         sys.stderr.write("\n")
+    missed = len(res["errors"])  # sot file thi bao bang ma thoat, vi lenh dat lich khong ai doc man hinh
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=1))
-        return
+        return 1 if missed else 0
     s = res["stats"]
     print(f"Snapshot {res['snapshot_id'][:12]}" + (f" (cha {res['parent'][:12]})" if res["parent"] else " (đầu tiên)"))
     print(f"  {vn_int(s['files'])} file, {vn_int(s['dirs'])} thư mục, {vn_mb(s['bytes'])}")
@@ -104,6 +105,10 @@ def cmd_backup(args):
         print(f"  ! bỏ qua kho v2 {p}")
     for e in res["errors"][:10]:
         print(f"  ! bỏ qua {e['path']}: {e['error']}")
+    if missed:
+        print(f"  ! {vn_int(missed)} mục không đọc được, KHÔNG có trong bản này")
+        return 1
+    return 0
 
 
 def cmd_restore(args):
@@ -124,15 +129,19 @@ def cmd_restore(args):
 
 
 def _notify(args, payload):
-    """Gui bao cao JSON toi webhook, vd /api/notify cua server. Loi mang o day khong lam hong lenh chinh."""
+    """Gui bao cao JSON toi webhook, vd /api/notify cua server. Khong gui duoc thi lenh chinh van xong, nhung phai noi ra.
+    Dia chi co ca token nen chi in phan truoc dau ?, va khong in noi dung loi cua requests."""
     url = getattr(args, "notify_url", None)
     if not url:
         return
+    import requests
     try:
-        import requests
-        requests.post(url, json=payload, timeout=10)
-    except Exception as e:  # noqa: BLE001
-        print(f"(không gửi được thông báo tới {url}: {e})", file=sys.stderr)
+        r = requests.post(url, json=payload, timeout=10)
+        why = "" if r.ok else f"server trả lời {r.status_code}, xem lại địa chỉ và token"
+    except requests.RequestException as e:
+        why = "không trả lời kịp" if isinstance(e, requests.Timeout) else "không kết nối được"
+    if why:
+        print(f"Không gửi được báo cáo tới {url.partition('?')[0]}: {why}", file=sys.stderr)
 
 
 def cmd_verify(args):
@@ -284,12 +293,16 @@ def main(argv=None):
     p.set_defaults(fn=cmd_check)
 
     args = ap.parse_args(argv)
-    _logging(args)
     try:
+        _logging(args)
         return args.fn(args) or 0
     except WrongPassword as e:
         print(f"LỖI: {e}", file=sys.stderr)
         return 3
     except CoreError as e:
         print(f"LỖI: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        hint = ". Kho đã khoá quyền thì chạy trong cửa sổ Administrator" if isinstance(e, PermissionError) else ""
+        print(f"LỖI: {file_error(e, e.filename or args.repo)}{hint}", file=sys.stderr)
         return 2
