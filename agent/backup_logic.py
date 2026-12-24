@@ -23,7 +23,7 @@ from shared import config
 from shared.encryption_utils import EncryptWriter
 from shared.snapshot import ExcludeMatcher, long_path, scan_files, tar_name
 from shared.text import os_reason, vn_bytes, vn_int, vn_mb, vn_num, vn_secs
-from agent import sql_registry, system_state
+from agent import job_locks, sql_registry, system_state
 from agent.remote_storage import RemoteStorageClient
 from agent.winexec import CaptureError
 
@@ -185,7 +185,8 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
         # 2. Cau hinh he thong, SQL, Registry
         progress(6, "Đang ghi nhận cấu hình hệ thống...")
         try:
-            sys_state = system_state.capture_system_state(comps)
+            with job_locks.system(progress_cb, 6):
+                sys_state = system_state.capture_system_state(comps)
         except CaptureError as e:
             if not do_files:
                 raise
@@ -201,7 +202,8 @@ def perform_backup(user, paths=None, backup_type="full", components=None, progre
                 bak_files += files
                 missing += failed
             progress(10, "Đang xuất Windows Registry...")
-            reg_files, failed = sql_registry.backup_registry(os.path.join(work_dir, "registry"))
+            with job_locks.system(progress_cb, 10):
+                reg_files, failed = sql_registry.backup_registry(os.path.join(work_dir, "registry"))
             missing += failed
 
         # 3. Pipeline tar, zstd, AES-GCM, upload

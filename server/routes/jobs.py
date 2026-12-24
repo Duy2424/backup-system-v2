@@ -15,7 +15,8 @@ def ui_jobs():
     limit = _int(request.args.get("limit"), 30, 1, 500)
     names = _agent_names(g.user["id"])
     aid = _int(request.args.get("agent_id"), 0, 0, 2 ** 31) if request.args.get("agent_id") else None
-    jobs = database.list_jobs(g.user["id"], limit, agent_id=aid)  # loc theo may ngay trong SQL de du `limit` dong
+    # Loc ngay trong SQL de du `limit` dong
+    jobs = database.list_jobs(g.user["id"], limit, agent_id=aid, job_type=request.args.get("type"))
     return jsonify({"jobs": [job_out(j, names) for j in jobs]})
 
 

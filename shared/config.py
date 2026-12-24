@@ -16,7 +16,7 @@ import sys
 BASE_DIR = (os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False)
             else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IS_WINDOWS = platform.system() == "Windows"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 
 def _env(name, default=None):
@@ -88,6 +88,8 @@ ENROLL_PREFIX = "dk_"  # ma dang ky nao cung bat dau bang day, token tai khoan t
 AGENT_POLL_INTERVAL = float(_env("BACKUP_POLL_INTERVAL", _agent_cfg.get("POLL_INTERVAL", "3")))
 # Long-poll: server giu ket noi toi da N giay cho toi khi co viec. 0 la hoi moi POLL_INTERVAL giay.
 AGENT_LONG_POLL = float(_env("BACKUP_LONG_POLL", _agent_cfg.get("LONG_POLL", "20")))
+# So giay mat ket noi thi tu tra lai cau hinh mang da ghi nhan luc con noi duoc (agent/net_recovery.py), 0 la tat
+AUTO_NET_RECOVERY = float(_env("BACKUP_AUTO_NET_RECOVERY", _agent_cfg.get("AUTO_NET_RECOVERY", "120")))
 AGENT_IDENTITY_FILE = _env("BACKUP_AGENT_IDENTITY", _agent_cfg.get("IDENTITY_FILE", "")) or None  # None: INSTANCE_DIR
 # Ten hien thi cua may tren server, de trong thi lay ten may Windows
 AGENT_NAME = _env("BACKUP_AGENT_NAME", _agent_cfg.get("AGENT_NAME", ""))

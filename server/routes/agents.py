@@ -6,8 +6,9 @@ import re
 from flask import Blueprint, g, jsonify, request
 
 from shared import config, database
+from shared.fileops import image_target
 from server import agenthub, monitor, netinfo
-from server.routes.common import ApiError, _body, _int, _json_obj, rt, ui_auth
+from server.routes.common import ApiError, _body, _int, _json_obj, _new_job, _target_agent, rt, ui_auth
 from server.routes.serializers import agent_config_text, agent_out, enroll_token_out, ts
 
 log = logging.getLogger("server")
@@ -28,9 +29,10 @@ def ui_agents():
     agents = database.list_agents(uid)
     hub = rt().hub
     per = {m.get("agent_id"): m for m in monitor.machines(uid, hub, agents=agents)}
+    running = database.running_jobs(uid)
     out = []
     for a in agents:
-        d = agent_out(a, hub)
+        d = agent_out(a, hub, running.get(a["id"]))
         m = per.get(a["id"]) or {}
         d.update(last_backup=ts(m.get("last_backup")), rpo=m.get("rpo"))
         out.append(d)
@@ -40,11 +42,16 @@ def ui_agents():
 @bp.patch("/api/ui/agents/<int:aid>")
 @ui_auth()
 def ui_agent_update(aid):
-    _own_agent(aid)
+    a = _own_agent(aid)
     d = _body()
+    slots = d.get("max_jobs")
+    if "max_jobs" in d and not (type(slots) is int and 1 <= slots <= database.MAX_JOBS_LIMIT):
+        raise ApiError(400, f"Số việc chạy cùng lúc phải từ 1 đến {database.MAX_JOBS_LIMIT}", "bad_max_jobs")
     database.update_agent(aid, display_name=d["display_name"] if "display_name" in d else ...,
-                          disabled=bool(d["disabled"]) if "disabled" in d else None)
-    return jsonify({"agent": agent_out(database.get_agent(aid), rt().hub)})
+                          disabled=bool(d["disabled"]) if "disabled" in d else None, max_jobs=slots)
+    if slots:
+        rt().signal.notify(agent_id=aid)  # viec dang cho duoc giao ngay, khoi doi long-poll quet lai
+    return jsonify({"agent": agent_out(database.get_agent(aid), rt().hub, database.running_jobs(a["user_id"]).get(aid))})
 
 
 @bp.delete("/api/ui/agents/<int:aid>")
@@ -87,6 +94,17 @@ def ui_agent_fs_list(aid):
 @ui_auth()
 def ui_agent_sysinfo(aid):
     return jsonify(_rpc(aid, "sysinfo", timeout=20))
+
+
+@bp.post("/api/ui/agents/<int:aid>/os_image")
+@ui_auth()
+def ui_agent_os_image(aid):
+    """Tao anh ca he dieu hanh cua may, luu ra o khac hoac thu muc chia se ma may do ghi duoc."""
+    try:
+        target = image_target(_json_obj().get("target"))
+    except ValueError as e:
+        raise ApiError(400, str(e), "bad_target") from None
+    return _new_job("os_image", {"target": target}, _target_agent({"agent_id": aid}))
 
 
 def _agent_server_url():
