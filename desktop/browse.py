@@ -34,14 +34,13 @@ class BrowseDialog(FormDialog):
         self._seq = 0                     # chi nhan ket qua cua lan hoi moi nhat
         self.st = QSettings()
 
-        self.setWindowTitle(f"Xem file · bản #{b['id']}")
+        self.setWindowTitle("Xem file trong bản sao lưu" + (" trên cloud" if b.get("sid") else f" #{b['id']}"))
         fit_to_screen(self, 940, 680)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
         v.addWidget(label("Xem file và tải từng file", "h1"))
-        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {fmt.backup_machine(b, agents)} · "
-                          f"{fmt.fmt_int(b.get('files'))} file", "muted", wrap=True))
+        v.addWidget(label(f"{fmt.backup_line(b, agents)} · {fmt.fmt_int(b.get('files'))} file", "muted", wrap=True))
         note = Banner()
         note.set("info", "Chỉ tên file được giải mã để xem",
                  "Danh sách do một máy trạm có mật khẩu kho đọc từ bản sao lưu. Nội dung file vẫn mã hoá trong kho và "
@@ -142,7 +141,7 @@ class BrowseDialog(FormDialog):
         if not append:
             self.rows, self.total = [], 0
             self._message("Đang mở bản sao lưu trên máy trạm… (lần đầu với bản lớn có thể mất vài chục giây)")
-        url = f"/api/ui/backups/{self.b['id']}/files"
+        url = fmt.backup_api(self.b) + "/files"
         tasks.run(lambda: self.api.get(url, params, timeout=BROWSE_TIMEOUT),
                   lambda d: self._loaded(seq, append, d), lambda e: self._failed(seq, append, e), owner=self)
 
@@ -327,4 +326,4 @@ class BrowseDialog(FormDialog):
                        shown, "Tải về", detail=detail):
             return
         body = {"include": items, "target_dir": target, "agent_id": a["id"]}
-        self.submit(self.ok, lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), "job", "Đang gửi…")
+        self.submit(self.ok, lambda: self.api.post(fmt.backup_api(self.b) + "/restore", body), "job", "Đang gửi…")

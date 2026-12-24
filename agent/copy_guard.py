@@ -7,6 +7,7 @@ Cong nay con nho moi ban sao la cua nguon nao (WORK_DIR/copy_targets.json), de h
 """
 import hashlib
 import os
+import threading
 from collections import Counter
 
 from core import anomaly
@@ -87,6 +88,9 @@ def check(sources, thresholds=None, force=False):
 
 # --- moi ban sao thuoc ve mot nguon
 
+_targets_lock = threading.Lock()  # hai viec cung chep xong thi khong duoc ghi mat phan cua nhau
+
+
 def _targets_path():
     return os.path.join(config.WORK_DIR, "copy_targets.json")
 
@@ -109,6 +113,7 @@ def check_targets(items):
 
 
 def remember_targets(items):
-    owners = {t: s for t, s in (read_json(_targets_path()) or {}).items() if os.path.exists(long_path(t))}
-    owners.update((_key_of(it["target"]), it["source"]) for it in items)
-    write_json(_targets_path(), owners)
+    with _targets_lock:
+        owners = {t: s for t, s in (read_json(_targets_path()) or {}).items() if os.path.exists(long_path(t))}
+        owners.update((_key_of(it["target"]), it["source"]) for it in items)
+        write_json(_targets_path(), owners)

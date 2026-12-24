@@ -13,6 +13,7 @@ import shutil
 import time
 from datetime import datetime
 
+from agent import job_locks
 from shared import config
 from shared.fileops import TMP_HEAD, copy_file, make_writable, retry_locked, temp_name, under_any
 from shared.snapshot import ExcludeMatcher, is_link, is_link_path, long_path, strip_long
@@ -75,7 +76,8 @@ def _looks_like_file(dest):
 
 
 def plan_copy(sources, dest, mode="replace", now=None):
-    """Tinh dich cho tung nguon, chua chep gi. Tra ve [{source, kind, target, existed}] va loi tung muc."""
+    """Tinh dich cho tung nguon, chua chep gi. Tra ve [{source, kind, target, existed, place}] va loi tung muc. place la
+    dich chua kem ngay gio: hai viec chung mot place thi phai cho nhau."""
     if mode not in MODES:
         raise CopyError(f"Chế độ không hợp lệ: {mode}")
     if not dest or not os.path.isabs(dest):
@@ -98,7 +100,7 @@ def plan_copy(sources, dest, mode="replace", now=None):
         is_dir = os.path.isdir(long_path(s))
         if is_dir and _inside(folder, s):
             raise CopyError(f"Nơi lưu {dest} nằm bên trong thư mục nguồn {s} - hãy chọn chỗ khác")
-        target = os.path.join(folder, name)
+        target = place = os.path.join(folder, name)
         existed = os.path.lexists(long_path(target))
         if existed and mode == "new":
             target = os.path.join(folder, unique_name(folder, name, is_dir, now))
@@ -108,7 +110,8 @@ def plan_copy(sources, dest, mode="replace", now=None):
         inner = next((x for x in srcs if existed and _inside(x, target)), None)
         if inner:  # vd chep D:\\Du_an\\Du_an ra D:\\ thi "ban cu" sap bi thay lai chinh la thu muc chua nguon
             raise CopyError(f"Nguồn {inner} nằm trong {target}, là thư mục sẽ bị thay thế - hãy chọn nơi lưu khác")
-        items.append({"source": s, "kind": "folder" if is_dir else "file", "target": target, "existed": existed})
+        items.append({"source": s, "kind": "folder" if is_dir else "file", "target": target, "existed": existed,
+                      "place": place})
     return items, errors
 
 
@@ -212,9 +215,12 @@ def _clean_leftovers(folder, items):
     except OSError:
         return
     ours = {os.path.basename(it["target"])[:TMP_HEAD].lower(): it for it in items}
+    busy = found and job_locks.others_writing(folder, [it["place"] for it in items])
     for n in found:
         p, head = os.path.join(folder, n), n.rsplit(".bks-", 1)[0][1:]
         it = ours.get(head.lower())
+        if busy and (it is None or len(head) >= TMP_HEAD):
+            continue  # co the la file viec khac dang chep, dang doi ten
         try:
             if ".bks-old-" in n:
                 if it is None and len(head) >= TMP_HEAD:
@@ -328,7 +334,8 @@ def copy_to_destination(sources, dest, mode="replace", progress_cb=None, now=Non
         try:
             done = _copy_item(it, files, errs, tmp, prog)
             if done:
-                _put_in_place(tmp, it)
+                with job_locks.swapping(it["target"], progress_cb, 97):
+                    _put_in_place(tmp, it)
         finally:
             discard(tmp)  # loi, huy hoac khong doc duoc nguon; chep xong thi ten tam khong con
         skipped += [{"path": e["path"], "error": e["error"]} for e in errs]

@@ -3,6 +3,7 @@ Agent: hoi server lay viec (sao luu, khoi phuc, mang, router), lam roi bao tien 
 
 Chay: python -m agent
 """
+import copy
 import logging
 import os
 import platform
@@ -20,9 +21,10 @@ from shared import config  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from shared.startup import hold_alone  # noqa: E402
 from shared.text import file_error, os_name, os_reason, server_said, vn_bytes, vn_int, vn_secs  # noqa: E402
-from agent import backup_logic, copy_guard, file_copy, restore_logic  # noqa: E402
+from agent import backup_logic, copy_guard, file_copy, job_locks, restore_logic  # noqa: E402
 from agent.backup_logic import JobCancelled  # noqa: E402
 from agent.identity import offline_reason  # noqa: E402
+from agent.job_slots import JobSlots  # noqa: E402
 
 log = logging.getLogger("agent")
 
@@ -73,11 +75,29 @@ class ServerApi:
         self.rpc_in_poll = False         # server tra "rpc": true thi luc ranh mot long-poll lo ca viec lan dieu khien
         self.rpc_known = threading.Event()  # da biet server co ho tro dieu tren chua, co sau lan hoi viec dau tien
         self.polling_jobs = False        # vong nhan viec dang chay (main_loop), kenh dieu khien se doi rpc_known
-        self.busy = threading.Event()    # dang chay job, kenh dieu khien tu giu long-poll rieng
+        self.busy = threading.Event()    # het cho nhan viec, kenh dieu khien tu giu long-poll rieng
         self.pressure = False            # server dong may: khong giu ket noi ranh, kenh dieu khien hoi ngan
         self.rejected = False            # lan hoi viec truoc bi tu choi (503), lan sau nhieu kha nang cung vay
         self.unsent = {}                 # {job_id: bao cao cuoi} server chua nhan vi mat mang lau, poll() se gui tiep
+        self.last_ok = time.monotonic()  # lan gan nhat server tra loi
+        self.on_limit = None             # goi moi khi server cho biet so viec duoc chay cung luc
+        self.others = lambda: False      # may con viec khac dang chay ngoai viec dang hoi khong
+        self.main = self                 # ban cua vong nhan viec, xem for_job
         self.apply_auth()
+
+    def for_job(self):
+        """Ban rieng cho mot viec. Nhieu viec goi server cung luc nen moi viec mot ket noi HTTP, con lai dung chung."""
+        api = copy.copy(self)
+        api.s = requests.Session()
+        api.s.headers.update(self.s.headers)
+        api.s.verify = self.s.verify
+        return api
+
+    def _heard(self, answer):
+        """Doc phan chung trong moi cau tra loi cua server."""
+        n = answer.get("max_jobs")  # server ban cu khong gui
+        if isinstance(n, int) and self.main.on_limit:
+            self.main.on_limit(n)
 
     def apply_auth(self):
         for k in self.AUTH_HEADERS:
@@ -88,17 +108,21 @@ class ServerApi:
     def auth_headers(self):
         return {k: v for k, v in self.s.headers.items() if k in self.AUTH_HEADERS}
 
-    def poll(self, startup=False, wait=0.0):
+    def poll(self, startup=False, wait=0.0, held=None):
+        """held la id cac viec dang chay. Server giao them viec khi may con cho, va khong giao lai cac viec nay."""
         for jid, data in list(self.unsent.items()):
             if self._post(f"{self.url}/api/jobs/{jid}/update", data, 10).status_code < 500:  # 404: job khong con
-                del self.unsent[jid]
+                self.unsent.pop(jid, None)  # luong cua viec do co the vua tu gui duoc
         params = {"startup": int(startup), "wait": wait}
+        if held is not None:
+            params["jobs"] = ",".join(map(str, held))
         if self.on_call is not None and wait:
             params["rpc"] = 1  # nhan luon yeu cau dieu khien trong long-poll nay
         # Lan truoc bi tu choi vi het cho long-poll thi xin server dong ket noi ngay sau khi tra loi, phong khi lan nay
         # cung vay.
         r = self.s.get(f"{self.url}/api/jobs/poll", params=params, timeout=max(15, wait + 15),
                        headers=CLOSE if self.rejected else None)
+        self.last_ok = time.monotonic()
         if r.status_code == 401:
             try:
                 msg = r.json().get("message")
@@ -122,6 +146,7 @@ class ServerApi:
         self.rejected = False
         r.raise_for_status()
         d = r.json()
+        self._heard(d)
         if "rpc" in params:
             self.rpc_in_poll = bool(d.get("rpc"))
             self.rpc_known.set()
@@ -129,15 +154,17 @@ class ServerApi:
             self.on_call(d["call"])
         return d.get("job")
 
-    def _post(self, url, payload, timeout, retry=False, close=False):
-        """POST. retry=True thi khi server qua tai hoac mat ket noi tam thoi se thu lai trong khoang 1,5 phut. Chi dung
-        cho yeu cau gui lai vo hai (trang thai cuoi, sao luu xong), server bo qua lan trung.
+    def _post(self, url, payload, timeout, retry=False, close=False, extra=0):
+        """POST. retry=True thi khi server qua tai hoac mat ket noi tam thoi se thu lai trong khoang 1,5 phut, them
+        `extra` lan nua neu can doi lau hon. Chi dung cho yeu cau gui lai vo hai (trang thai cuoi, sao luu xong), server bo
+        qua lan trung.
 
         close=True: xin server dong ket noi ngay sau khi tra loi, dung luc server dong may."""
-        waits = RETRY_WAITS if retry else ()
+        waits = RETRY_WAITS + RETRY_WAITS[-1:] * extra if retry else ()
         for i in range(len(waits) + 1):
             try:
                 r = self.s.post(url, json=payload, timeout=timeout, headers=CLOSE if close else None)
+                self.main.last_ok = time.monotonic()
                 if r.status_code in (502, 503, 504) and i < len(waits):
                     self.s.close()
                     time.sleep(waits[i])
@@ -159,9 +186,10 @@ class ServerApi:
             # sao.
             r = self._post(f"{self.url}/api/jobs/{job_id}/update", data, 10, retry=final, close=self.pressure)
             if final and r.status_code < 500:
-                del self.unsent[job_id]
+                self.unsent.pop(job_id, None)
             d = r.json() if r.ok else {}
-            self.pressure = bool(d.get("close"))
+            self._heard(d)
+            self.pressure = self.main.pressure = bool(d.get("close"))
             if self.pressure:  # server dong may: khong giu ket noi ranh giua hai lan bao tien do
                 self.s.close()
             return d
@@ -170,11 +198,13 @@ class ServerApi:
             return {}
 
     def backup_done(self, job_id, payload):
-        self.post(job_id, "backup_done", payload, retry=True)  # gui trung thi server tra lai ban ghi da tao
+        # Du lieu da nam trong kho, khong bao duoc thi app khong thay ban nay: kien nhan nua gio. Gui trung thi server tra
+        # lai ban ghi da tao.
+        self.post(job_id, "backup_done", payload, retry=True, extra=57)
 
-    def post(self, job_id, action, payload, timeout=60, retry=False):
+    def post(self, job_id, action, payload, timeout=60, retry=False, extra=0):
         """Gui ket qua cua job len server (net_profile, router_info, router_done...)."""
-        r = self._post(f"{self.url}/api/jobs/{job_id}/{action}", payload, timeout, retry=retry)
+        r = self._post(f"{self.url}/api/jobs/{job_id}/{action}", payload, timeout, retry=retry, extra=extra)
         if not r.ok:
             raise RuntimeError(f"Server từ chối ({r.status_code}): {server_said(r)}")
         return r.json()
@@ -205,16 +235,18 @@ class Reporter:
 
 
 _v2 = None
+_v2_lock = threading.Lock()  # hai viec cung bat dau thi van chung mot V2Engine
 _api = None  # ServerApi dang chay; v2 di qua proxy kho cua server can header xac thuc cua may
 
 
 def v2_engine():
     global _v2
-    if _v2 is None:
-        from agent.v2_engine import V2Engine
-        _v2 = V2Engine(server_auth=(_api.auth_headers if _api else None),
-                       server_verify=(_api.s.verify if _api else None))
-    return _v2
+    with _v2_lock:
+        if _v2 is None:
+            from agent.v2_engine import V2Engine
+            _v2 = V2Engine(server_auth=(_api.auth_headers if _api else None),
+                           server_verify=(_api.s.verify if _api else None))
+        return _v2
 
 
 def reset_v2():
@@ -296,6 +328,27 @@ def _scaled(rep, start, end):
     return lambda p, m: rep(start + (end - start) * min(max(p, 0), 100) / 100, m)
 
 
+def _copy_files(paths, mode, params, rep, end):
+    """Qua cong chan bat thuong roi chep ra noi luu. Tra ve (ket qua copy_to_destination, so giay)."""
+    # Cong chan chay truoc khi chep, khong de file bi ma hoa de len ban sao tot.
+    from core.anomaly import AnomalyDetected
+    rep(1, "Kiểm tra dấu hiệu bất thường (file mồi, file bị mã hoá)…")
+    copy_guard.check_targets(file_copy.plan_copy(paths, params["dest"], mode)[0])
+    try:
+        _, guard_entries = copy_guard.check(paths, force=params.get("force") is True)
+    except AnomalyDetected as e:
+        raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không chép gì ra nơi lưu: {'; '.join(e.report['reasons'])}") from None
+    t0 = time.perf_counter()
+    r = file_copy.copy_to_destination(paths, params["dest"], mode, progress_cb=_scaled(rep, 0, end))
+    secs = time.perf_counter() - t0
+    try:
+        copy_guard.save_baseline(paths, guard_entries)
+        copy_guard.remember_targets(r["items"])
+    except OSError as e:
+        log.warning("Không lưu được mốc cổng chặn: %s", e)
+    return r, secs
+
+
 def handle_backup(api, job):
     """
     Thanh phan "files" duoc chep nguyen ra noi nguoi dung chon, thay ban cu hoac luu thanh ban moi. Cau hinh mang va he
@@ -310,24 +363,9 @@ def handle_backup(api, job):
     full = set(comps) >= set(config.BACKUP_COMPONENTS)
     msgs = []
     if "files" in comps:
-        # Cong chan bat thuong chay truoc khi chep, khong de file bi ma hoa de len ban sao tot.
-        from core.anomaly import AnomalyDetected
         paths, mode = params.get("paths") or [], params.get("copy_mode") or "replace"
-        rep(1, "Kiểm tra dấu hiệu bất thường (file mồi, file bị mã hoá)…")
-        copy_guard.check_targets(file_copy.plan_copy(paths, params["dest"], mode)[0])
-        try:
-            _, guard_entries = copy_guard.check(paths, force=params.get("force") is True)
-        except AnomalyDetected as e:
-            raise RuntimeError(f"BẤT THƯỜNG - đã dừng, không chép gì ra nơi lưu: {'; '.join(e.report['reasons'])}") from None
-        t0 = time.perf_counter()
-        r = file_copy.copy_to_destination(paths, params["dest"], mode,
-                                          progress_cb=_scaled(rep, 0, 60 if sys_comps else 99))
-        secs = time.perf_counter() - t0
-        try:
-            copy_guard.save_baseline(paths, guard_entries)
-            copy_guard.remember_targets(r["items"])
-        except OSError as e:
-            log.warning("Không lưu được mốc cổng chặn: %s", e)
+        with job_locks.writing([it["place"] for it in file_copy.plan_copy(paths, params["dest"], mode)[0]], rep):
+            r, secs = _copy_files(paths, mode, params, rep, 60 if sys_comps else 99)
         _list_all(job, "File không đọc được", r["skipped"])
         _list_all(job, "Không có trong bản sao này", r["failed"])
         api.backup_done(job["id"], {"engine": "copy", "copy": {**r, "skipped": r["skipped"][:500]}, "components": ["files"],
@@ -382,17 +420,18 @@ def handle_restore(api, job):
     if params.get("include") and not is_v2_name(params["filename"]):
         raise ValueError("Chỉ tải từng file được với bản sao lưu kho v2")
     if params["filename"].startswith("copy_"):
-        return _restore_copy(job, rep)
+        return _restore_copy(job, rep, api.others)
     if is_v2_name(params["filename"]):
-        r = v2_engine().restore(params["filename"], params, progress_cb=rep)
+        r = v2_engine().restore(params["filename"], params, progress_cb=rep, others=api.others)
         _list_changes(job, r)
         _raise_file_errors(r, r.get("files", r.get("to_add_or_overwrite", 0)))
+        cloud = " từ cloud" if params.get("from_cloud") else ""
         if r.get("selected"):
             if r["dry_run"]:
                 return f"Chạy thử tải về: {vn_int(r['to_add_or_overwrite'])} file sẽ được ghi vào {r['target']}"
-            return (f"Tải về xong: {vn_int(r['files'])} file ({vn_bytes(r['bytes'])}) từ {vn_int(r['selected'])} mục "
+            return (f"Tải về{cloud} xong: {vn_int(r['files'])} file ({vn_bytes(r['bytes'])}) từ {vn_int(r['selected'])} mục "
                     f"đã chọn, vào {r['target']}")
-        head = "Chạy thử" if r["dry_run"] else "Khôi phục v2 xong"
+        head = f"Chạy thử{cloud}" if r["dry_run"] else f"Khôi phục{cloud or ' v2'} xong"
         return _restore_done(f"{head}: ghi {vn_int(r['to_add_or_overwrite'])}, giữ nguyên {vn_int(r['unchanged'])}, "
                              f"xoá {vn_int(r['deleted'])}", r)
 
@@ -476,15 +515,18 @@ def _restore_notes(r):
     return notes
 
 
-def _restore_copy(job, rep):
+def _restore_copy(job, rep, others=lambda: False):
     """Ban sao luu kieu chep file: chep nguoc tu noi luu ve vi tri goc hoac thu muc khac."""
     params = job.get("params") or {}
     items = params.get("copy_items") or []
     if not items:
         raise ValueError("Bản sao lưu không có danh sách mục đã chép")
-    s = file_copy.restore_copies(items, target_dir=params.get("target_dir") or None,
-                                 delete_extra=bool(params.get("delete_extra")), dry_run=bool(params.get("dry_run")),
-                                 progress_cb=rep)
+    target = params.get("target_dir") or None
+    with job_locks.writing([target] if target else [it["source"] for it in items if it.get("source")], rep,
+                           reading=[it["target"] for it in items if it.get("target")]):
+        s = job_locks.restore_past_locks(lambda: file_copy.restore_copies(
+            items, target_dir=target, delete_extra=bool(params.get("delete_extra")), dry_run=bool(params.get("dry_run")),
+            progress_cb=rep), others, rep)
     _list_changes(job, s)
     if len(s["missing"]) == len(items):
         raise FileNotFoundError("Không còn bản sao nào ở nơi lưu: " + ", ".join(s["missing"][:3]))
@@ -503,8 +545,9 @@ def handle_net_capture(api, job):
     params = job.get("params") or {}
     rep = Reporter(api, job["id"])
     comps = params.get("components") or []
-    rep(10, f"Đang ghi nhận cấu hình mạng: {', '.join(comps)}", force=True)
-    state = system_state.capture_system_state(comps)
+    with job_locks.system(rep):
+        rep(10, f"Đang ghi nhận cấu hình mạng: {', '.join(comps)}", force=True)
+        state = system_state.capture_system_state(comps)
     state.pop("wifi", None)
     rep(80, "Đang lưu profile lên server…", force=True)
     r = api.post(job["id"], "net_profile", {"state": state})
@@ -515,9 +558,14 @@ def handle_net_capture(api, job):
 
 def handle_net_apply(api, job):
     """Ap mot profile: so voi cau hinh hien tai roi chi chay cac buoc khac biet. dry_run thi chi hien ke hoach."""
+    rep = Reporter(api, job["id"])
+    with job_locks.system(rep):
+        return _net_apply(api, job, rep)
+
+
+def _net_apply(api, job, rep):
     from agent import netplan, system_state
     params = job.get("params") or {}
-    rep = Reporter(api, job["id"])
     state = job.get("_profile") or {}
     only = params.get("components") or state.get("components") or None
     rep(10, "Đang đọc cấu hình hiện tại để so sánh…", force=True)
@@ -564,6 +612,14 @@ def _router_conn(job):
     return conn
 
 
+def _one_at_a_time(handler):
+    def run(api, job):
+        with job_locks.router(_router_conn(job)["host"], Reporter(api, job["id"])):
+            return handler(api, job)
+    return run
+
+
+@_one_at_a_time
 def handle_router_test(api, job):
     from agent import mikrotik
     rep = Reporter(api, job["id"])
@@ -576,6 +632,7 @@ def handle_router_test(api, job):
             f"({info['architecture']}), chạy {info['uptime']}")
 
 
+@_one_at_a_time
 def handle_router_backup(api, job):
     from agent import mikrotik
     params = job.get("params") or {}
@@ -593,6 +650,7 @@ def handle_router_backup(api, job):
             + (f"; router xuất không kịp nên bản .rsc thiếu {_first(missing)}" if missing else ""))
 
 
+@_one_at_a_time
 def handle_router_restore(api, job):
     import base64
     from agent import mikrotik
@@ -631,7 +689,7 @@ def handle_verify(api, job):
     rep = Reporter(api, job["id"])
     eng = _need_v2()
     rep(5, "Đang khôi phục thử vài file ngẫu nhiên từ snapshot mới nhất…", force=True)
-    r = eng.verify(sample=int(params.get("sample") or 20))
+    r = eng.verify(sample=int(params.get("sample") or 20), progress_cb=rep)
     msg = (f"Khôi phục thử snapshot {r['snapshot'][:12]} ({str(r['snapshot_time'])[:16]}): "
            f"{vn_int(r['ok'])}/{vn_int(r['checked'])} file khớp SHA-256, {vn_bytes(r['bytes'])}, {vn_secs(r['seconds'])}")
     if r["result"] != "OK":
@@ -645,7 +703,7 @@ def handle_check(api, job):
     eng = _need_v2()
     full = bool(params.get("full"))
     rep(5, "Đang kiểm tra toàn vẹn kho " + ("(đầy đủ: giải mã từng mẩu)…" if full else "(nhanh: SHA-256 + cấu trúc)…"), force=True)
-    r = eng.check(full=full, progress=lambda n, t, m: rep(5 + int(90 * n / t) if t else 50, m))
+    r = eng.check(full=full, progress_cb=rep)
     msg = (f"Kiểm tra kho {'đầy đủ' if full else 'nhanh'}: {vn_int(r['packs'])} pack, {vn_int(r['chunks'])} mẩu, "
            f"{vn_int(r['snapshots'])} snapshot")
     if r["errors"]:
@@ -653,9 +711,21 @@ def handle_check(api, job):
     return msg + " - toàn vẹn"
 
 
+def handle_os_image(api, job):
+    from agent import os_image
+    rep, said = Reporter(api, job["id"]), []
+    try:
+        with job_locks.image(rep):
+            folder, size = os_image.create((job.get("params") or {}).get("target"), rep, said)
+    finally:
+        job["_result"] = ["\n".join(said)] if said else []
+    return f"Đã tạo ảnh hệ điều hành tại {folder}, {vn_bytes(size)}"
+
+
 HANDLERS = {"backup": handle_backup, "restore": handle_restore, "verify": handle_verify, "check": handle_check,
             "net_capture": handle_net_capture, "net_apply": handle_net_apply,
-            "router_test": handle_router_test, "router_backup": handle_router_backup, "router_restore": handle_router_restore}
+            "router_test": handle_router_test, "router_backup": handle_router_backup, "router_restore": handle_router_restore,
+            "os_image": handle_os_image}
 
 
 def _error_text(e):
@@ -765,6 +835,7 @@ def main_loop():
     global _api
     from agent.control import ControlChannel
     from agent.identity import EnrollError, Identity, scrub_enroll_code
+    from agent.net_recovery import NetRecovery
     try:
         identity = Identity()
     except EnrollError as e:
@@ -780,22 +851,26 @@ def main_loop():
     wait = max(0.0, config.AGENT_LONG_POLL)
     api.polling_jobs = wait > 0  # kenh dieu khien doi lan hoi viec dau de biet co can long-poll rieng khong
     ControlChannel(api).start()
+    if config.AUTO_NET_RECOVERY > 0 and config.IS_WINDOWS:
+        NetRecovery(api).start()
+    slots = JobSlots(lambda job: run_job(api.for_job(), job))
+    api.on_limit, api.others = slots.set_limit, lambda: len(slots.held()) > 1
     startup, backoff = True, config.AGENT_POLL_INTERVAL
     refused, warned = set(), None
     log.info("Kết nối server %s (%s)", config.SERVER_URL,
              f"chờ việc tối đa {wait:g} giây/lần" if wait else f"hỏi việc mỗi {config.AGENT_POLL_INTERVAL:g} giây")
     while True:
+        if slots.full():
+            api.busy.set()  # khong hoi viec nua nen kenh dieu khien tu giu long-poll
+            slots.wait_free()
+            api.busy.clear()
         try:
-            job = api.poll(startup=startup, wait=wait)
+            job = api.poll(startup=startup, wait=wait, held=slots.held())
             if startup:
                 log.info("Đã kết nối server - máy #%s", identity.agent_id)
             startup, backoff = False, config.AGENT_POLL_INTERVAL
             if job:
-                api.busy.set()  # kenh dieu khien tu giu long-poll trong luc chay viec
-                try:
-                    run_job(api, job)
-                finally:
-                    api.busy.clear()
+                slots.start(job)
                 continue
             if wait:
                 continue  # long-poll da cho roi nen hoi lai ngay

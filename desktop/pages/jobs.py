@@ -137,8 +137,8 @@ class JobsPage(Page):
             pairs.append(("Thành phần", ", ".join(map(fmt.comp_label, p["components"]))))
         if p.get("paths"):
             pairs.append(("Nguồn", "\n".join(p["paths"])))
-        if p.get("dest"):
-            pairs.append(("Nơi lưu", p["dest"]))
+        if p.get("dest") or p.get("target"):
+            pairs.append(("Nơi lưu", p.get("dest") or p["target"]))
         if p.get("target_dir"):
             pairs.append(("Khôi phục vào", p["target_dir"]))
         if j.get("backup_id"):

@@ -3,7 +3,7 @@ lieu."""
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from desktop import tasks
+from desktop import fmt, tasks
 from desktop.widgets import Dialog, PageHeader, button, scroll, set_busy, toast
 
 
@@ -193,6 +193,13 @@ class Page(QWidget):
             elif getattr(e, "status", None) != 401:
                 toast(str(e), "err")
         tasks.run(fn, ok, err, owner=self)
+
+    def job_dialog(self, dlg):
+        """Mo hop thoai giao viec cho may tram. Server nhan viec (dlg.job) thi bao va sang trang Tac vu."""
+        if dlg.exec() and dlg.job:
+            j = dlg.job
+            toast(f"Đã tạo tác vụ #{j['id']}: {fmt.job_title(j)} trên {fmt.job_machine(j)}")
+            self.show_job(j)
 
     def show_job(self, j):
         """Sang trang Tac vu xem viec vua giao. Server tra loi cham ma nguoi dung da tu sang trang khac thi de yen."""

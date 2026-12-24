@@ -4,6 +4,7 @@ that.
 
 Chi ghi file thieu hoac khac. Xoa file thua, khoi phuc ra thu muc khac va ap lai cau hinh he thong la tuy chon.
 """
+import contextlib
 import errno
 import json
 import logging
@@ -21,7 +22,7 @@ from shared.fileops import copy_file, make_writable, replacing, retry_locked, se
 from shared.snapshot import (ExcludeMatcher, compare_snapshots, create_snapshot, long_path, path_key, real_name,
                              strip_long)
 from shared.text import os_reason, vn_int, vn_mb, vn_num, vn_secs
-from agent import sql_registry, system_state
+from agent import job_locks, sql_registry, system_state
 from agent.remote_storage import RemoteStorageClient
 
 log = logging.getLogger("agent.restore")
@@ -140,8 +141,10 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
     work_dir = os.path.join(config.RESTORE_TEMP_DIR, f"restore_{datetime.now():%Y%m%d_%H%M%S_%f}")
     extract_dir = os.path.join(work_dir, "x")
     os.makedirs(extract_dir, exist_ok=True)
-    errors, notes = [], {}
+    errors, notes, locks = [], {}, contextlib.ExitStack()
     try:
+        if target_dir:
+            locks.enter_context(job_locks.writing([target_dir], progress_cb))
         # 1. Tai, giai ma, giai nen
         progress(2, f"Đang tải {backup_filename} ...")
         client = RemoteStorageClient(config.SERVER_URL, headers=user.get("_auth_headers"))
@@ -186,6 +189,8 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                 return json.load(f)
 
         metadata = load_meta("metadata.json", required=True)
+        if not target_dir:
+            locks.enter_context(job_locks.writing(metadata.get("paths") or [], progress_cb))
         components = metadata.get("components")
         backup_state = load_meta("system_state.json") or {}
         backup_snap = load_meta("snapshot.json") if components is None or "files" in components else None
@@ -244,7 +249,8 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                 if has_registry:
                     sys_diffs.append("Registry sẽ được nhập lại" if same_windows else OTHER_WINDOWS)
                 if backup_state:
-                    sys_diffs += system_state.differences(backup_state)
+                    with job_locks.system(progress_cb, 80):
+                        sys_diffs += system_state.differences(backup_state)
 
             if not dry_run:
                 left = notes["system_left"] = []
@@ -256,7 +262,8 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                         left.append(f"{name} không khôi phục được ({why})")
                 if has_registry:
                     progress(78, "Khôi phục Windows Registry")
-                    left += sql_registry.restore_registry(reg_dir) if same_windows else [OTHER_WINDOWS]
+                    with job_locks.system(progress_cb, 78):
+                        left += sql_registry.restore_registry(reg_dir) if same_windows else [OTHER_WINDOWS]
 
                 if backup_snap is not None and current_snap is not None:
                     if delete_extra:
@@ -294,7 +301,9 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                      (", đang áp dụng cấu hình hệ thống..." if backup_state and restore_system else ""))
             if backup_state and restore_system:
                 notes["system_applied"] = True
-                notes["system_left"] = notes.get("system_left", []) + (system_state.restore_system_state(backup_state) or [])
+                with job_locks.system(progress_cb, 99):
+                    left = system_state.restore_system_state(backup_state)
+                notes["system_left"] = notes.get("system_left", []) + (left or [])
 
         if errors:
             notes.update(errors=errors[:200], errors_count=len(errors))
@@ -302,4 +311,5 @@ def perform_restore(user, backup_filename, progress_cb=None, dry_run=False, dele
                 "system_diffs": sys_diffs, "components": components,
                 "backup_date": metadata.get("created_at"), **notes}
     finally:
+        locks.close()
         shutil.rmtree(long_path(work_dir), ignore_errors=True)

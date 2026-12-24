@@ -29,7 +29,7 @@ JOB_STATUS = {
 JOB_TYPE = {
     "backup": "Sao lưu", "restore": "Khôi phục", "verify": "Khôi phục thử", "check": "Kiểm tra kho",
     "net_capture": "Chụp profile mạng", "net_apply": "Áp profile mạng", "router_test": "Kiểm tra router",
-    "router_backup": "Sao lưu router", "router_restore": "Khôi phục router",
+    "router_backup": "Sao lưu router", "router_restore": "Khôi phục router", "os_image": "Sao lưu hệ điều hành",
 }
 # Vang la tre muc tieu (chua qua 2 lan) hoac lan gan nhat loi. Lan gan nhat loi thi ban cu co the moi 4 gio truoc, nen
 # khong ghi "Sắp quá hạn" duoc.
@@ -208,11 +208,12 @@ def _named(text, name):
 def job_title(j):
     t, p = j.get("type"), j.get("params") or {}
     if t == "restore":
+        cloud = " từ cloud" if p.get("from_cloud") else ""
         if p.get("include_count"):  # tai ve tung file / thu muc chon tu ban v2
-            return f"{'Chạy thử tải về' if p.get('dry_run') else 'Tải về'} {fmt_int(p['include_count'])} mục"
-        return "Chạy thử khôi phục" if p.get("dry_run") else "Khôi phục"
+            return f"{'Chạy thử tải về' if p.get('dry_run') else 'Tải về'} {fmt_int(p['include_count'])} mục{cloud}"
+        return ("Chạy thử khôi phục" if p.get("dry_run") else "Khôi phục") + cloud
     if t == "verify":
-        return "Khôi phục thử theo lịch" if p.get("schedule_id") else "Khôi phục thử"
+        return _named("Khôi phục thử theo lịch", p.get("schedule_name")) if p.get("schedule_id") else "Khôi phục thử"
     if t == "check":
         return "Kiểm tra kho (đầy đủ)" if p.get("full") else "Kiểm tra kho"
     if t == "net_capture":
@@ -225,7 +226,9 @@ def job_title(j):
         return f"Sao lưu router {p.get('router_name') or ''}".strip()
     if t == "router_restore":
         return f"Khôi phục router {p.get('router_name') or ''}".strip()
-    return "Sao lưu theo lịch" if p.get("schedule_id") else "Sao lưu"
+    if t == "os_image":
+        return JOB_TYPE[t]
+    return _named("Sao lưu theo lịch", p.get("schedule_name")) if p.get("schedule_id") else "Sao lưu"
 
 
 def job_machine(j):
@@ -249,3 +252,21 @@ def backup_machine(b, agents):
     noi deu goi ham nay de hop thoai Khoi phuc / Xem file khong ghi khac ten o bang."""
     name = next((a.get("name") for a in agents or () if a.get("id") == b.get("agent_id")), None)
     return name or b.get("host") or "?"
+
+
+def doing(a):
+    """Cac tac vu may `a` dang chay, moi tac vu mot dong. Server ban cu chi cho biet so cua mot tac vu."""
+    if a.get("running_jobs") is None:
+        return [f"Tác vụ #{a['current_job']}"] if a.get("current_job") else []
+    return [f"{JOB_TYPE.get(j['job_type'], j['job_type'])} #{j['id']} · {j.get('progress') or 0}%" for j in a["running_jobs"]]
+
+
+def backup_line(b, agents):
+    """Dong gioi thieu ban sao luu o dau hop thoai. Ban tren cloud ma server khong con ban ghi thi khong co so."""
+    num = f" #{b['id']}" if b.get("id") else ""
+    return f"Bản{num} · {fmt_date(b.get('created_at'))} · máy {backup_machine(b, agents)}"
+
+
+def backup_api(b):
+    """Dia chi API de xem va lay ban sao luu `b`. Ban chon o trang Cloud co `sid`, doc thang tren cloud."""
+    return f"/api/ui/cloud/backups/{b['sid']}" if b.get("sid") else f"/api/ui/backups/{b['id']}"
