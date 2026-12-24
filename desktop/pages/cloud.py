@@ -1,12 +1,17 @@
 """
 Ban sao cua kho tren cloud S3 / MinIO / B2 / Wasabi co Object Lock, chi danh cho quan tri: cau hinh, thu ket noi, tao
-bucket co khoa, day len theo lich, kiem tra, thu xoa (phai bi tu choi), dung lai kho tu cloud.
+bucket co khoa, day len theo lich, xem cac ban sao luu theo ngay gio, kiem tra, thu xoa (phai bi tu choi), dung lai kho
+tu cloud.
 """
-from PySide6.QtCore import QTime
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit, QSpinBox,
-                               QTimeEdit, QVBoxLayout, QWidget)
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTime
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
+                               QSpinBox, QTimeEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from desktop import fmt
+from desktop.browse import BrowseDialog
+from desktop.pages.backups import RestoreDialog
 from desktop.pages.base import Page
 from desktop.widgets import (Banner, Card, EmptyState, Pill, Table, ask_text, boxed, button, confirm, label, progress,
                              set_ready, toast)
@@ -17,6 +22,76 @@ LOCK_HELP = {
     "GOVERNANCE": "Chỉ tài khoản có quyền BypassGovernanceRetention mới xoá được trước hạn.",
     "NONE": "Không khoá - bản trên cloud có thể bị xoá nếu lộ khoá truy cập. Không khuyến nghị.",
 }
+
+
+class DayTree(QTreeWidget):
+    """Cac ban sao luu tren cloud xep theo thang, ngay, gio, moi nhat o tren."""
+    ROWS = 10  # cao toi da ngan nay dong roi cuon, de cua so nho nhat van thay du hai nut ben duoi
+
+    def __init__(self):
+        super().__init__()
+        self.setHeaderLabels(["Thời gian", "Máy", "Số file", "Dữ liệu gốc"])
+        self.setUniformRowHeights(True)
+        hd = self.header()
+        hd.setStretchLastSection(False)
+        hd.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hd.setSectionResizeMode(1, QHeaderView.Stretch)
+        for col in (2, 3):
+            hd.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+            self.headerItem().setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+        self.backups, self.closed, self.opened = {}, set(), set()  # closed, opened: nhanh nguoi dung tu dong, tu mo
+        self.itemExpanded.connect(lambda it: self._toggled(it, self.opened, self.closed))
+        self.itemCollapsed.connect(lambda it: self._toggled(it, self.closed, self.opened))
+
+    def _toggled(self, it, into, out):
+        into.add(it.data(0, Qt.UserRole))
+        out.discard(it.data(0, Qt.UserRole))
+        self._fit()
+
+    def _fit(self):
+        rows, it = 0, self.topLevelItem(0)
+        while it:
+            rows, it = rows + 1, self.itemBelow(it)
+        row = self.sizeHintForRow(0) if rows else 0
+        self.setFixedHeight(self.header().sizeHint().height() + max(row, 24) * min(max(rows, 1), self.ROWS) + 4)
+
+    def current(self):
+        """Ban sao luu dang chon, None neu dang chon thang, ngay hoac chua chon gi."""
+        it = self.currentItem()
+        return self.backups.get(it.data(0, Qt.UserRole)) if it and it.isSelected() else None
+
+    def fill(self, backups, names):
+        """names la {agent_id: ten dang dung}. Tai lai thi giu nhanh dang mo va ban dang chon."""
+        chosen, groups = self.current(), {}
+        self.backups = {b["sid"]: b for b in backups}
+        for b in backups:
+            d = fmt.parse_iso(b.get("created_at")) or datetime.fromtimestamp(0)
+            groups.setdefault(d.strftime("%m/%Y"), {}).setdefault(d.strftime("%d/%m/%Y"), []).append((d, b))
+        self.blockSignals(True)
+        self.clear()
+        newest = True
+        for month, days in groups.items():
+            top = self._branch(self, month, f"Tháng {month}", sum(map(len, days.values())), newest)
+            for day, found in days.items():
+                node = self._branch(top, day, f"{fmt.DAYS[found[0][0].weekday()]} {day}", len(found), newest)
+                newest = False
+                for d, b in found:
+                    it = QTreeWidgetItem(node, [d.strftime("%H:%M:%S"), names.get(b.get("agent_id")) or b.get("host")
+                                                or "Không rõ máy", fmt.fmt_int(b.get("files")),
+                                                fmt.fmt_bytes(b.get("source_bytes"))])
+                    it.setData(0, Qt.UserRole, b["sid"])
+                    for col in (2, 3):
+                        it.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+                    if chosen and chosen["sid"] == b["sid"]:
+                        self.setCurrentItem(it)
+        self.blockSignals(False)
+        self._fit()
+
+    def _branch(self, parent, key, text, n, newest):
+        it = QTreeWidgetItem(parent, [f"{text}  ({fmt.fmt_int(n)} bản)"])
+        it.setData(0, Qt.UserRole, key)
+        it.setExpanded(key in self.opened or (newest and key not in self.closed))  # chua ai dong thi mo san ngay moi nhat
+        return it
 
 
 class CloudPage(Page):
@@ -47,6 +122,26 @@ class CloudPage(Page):
         rl.addWidget(self.run_msg)
         self.run_box.hide()
         self.lay.addWidget(self.run_box)
+
+        self.versions = Card("Bản sao lưu trên cloud", subtitle="Mỗi lần sao lưu là một bản riêng theo ngày giờ. Bản mới không "
+                         "thay bản cũ, lấy một bản về thì các bản khác vẫn còn trên cloud.")
+        self.tree, self.agents = DayTree(), []
+        self.tree.itemSelectionChanged.connect(self._picked)
+        self.tree.itemActivated.connect(lambda _it, _col: self.take())
+        self.versions.add(self.tree)
+        self.versions_note = label("", "muted", wrap=True)
+        self.versions.add(self.versions_note)
+        row = QHBoxLayout()
+        self.b_take = button("Lấy bản này về…", "download", "primary", on_click=self.take)
+        self.b_files = button("Xem file và tải từng file…", "search", on_click=self.browse)
+        row.addWidget(self.b_take)
+        row.addWidget(self.b_files)
+        row.addStretch(1)
+        self.versions.lay.addLayout(row)
+        self.versions.hide()
+        self.lay.addWidget(self.versions)
+        self._picked()
+        self._listed = None  # danh sach dang hien la cua bucket nao, sau lan day nao
 
         cols = QHBoxLayout()
         cols.setSpacing(14)
@@ -160,7 +255,42 @@ class CloudPage(Page):
         set_ready(self.form_btns, False, "Chưa tải xong cấu hình từ server")
 
     def refresh(self):
+        if not getattr(self, "_ticking", False):  # mo trang hay bam Làm mới; tu lam moi thi khong hoi cloud moi 10 giay
+            self._listed = None
         self.load("state", lambda: self.api.get("/api/ui/cloud"), self._loaded)
+
+    def _load_versions(self):
+        def ok(res):
+            found, self.agents = res[0].get("backups") or [], res[1].get("agents") or []
+            self.tree.fill(found, {a["id"]: a["name"] for a in self.agents})
+            self._picked()
+            self.tree.setVisible(bool(found))
+            self.versions_note.setText("" if found else "Trên cloud chưa có bản sao lưu nào.")
+            self.versions_note.setVisible(not found)
+
+        def err(e):
+            self.versions_note.setText(f"{e}. Bấm Làm mới để đọc lại.")
+            self.versions_note.show()
+        if not self.tree.backups:
+            self.tree.hide()
+            self.versions_note.setText("Đang đọc danh sách từ cloud…")
+            self.versions_note.show()
+        self.load("versions", lambda: (self.api.get("/api/ui/cloud/backups", timeout=60), self.api.get("/api/ui/agents")), ok,
+                  err)
+
+    def _picked(self):
+        b = self.tree.current()
+        set_ready((self.b_take, self.b_files), bool(b), "Chọn một bản theo giờ trong danh sách")
+
+    def take(self):
+        b = self.tree.current()
+        if b:
+            self.job_dialog(RestoreDialog(self, self.api, b, self.agents))
+
+    def browse(self):
+        b = self.tree.current()
+        if b:
+            self.job_dialog(BrowseDialog(self, self.api, b, self.agents))
 
     def _loaded(self, d):
         self.state = d
@@ -197,6 +327,11 @@ class CloudPage(Page):
             self.banner.set("err", "Lần đẩy gần nhất bị lỗi", last.get("message") or "", "cloud")
         else:
             self.banner.set("info", "Đã cấu hình - chưa đẩy lần nào", "Bấm Đẩy lên cloud ngay để tạo bản đầu tiên.", "cloud")
+        self.versions.setVisible(bool(d.get("configured")))
+        shown = (s.get("endpoint"), s.get("bucket"), s.get("prefix"), (last or {}).get("finished_at"))
+        if d.get("configured") and self._listed != shown and self.isVisible():
+            self._listed = shown
+            self._load_versions()
         st = d.get("status") or {}
         running = bool(st.get("running"))
         self.run_box.setVisible(running)

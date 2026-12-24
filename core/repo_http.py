@@ -2,7 +2,7 @@
 Client HTTP cua API kho, cung giao dien voi LocalRepo.
 
 Co mTLS va gioi han toc do gui. Loi mang hoac 429/5xx thi thu lai, lan sau cho lau hon lan truoc. Loi TLS thi khong thu
-lai.
+lai. Dang lam do ma mat ket noi thi doi noi lai duoc roi lam tiep (offline_wait).
 """
 import logging
 import time
@@ -16,6 +16,8 @@ from shared.text import server_said, tls_reason
 
 log = logging.getLogger("core.http")
 RETRY_STATUS = {429, 500, 502, 503, 504}
+OFFLINE_STATUS = {502, 503, 504}  # proxy hay server dung truoc van song nhung khong goi duoc kho
+OFFLINE_RETRY = 10  # giay; nghi toi da giua hai lan thu khi dang doi noi lai, day cam lai la chay tiep som
 PIECE = 64 * 1024
 
 
@@ -39,12 +41,18 @@ class _LimitedBody:
 
 class HttpRepo(Backend):
     def __init__(self, base_url, cert=None, key=None, ca=None, timeout=(10, 120), retries=6,
-                 backoff=1.0, limiter=None, sleep=time.sleep, headers=None, verify=None):
+                 backoff=1.0, limiter=None, sleep=time.sleep, headers=None, verify=None,
+                 offline_wait=0, on_offline=None):
         """headers: them header xac thuc, vd X-Agent-Id va X-Agent-Key khi di qua proxy kho cua server.
-        verify: False hoac duong dan file CA cho HTTPS tu ky. ca= van dung cho mTLS."""
+        verify: False hoac duong dan file CA cho HTTPS tu ky. ca= van dung cho mTLS.
+        offline_wait: da goi duoc kho roi moi mat ket noi thi doi toi ngan nay giay. Chua goi duoc lan nao thi co the la
+        khai sai dia chi, van bao loi sau `retries` lan nhu thuong.
+        on_offline(so giay da doi): goi truoc moi lan thu lai trong luc doi, nem loi thi thoi doi."""
         self.base = base_url.rstrip("/")
         self.timeout, self.retries, self.backoff = timeout, retries, backoff
         self.limiter, self.sleep = limiter, sleep
+        self.offline_wait, self.on_offline = offline_wait, on_offline
+        self.reached, self.lost_at = False, None  # da goi duoc kho chua; mat ket noi tu luc nao
         self.s = requests.Session()
         self.s.headers["User-Agent"] = f"backup-system-v2/{FORMAT_VERSION}"
         if headers:
@@ -61,11 +69,15 @@ class HttpRepo(Backend):
         return self.base
 
     # --- goi va thu lai
-    def _error(self, r):
+    @staticmethod
+    def _code(r):
         try:
-            code = r.json().get("error", "")
+            return r.json().get("error", "")
         except (ValueError, AttributeError):  # khong phai JSON, hoac JSON khong phai object (proxy tra loi thay)
-            code = ""
+            return ""
+
+    def _error(self, r):
+        code = self._code(r)
         text = f"{r.request.method} {r.url} -> {r.status_code} {code}: {server_said(r)}"
         if r.status_code == 404:
             return NotFound(text)
@@ -75,10 +87,25 @@ class HttpRepo(Backend):
             return RepoError(f"Bị từ chối ({text}) - kiểm tra chứng chỉ client / quyền truy cập")
         return RepoError(text)
 
+    def _wait_for_link(self, last):
+        """Mat ket noi giua chung. Tra ve so giay nghi truoc khi thu lai. Doi het gio thi nem loi, loi goi sau cung nem ngay
+        chu khong doi lai tu dau."""
+        now = time.monotonic()
+        if self.lost_at is None:
+            self.lost_at = now
+            log.warning("Mất kết nối với kho (%s), đợi nối lại tối đa %d phút", last, self.offline_wait // 60)
+        waited = now - self.lost_at
+        if waited >= self.offline_wait:
+            raise RepoError(f"Mất kết nối với kho quá {self.offline_wait / 60:g} phút ({last}). "
+                            "Chạy lại thì chỉ làm phần còn thiếu")
+        if self.on_offline:
+            self.on_offline(waited)
+        return min(self.backoff * (1 + waited / 4), OFFLINE_RETRY)
+
     def _req(self, method, path, ok=(200,), body=None, json_body=None, headers=None):
-        url = self.base + path
-        last = None
-        for attempt in range(self.retries + 1):
+        url, attempt = self.base + path, 0
+        while True:
+            offline = True
             try:
                 data = body() if callable(body) else body
                 r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
@@ -88,16 +115,25 @@ class HttpRepo(Backend):
                     requests.exceptions.ContentDecodingError) as e:  # ke ca khi dut luc dang nhan do
                 last = f"mất kết nối: {e.__class__.__name__}"
             else:
+                last = f"HTTP {r.status_code}"
+                offline = r.status_code in OFFLINE_STATUS and self._code(r) != "no_kho"
+                if not offline:
+                    if self.lost_at is not None:
+                        log.info("Đã nối lại với kho sau %.0f giây", time.monotonic() - self.lost_at)
+                    self.reached, self.lost_at = True, None
                 if r.status_code in ok:
                     return r
                 if r.status_code not in RETRY_STATUS:
                     raise self._error(r)
-                last = f"HTTP {r.status_code}"
+            if offline and self.reached and self.offline_wait:
+                self.sleep(self._wait_for_link(last))
+                continue
             if attempt == self.retries:
                 raise RepoError(f"{method} {path}: thất bại sau {self.retries + 1} lần thử ({last})")
             delay = min(self.backoff * (2 ** attempt), 60)
+            attempt += 1
             log.warning("%s %s lỗi (%s) - thử lại sau %.1f s (lần %d/%d)", method, path, last, delay,
-                        attempt + 1, self.retries)
+                        attempt, self.retries)
             self.sleep(delay)
 
     def _field(self, r, key, kind=list):

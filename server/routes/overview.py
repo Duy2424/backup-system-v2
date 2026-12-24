@@ -23,6 +23,7 @@ def ui_overview():
     st = database.backup_stats(uid)
     active = database.active_job(uid)
     agents = database.list_agents(uid)  # doc mot lan, dung chung cho ca trang
+    running = database.running_jobs(uid)
     names = _agent_names(uid, agents)
     scheds = [s for s in scheduler.list_schedules(uid) if s["enabled"] and s.get("next_run")]
     nxt = min(scheds, key=lambda s: s["next_run"]) if scheds else None
@@ -36,7 +37,7 @@ def ui_overview():
                   "last_backup": backup_out(st["last_backup"]) if st["last_backup"] else None},
         "active_job": job_out(active, names) if active else None,
         "active_jobs": [job_out(j, names) for j in database.list_active_jobs(uid)],
-        "agents": [agent_out(a, hub) for a in agents],
+        "agents": [agent_out(a, hub, running.get(a["id"])) for a in agents],
         "jobs": [job_out(j, names) for j in database.list_jobs(uid, 8)],
         "backups": [backup_out(b) for b in database.list_backups(uid, 5)],
         "next_schedule": schedule_out(nxt, names) if nxt else None,

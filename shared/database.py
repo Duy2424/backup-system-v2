@@ -12,7 +12,9 @@ from datetime import datetime, timedelta
 
 from shared import config
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
+DEFAULT_MAX_JOBS = 3  # so viec mot may chay cung luc, 1 la don luong
+MAX_JOBS_LIMIT = 8
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -246,6 +248,7 @@ def init_db(admin_password=None):
             disabled INTEGER DEFAULT 0,
             enrolled_at TIMESTAMP,
             info TEXT,
+            max_jobs INTEGER,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_jobs_user_status ON jobs(user_id, status);
@@ -395,6 +398,9 @@ def init_db(admin_password=None):
         # --- v9: dem ban sao luu chi can doc chi muc. Vai chuc nghin ban ma mo tung dong thi mat gan nua giay
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_totals ON backups(user_id, status, size)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_backups_machine ON backups(user_id, agent_id, host)")
+        # --- v10: so viec mot may chay cung luc, 1 la don luong. De trong thi theo DEFAULT_MAX_JOBS
+        if "max_jobs" not in _columns(conn, "agents"):
+            conn.execute("ALTER TABLE agents ADD COLUMN max_jobs INTEGER")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
         created_pw = None
@@ -585,6 +591,15 @@ def latest_backups(user_id):
     return by_agent, by_host
 
 
+def v2_backups(sid="%"):
+    """{ma snapshot: ban ghi} cua moi ban sao luu kho v2 da xong, ca moi tai khoan vi kho dung chung. sid: chi lay mot
+    ban."""
+    with get_db() as conn:
+        rows = conn.execute("SELECT * FROM backups WHERE status='completed' AND filename LIKE ? ORDER BY id DESC",
+                            (f"v2-{sid}",))
+        return {r["filename"][3:]: dict(r) for r in rows}
+
+
 def count_backups(user_id, status=None, agent=None):
     where, args = _backup_filter(user_id, status, agent)
     with get_db() as conn:
@@ -690,11 +705,13 @@ def claim_next_job(user_id, agent_id=None):
         return job
 
 
-def requeue_lost_jobs(user_id, agent_id):
-    """May hoi viec tiep tuc la dang ranh. Job da giao cho no ma no chua tung bao gi (message con NULL, xem
-    agent_api._agent_job) thi cau tra loi da mat tren duong: cho giao lai, rieng job da bi yeu cau huy thi huy luon. Tra
-    ve id cac job do."""
+def requeue_lost_jobs(user_id, agent_id, held=()):
+    """Job da giao cho may ma no chua tung bao gi (message con NULL, xem agent_api._agent_job) va cung khong nam trong
+    `held`, danh sach viec may noi dang giu: cau tra loi da mat tren duong. Cho giao lai, rieng job da bi yeu cau huy
+    thi huy luon. Tra ve id cac job do."""
     lost = "user_id=? AND status='running' AND claimed_by=? AND message IS NULL"
+    if held:
+        lost += f" AND id NOT IN ({','.join(str(int(i)) for i in held)})"
     with get_db() as conn:
         ids = [r["id"] for r in conn.execute(f"SELECT id FROM jobs WHERE {lost}", (user_id, agent_id))]
         if ids:
@@ -748,15 +765,17 @@ def get_job(job_id):
         return _one(conn, "SELECT * FROM jobs WHERE id=?", (job_id,))
 
 
-def list_jobs(user_id, limit=20, agent_id=None):
+def list_jobs(user_id, limit=20, agent_id=None, job_type=None):
     """agent_id: chi lay job giao cho hoac da chay tren may nay."""
+    sql, args = "SELECT * FROM jobs WHERE user_id=?", [user_id]
+    if agent_id is not None:
+        sql += " AND (agent_id=? OR claimed_by=?)"
+        args += [agent_id, agent_id]
+    if job_type:
+        sql += " AND job_type=?"
+        args.append(job_type)
     with get_db() as conn:
-        if agent_id is not None:
-            return [dict(r) for r in conn.execute(
-                "SELECT * FROM jobs WHERE user_id=? AND (agent_id=? OR claimed_by=?) ORDER BY id DESC LIMIT ?",
-                (user_id, agent_id, agent_id, limit))]
-        return [dict(r) for r in conn.execute(
-            "SELECT * FROM jobs WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+        return [dict(r) for r in conn.execute(sql + " ORDER BY id DESC LIMIT ?", [*args, limit])]
 
 
 def last_backup_outcomes(user_id, window=1000):
@@ -786,6 +805,15 @@ def list_active_jobs(user_id):
     with get_db() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM jobs WHERE user_id=? AND status IN ('pending','running') ORDER BY id", (user_id,))]
+
+
+def running_jobs(user_id):
+    """{id may: cac job no dang chay, cu truoc}."""
+    out = {}
+    for j in list_active_jobs(user_id):
+        if j["status"] == "running" and j.get("claimed_by"):
+            out.setdefault(j["claimed_by"], []).append(j)
+    return out
 
 
 def fail_running_jobs(agent_id, message):
@@ -994,12 +1022,17 @@ def authenticate_agent(agent_uid, key):
 
 def get_agent(agent_id):
     with get_db() as conn:
-        return _one(conn, "SELECT * FROM agents WHERE id=?", (agent_id,))
+        return _with_slots(_one(conn, "SELECT * FROM agents WHERE id=?", (agent_id,)))
 
 
 def get_agent_by_uid(agent_uid):
     with get_db() as conn:
-        return _one(conn, "SELECT * FROM agents WHERE agent_uid=?", (agent_uid,))
+        return _with_slots(_one(conn, "SELECT * FROM agents WHERE agent_uid=?", (agent_uid,)))
+
+
+def _with_slots(a):
+    """May chua chon thi chay theo so viec mac dinh."""
+    return a and dict(a, max_jobs=a.get("max_jobs") or DEFAULT_MAX_JOBS)
 
 
 def touch_agent_row(agent_id, ip=None, version=None, platform=None, info=None, current_job=..., seen_only=False):
@@ -1017,7 +1050,7 @@ def touch_agent_row(agent_id, ip=None, version=None, platform=None, info=None, c
         conn.execute(f"UPDATE agents SET {', '.join(sets)} WHERE id=?", (*args, agent_id))
 
 
-def update_agent(agent_id, display_name=..., disabled=None):
+def update_agent(agent_id, display_name=..., disabled=None, max_jobs=None):
     sets, args = [], []
     if display_name is not ...:
         sets.append("display_name=?")
@@ -1025,6 +1058,9 @@ def update_agent(agent_id, display_name=..., disabled=None):
     if disabled is not None:
         sets.append("disabled=?")
         args.append(1 if disabled else 0)
+    if max_jobs is not None:
+        sets.append("max_jobs=?")
+        args.append(max_jobs)
     if sets:
         with get_db() as conn:
             conn.execute(f"UPDATE agents SET {', '.join(sets)} WHERE id=?", (*args, agent_id))
@@ -1048,7 +1084,7 @@ def delete_agent(agent_id):
 
 def list_agents(user_id):
     with get_db() as conn:
-        return [dict(r) for r in conn.execute(
+        return [_with_slots(dict(r)) for r in conn.execute(
             "SELECT * FROM agents WHERE user_id=? ORDER BY last_seen DESC", (user_id,))]
 
 

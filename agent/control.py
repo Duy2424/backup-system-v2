@@ -2,9 +2,9 @@
 Kenh dieu khien cua agent: tra loi yeu cau cua app quan tri nhu duyet thu muc, xem thong tin may, xem danh sach file
 trong ban sao luu kho v2. Ket noi do agent mo ra nen may tram khong phai mo cong nao.
 
-Server moi tra "rpc": true. Khi do luc ranh, long-poll nhan viec mang luon yeu cau dieu khien, moi may chi giu mot ket
-noi cho nen server phuc vu duoc gap doi so may. Luc dang chay viec, kenh nay tu giu long-poll GET /api/agent/rpc, nho
-vay dang sao luu van duyet thu muc duoc. Voi server cu thi kenh nay luon giu long-poll rieng.
+Server moi tra "rpc": true. Khi do long-poll nhan viec mang luon yeu cau dieu khien, moi may chi giu mot ket noi cho nen
+server phuc vu duoc gap doi so may. Luc may het cho nhan viec, kenh nay tu giu long-poll GET /api/agent/rpc, nho vay dang
+sao luu van duyet thu muc duoc. Voi server cu thi kenh nay luon giu long-poll rieng.
 """
 import ctypes
 import logging
@@ -23,7 +23,7 @@ from shared import config
 from shared.text import os_name
 
 log = logging.getLogger("agent.control")
-PRESSURE_POLL = 5.0  # giay (cong ngau nhien 0-1), nhip hoi khi server dong va may dang chay viec
+PRESSURE_POLL = 5.0  # giay (cong ngau nhien 0-1), nhip hoi khi server dong va may het cho nhan viec
 
 
 def _memory():
@@ -79,7 +79,8 @@ def sysinfo():
             continue
     return {"hostname": platform.node(), "os": os_name(), "machine": platform.machine(),
             "cpu_count": os.cpu_count(), "memory": _memory(), "uptime_seconds": _uptime(), "ips": _ips(),
-            "disks": disks, "agent_version": config.VERSION, "python": sys.version.split()[0],
+            "disks": disks, "system_drive": os.environ.get("SystemDrive"), "agent_version": config.VERSION,
+            "python": sys.version.split()[0],
             "engine": config.ENGINE, "elevated": is_elevated(), "server_url": config.SERVER_URL,
             "v2_repo": ("server" if config.ENGINE == "v2" and (config.V2_REPO in ("", "server")) else config.V2_REPO) or None,
             "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
@@ -158,7 +159,7 @@ class ControlChannel(threading.Thread):
             log.debug("Gửi kết quả %s lỗi: %s", call.get("method"), e)
 
     def _idle_covered(self):
-        """Luc ranh, server moi cho long-poll nhan viec mang luon yeu cau dieu khien nen khong can giu them ket noi."""
+        """Con cho nhan viec thi long-poll nhan viec mang luon yeu cau dieu khien nen khong can giu them ket noi."""
         busy = getattr(self.api, "busy", None)
         return bool(getattr(self.api, "rpc_in_poll", False)) and busy is not None and not busy.is_set()
 
@@ -182,6 +183,7 @@ class ControlChannel(threading.Thread):
                 pressured = bool(getattr(self.api, "pressure", False))
                 r = s.get(f"{self.api.url}/api/agent/rpc", params={"wait": 0 if pressured else self.wait},
                           timeout=self.wait + 15, headers={"Connection": "close"} if pressured else None)
+                self.api.last_ok = time.monotonic()
                 if r.status_code in (401, 403, 404):
                     # Chua dang ky xong, may bi khoa hoac server ban cu: doi, vong nhan viec se bao loi ro hon
                     self._halt.wait(15)

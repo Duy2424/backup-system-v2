@@ -92,10 +92,10 @@ def delete_schedule(sched_id):
 
 
 def job_params(s):
+    by = {"schedule_id": s["id"], "schedule_name": s["name"]}
     if (s.get("job_type") or "backup") == "verify":
-        return {"sample": 20, "schedule_id": s["id"]}
-    p = {"paths": database.load_json(s.get("backup_paths")), "components": database.load_json(s.get("components")),
-         "schedule_id": s["id"]}
+        return {"sample": 20, **by}
+    p = {"paths": database.load_json(s.get("backup_paths")), "components": database.load_json(s.get("components")), **by}
     opts = database.load_json(s.get("options")) or {}  # kieu chep file: noi luu va che do
     if opts.get("dest"):
         p.update(dest=opts["dest"], copy_mode=opts.get("copy_mode") or "replace")

@@ -3,9 +3,11 @@ import contextlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import stat
+import threading
 import time
 import zlib
 from datetime import datetime
@@ -16,6 +18,7 @@ log = logging.getLogger("shared.fileops")
 COPY_BUF = 1024 * 1024
 TMP_HEAD = 60  # so ky tu dau cua ten that duoc giu trong ten tam
 _ATTR_MASK = 0x1 | 0x2 | 0x4 | 0x20 | 0x2000  # READONLY HIDDEN SYSTEM ARCHIVE NOT_CONTENT_INDEXED
+_IMAGE_TARGET = re.compile(r'[A-Z]:|\\\\[^\\:*?"<>|\x00-\x1f]+(\\[^\\:*?"<>|\x00-\x1f]+)+')
 
 
 def temp_name(target, kind=None):
@@ -124,6 +127,15 @@ def under_any(path, tops):
     return True
 
 
+def image_target(text):
+    """Noi luu anh he dieu hanh, dua ve mot cach viet: "E:" hoac \\\\may\\thu muc. Sai thi nem ValueError."""
+    t = text.strip().replace("/", "\\").rstrip("\\") if isinstance(text, str) else ""
+    t = t.upper() if len(t) == 2 else t
+    if not _IMAGE_TARGET.fullmatch(t):
+        raise ValueError("Nơi lưu phải là một ổ đĩa (vd E:) hoặc thư mục chia sẻ (vd \\\\nas\\saoluu)")
+    return t
+
+
 def iso_time(ns):
     """Doi ngay sua (st_mtime_ns) sang ISO theo gio dia phuong. None neu khong co hoac khong doi duoc: Windows bao loi
     voi ngay truoc 02/01/1970 (kho chep bang cong cu lam mat ngay gio) va sau nam 3000."""
@@ -152,12 +164,16 @@ def read_json(path):
         return None
 
 
+_json_lock = threading.Lock()  # hai luong cung ghi mot file thi cung dung mot ten tam
+
+
 def write_json(path, value, indent=None):
     """Ghi file tam va fsync roi moi thay file cu, de mat dien giua chung khong de lai file rong."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(value, f, indent=indent)
-        f.flush()
-        os.fsync(f.fileno())
-    retry_locked(os.replace, tmp, path)
+    with _json_lock:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(value, f, indent=indent)
+            f.flush()
+            os.fsync(f.fileno())
+        retry_locked(os.replace, tmp, path)

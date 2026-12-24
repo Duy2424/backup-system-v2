@@ -36,15 +36,17 @@ class RestoreDialog(FormDialog):
         super().__init__(parent)
         self.api, self.b, self.agents = api, b, agents
         self.job = None
-        self.setWindowTitle(f"Khôi phục bản sao lưu #{b['id']}")
+        cloud = bool(b.get("sid"))  # ban chon o trang Cloud
+        self.setWindowTitle("Lấy bản sao lưu từ cloud về" if cloud else f"Khôi phục bản sao lưu #{b['id']}")
         fit_to_screen(self, 640, 560)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
-        v.addWidget(label("Khôi phục", "h1"))
-        v.addWidget(label(f"Bản #{b['id']} · {fmt.fmt_date(b.get('created_at'))} · máy {fmt.backup_machine(b, agents)} · "
-                          f"{fmt.KIND.get(b.get('kind'), b.get('kind'))} · {fmt.comp_summary(b.get('components'), 5)}",
-                          "muted", wrap=True))
+        v.addWidget(label("Lấy bản này về từ cloud" if cloud else "Khôi phục", "h1"))
+        v.addWidget(label(f"{fmt.backup_line(b, agents)} · {fmt.KIND.get(b.get('kind'), b.get('kind'))} · "
+                          f"{fmt.comp_summary(b.get('components'), 5)}", "muted", wrap=True))
+        if cloud:
+            v.addWidget(label("Chỉ tải phần dữ liệu của bản này. Các bản khác vẫn còn nguyên trên cloud.", "muted", wrap=True))
         v.addWidget(hline())
 
         v.addWidget(label("Khôi phục trên máy", "h3"))
@@ -67,10 +69,10 @@ class RestoreDialog(FormDialog):
         g = QButtonGroup(self)
         g.addButton(self.in_place)
         g.addButton(self.other)
-        comps = b.get("components") or []
-        self.has_sys = any(c != "files" for c in comps)
+        comps = b.get("components") or []  # trong: ban tren cloud ma server khong con ban ghi, chua biet co cau hinh khong
+        self.has_sys = not comps or any(c != "files" for c in comps)
         # Ban chi co cau hinh: ghi ra thu muc khac thi khong ap duoc gi
-        (self.in_place if self.has_sys and "files" not in comps else self.other).setChecked(True)
+        (self.in_place if comps and "files" not in comps else self.other).setChecked(True)
         v.addWidget(self.other)
         tr = QHBoxLayout()
         tr.setContentsMargins(24, 0, 0, 0)
@@ -86,7 +88,7 @@ class RestoreDialog(FormDialog):
         self.delete_extra = QCheckBox("Xoá file thừa (có trên máy nhưng không có trong bản sao lưu)")
         self.system_parts = _system_parts(b)
         self.restore_system = QCheckBox(", ".join(tick for tick, _ in self.system_parts))
-        self.restore_system.setChecked(self.has_sys)
+        self.restore_system.setChecked(self.has_sys and bool(comps))
         opt.addWidget(self.delete_extra)
         opt.addWidget(self.restore_system)
         v.addLayout(opt)
@@ -153,7 +155,7 @@ class RestoreDialog(FormDialog):
                 "delete_extra": inp and self.delete_extra.isChecked(),
                 "restore_system": inp and self.restore_system.isChecked()}
         self.submit(self.dry if dry else self.ok,
-                    lambda: self.api.post(f"/api/ui/backups/{self.b['id']}/restore", body), "job", "Đang gửi…")
+                    lambda: self.api.post(fmt.backup_api(self.b) + "/restore", body), "job", "Đang gửi…")
 
 
 class BackupsPage(Page):
@@ -358,16 +360,10 @@ class BackupsPage(Page):
         b = self._current()
         if not b or b.get("status") != "completed":
             return
-        self._done(RestoreDialog(self, self.api, b, self.agents, dry))
+        self.job_dialog(RestoreDialog(self, self.api, b, self.agents, dry))
 
     def browse(self):
         b = self._current()
         if not b or b.get("status") != "completed" or b.get("kind") != "v2":
             return
-        self._done(BrowseDialog(self, self.api, b, self.agents))
-
-    def _done(self, dlg):
-        if dlg.exec() and dlg.job:
-            j = dlg.job
-            toast(f"Đã tạo tác vụ #{j['id']}: {fmt.job_title(j)} trên {fmt.job_machine(j)}")
-            self.show_job(j)
+        self.job_dialog(BrowseDialog(self, self.api, b, self.agents))

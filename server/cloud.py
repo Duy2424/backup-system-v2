@@ -175,7 +175,7 @@ def save_settings(data, secret):
     return state()
 
 
-def _client(s, secret, timeout=120):
+def _client(s, secret, timeout=120, attempts=6):
     try:
         import boto3
         from botocore.config import Config
@@ -184,7 +184,7 @@ def _client(s, secret, timeout=120):
     if not configured(s):
         raise CloudError("Chưa cấu hình cloud: cần bucket, access key, secret key", 409, "not_configured")
     cfg = Config(region_name=s["region"] or "us-east-1", signature_version="s3v4",
-                 retries={"max_attempts": 6, "mode": "standard"}, connect_timeout=10, read_timeout=timeout,
+                 retries={"max_attempts": attempts, "mode": "standard"}, connect_timeout=10, read_timeout=timeout,
                  s3={"addressing_style": "path" if s.get("path_style") else "auto"},
                  max_pool_connections=max(10, int(s.get("workers") or 4) * 2))
     return boto3.client("s3", endpoint_url=s["endpoint"] or None, aws_access_key_id=s["access_key"],
@@ -331,14 +331,14 @@ def _inventory(src):
     return items
 
 
-def _remote_index(cli, s):
-    out = {}
-    kw = {"Bucket": s["bucket"], "Prefix": (s["prefix"] + "/") if s["prefix"] else ""}
+def _remote_index(cli, s, sub=""):
+    """{rel_path: {"size", "pushed"}} cua moi file tren cloud, hoac rieng thu muc `sub`."""
+    out, root = {}, _k(s, "")
+    kw = {"Bucket": s["bucket"], "Prefix": root + sub}
     while True:
         r = cli.list_objects_v2(**kw)
         for o in r.get("Contents") or []:
-            rel = o["Key"][len(kw["Prefix"]):]
-            out[rel] = {"size": o["Size"], "pushed": o["LastModified"]}
+            out[o["Key"][len(root):]] = {"size": o["Size"], "pushed": o["LastModified"]}
         if not r.get("IsTruncated"):
             return out
         kw["ContinuationToken"] = r["NextContinuationToken"]
@@ -353,9 +353,14 @@ def _put(cli, s, rel, data):
     if not _intact(rel, data):
         raise CloudError(f"{rel}: file trong kho đã hỏng (nội dung khác SHA-256) - không đẩy lên cloud, hãy chạy "
                          "Kiểm tra kho")
+    return _upload(cli, s, rel, data)
+
+
+def _upload(cli, s, rel, data, content_type="application/octet-stream"):
+    """Day mot file kem khoa, roi hoi lai cloud de so kich thuoc va MD5."""
     md5 = hashlib.md5(data)  # noqa: S324 - PUT co Object Lock bat buoc Content-MD5, khong dung cho bao mat
     kw = {"Bucket": s["bucket"], "Key": _k(s, rel), "Body": data, "ContentMD5": base64.b64encode(md5.digest()).decode(),
-          "ContentType": "application/octet-stream"}
+          "ContentType": content_type}
     if s["lock_mode"] != "NONE":
         kw["ObjectLockMode"] = s["lock_mode"]
         kw["ObjectLockRetainUntilDate"] = datetime.now(timezone.utc) + timedelta(days=int(s["retention_days"]))
@@ -464,9 +469,10 @@ def _start(op, by, fn, *args):
 # --- day len
 def sync(secret, by="lịch"):
     """Day cac file kho moi len cloud, chay dong bo. Tra ve ket qua."""
+    from server import cloud_days
     t0 = time.monotonic()
     s = load_settings()
-    errors, uploaded, nbytes, skipped = [], 0, 0, 0
+    errors, uploaded, nbytes, skipped, undated = [], 0, 0, 0, ""
     try:
         cli = _client(s, secret)
         src = _source()
@@ -504,16 +510,24 @@ def sync(secret, by="lịch"):
                         _run["done"] = uploaded + len(errors)
                         _run["bytes"] = nbytes
                         _run["message"] = f"Đã đẩy {vn_int(uploaded)}/{vn_int(len(todo))} file, {vn_bytes(nbytes)}"
+        sids = {rel.partition("/")[2] for rel, _ in items if rel.startswith("snapshots/")}
+        if not errors:  # con loi thi snapshot chua len
+            try:
+                cloud_days.push(cli, s, [sn for sn in src.list_snapshots() if sn["id"] in sids], remote)
+            except Exception as e:  # noqa: BLE001 - du lieu da len du, thieu file ngay gio thi lan sau ghi bu
+                undated = _err_text(e)
         renewed, unlocked = 0, []
         if s["lock_mode"] != "NONE":
-            renewed, unlocked = _renew_locks(cli, s, [rel for rel, _ in items if rel in remote])
+            renewed, unlocked = _renew_locks(cli, s, [rel for rel, _ in items if rel in remote]
+                                             + cloud_days.of_snapshots(remote, sids))
     except CloudError as e:
         return _finish("sync", t0, by, "error", f"Đẩy kho lên cloud LỖI: {e}", {"errors_count": 1})
     except Exception as e:  # noqa: BLE001
         log.exception("sync cloud")
         return _finish("sync", t0, by, "error", f"Đẩy kho lên cloud LỖI: {_err_text(e)}", {"errors_count": 1})
     extra = {"uploaded": uploaded, "bytes": nbytes, "skipped": skipped, "renewed": renewed,
-             "errors_count": len(errors) + len(unlocked), "errors": (errors + unlocked)[:20], "bucket": s["bucket"],
+             "errors_count": len(errors) + len(unlocked) + bool(undated),
+             "errors": (errors + unlocked + [undated] * bool(undated))[:20], "bucket": s["bucket"],
              "prefix": s["prefix"], "lock_mode": s["lock_mode"], "retention_days": s["retention_days"]}
     lock = f"khoá {s['lock_mode']} {s['retention_days']} ngày" if s["lock_mode"] != "NONE" else "KHÔNG khoá"
     if errors:
@@ -524,6 +538,10 @@ def sync(secret, by="lịch"):
         msg = (f"Đẩy kho lên cloud: đủ {vn_int(uploaded)} file mới nhưng không gia hạn khoá được cho {vn_int(len(unlocked))} "
                f"file cũ, để hết hạn là xoá được. Lỗi đầu: {unlocked[0][:200]}")
         return _finish("sync", t0, by, "error", msg, extra, notify_title="Đẩy kho lên cloud: khoá sắp hết hạn")
+    if undated:
+        msg = (f"Đẩy kho lên cloud: đủ {vn_int(uploaded)} file mới nhưng chưa ghi được ngày giờ của bản sao lưu mới, "
+               f"lần đẩy sau sẽ ghi bù. Lỗi: {undated[:200]}")
+        return _finish("sync", t0, by, "error", msg, extra, notify_title="Đẩy kho lên cloud: thiếu ngày giờ")
     msg = (f"Đẩy kho lên cloud: {vn_int(uploaded)} file mới ({vn_bytes(nbytes)}), {vn_int(skipped)} đã có"
            + (f", gia hạn khoá {vn_int(renewed)} file" if renewed else "")
            + f"; {s['bucket']}/{s['prefix']}, {lock}, {vn_secs(time.monotonic() - t0)}")
@@ -542,7 +560,7 @@ def verify(secret, by="?"):
         cli = _client(s, secret)
         src = _source()
         items = _inventory(src)
-        remote = _remote_index(cli, s)
+        remote = {rel: r for rel, r in _remote_index(cli, s).items() if KHO_REL.fullmatch(rel)}
         _set(total=len(items), message="Đang so sánh kho với cloud…")
         missing, bad = [], []
         for i, (rel, _fetch) in enumerate(items, 1):

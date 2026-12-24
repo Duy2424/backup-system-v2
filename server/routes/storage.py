@@ -1,22 +1,23 @@
 """Kho file .bkup, chi them, khong xoa: agent gui len, tai ve, liet ke file cua tai khoan. Kem proxy kho v2 cho agent o
-may khac."""
+may khac, va ban sao cua kho tren cloud de lay thang mot ban sao luu ve."""
 import hashlib
 import logging
 import os
 import re
 import secrets
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
 import requests
-from flask import Blueprint, Response, g, jsonify, request, send_file, stream_with_context
+from flask import Blueprint, Response, current_app, g, jsonify, request, send_file, stream_with_context
 
-from core.packer import MAX_PACK_SIZE
+from core.packer import MAX_PACK_SIZE, all_hex_ids
 from core.repo_local import MAX_SNAPSHOT
 from shared import config, database
 from shared.fileops import iso_time
-from server import monitor
-from server.routes.common import FILENAME_RE, ApiError, _touch_agent, agent_auth, rt, user_dir
+from server import cloud, cloud_kho, monitor
+from server.routes.common import FILENAME_RE, ApiError, _json_obj, _touch_agent, agent_auth, rt, user_dir
 
 STREAM_BUF = 1024 * 1024
 
@@ -149,3 +150,62 @@ def api_kho_proxy(sub):
     if request.method == "PUT" and r.status_code in (200, 201):
         monitor.invalidate_kho()
     return Response(stream_with_context(gen()), status=r.status_code, headers=keep)
+
+
+# --- ban sao cua kho tren cloud, chi doc
+
+CLOUD_PATHS = re.compile(r"^(config|keys(/[0-9a-f]{64})?|snapshots/[0-9a-f]{64}|packs/([0-9a-f]{2})[0-9a-f]{62})$")
+
+
+def _from_cloud(fn, *a):
+    """Goi cloud ho agent. Ma loi chon theo cach agent xu ly: 503 thi no doi noi lai, ma khac thi bao loi ngay."""
+    from botocore.exceptions import BotoCoreError, ClientError
+    try:
+        return fn(*a)
+    except cloud.CloudError as e:
+        raise ApiError(e.status, str(e), e.code) from None
+    except ClientError as e:
+        text, status = cloud._err_text(e), (e.response.get("ResponseMetadata") or {}).get("HTTPStatusCode") or 0
+        if cloud._code(e) in ("NoSuchKey", "404"):
+            raise ApiError(404, "Trên cloud không có file này", "not_found") from None
+        if cloud._code(e) == "InvalidRange":
+            raise ApiError(416, "Range không hợp lệ", "range_not_satisfiable") from None
+        if status < 500:  # sai khoa, het quyen, bucket da xoa: doi cung khong tu het
+            raise ApiError(409, f"Cloud từ chối: {text}", "cloud_denied") from None
+        raise ApiError(503, f"Cloud đang lỗi: {text}", "cloud_unreachable") from None
+    except (BotoCoreError, OSError) as e:
+        raise ApiError(503, f"Server không gọi được cloud: {cloud._err_text(e)}", "cloud_unreachable") from None
+
+
+@bp.post("/api/kho-cloud/chunks/locate")
+@agent_auth
+def api_kho_cloud_locate():
+    ids = _json_obj().get("ids")
+    if not isinstance(ids, list) or len(ids) > 10_000 or not all_hex_ids(ids):
+        raise ApiError(400, "Cần tối đa 10.000 mã mẩu", "bad_request")
+    _touch_agent(seen_only=True)
+    kho = _from_cloud(cloud_kho.open_kho, current_app.config["SECRET_KEY"])
+    found = _from_cloud(kho.locate, ids)
+    return jsonify({"locations": found, "missing": [i for i in ids if i not in found]})
+
+
+@bp.get("/api/kho-cloud/<path:sub>")
+@agent_auth
+def api_kho_cloud(sub):
+    m = CLOUD_PATHS.fullmatch(sub)
+    if not m:
+        raise ApiError(404, "Không có đường dẫn này trên kho cloud", "not_found")
+    _touch_agent(seen_only=True)
+    kho = _from_cloud(cloud_kho.open_kho, current_app.config["SECRET_KEY"])
+    if sub == "keys":
+        return jsonify({"keys": _from_cloud(kho.keys)})
+    want = request.headers.get("Range")
+    r = _from_cloud(kho.read, sub.replace("packs/", f"packs/{m[3]}/", 1) if m[3] else sub, want)
+
+    def gen():
+        with closing(r["Body"]) as body:
+            yield from body.iter_chunks(256 * 1024)
+    headers = {"Content-Type": "application/octet-stream", "Content-Length": str(r["ContentLength"])}
+    if r.get("ContentRange"):
+        headers["Content-Range"] = r["ContentRange"]
+    return Response(stream_with_context(gen()), status=206 if r.get("ContentRange") else 200, headers=headers)

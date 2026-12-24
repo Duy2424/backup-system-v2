@@ -288,6 +288,9 @@ def job_finished(job, host=None, user_id=None):
         return notify("kho", ("Kiểm tra kho: toàn vẹn" if st == "completed" else "Kiểm tra kho: CÓ LỖI") + where, msg,
                       "ok" if st == "completed" else "err", user_id, buttons=st != "completed")
     ok = st == "completed"
+    if jt == "os_image":
+        return notify("backup", "Sao lưu hệ điều hành " + ("xong" if ok else "THẤT BẠI") + where, msg,
+                      "ok" if ok else "err", user_id, buttons=not ok)
     if jt == "router_backup":
         return notify("router", f"Sao lưu router {params.get('router_name', '')}: " + ("xong" if ok else "THẤT BẠI"), msg,
                       "ok" if ok else "err", user_id, buttons=not ok)
