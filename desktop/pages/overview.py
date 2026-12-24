@@ -175,12 +175,12 @@ class OverviewPage(Page):
         rows = []
         for m in machines:
             a = by_id.get(m.get("agent_id")) or {"online": m.get("online"), "disabled": m.get("disabled")}
-            cur = a.get("current_job")
+            ids = [j["id"] for j in a.get("running_jobs") or []] or [i for i in (a.get("current_job"),) if i]
             rows.append((m.get("agent_id"), [
                 (m.get("name"), f"{m.get('hostname')} · {m.get('ip') or ''}"), agent_pill_cell(a),
                 rpo_pill_cell(m.get("rpo")),
                 (fmt.fmt_relative(m.get("last_backup")), (m.get("rpo") or {}).get("message")),
-                f"Tác vụ #{cur}" if cur else "–"]))
+                ("Tác vụ " + ", ".join(f"#{i}" for i in ids) if ids else "–", "\n".join(fmt.doing(a)))]))
         self.machines.fill(rows)
         self.machines.fit_rows(10)
         self.machines.setVisible(bool(rows))

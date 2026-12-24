@@ -22,6 +22,8 @@
 #   LONG_POLL: so giay giu ket noi de cho viec moi (mac dinh 20), nho vay viec giao xuong may gan nhu tuc thi
 #   POLL_INTERVAL: so giay nghi giua 2 lan hoi khi long-poll loi (mac dinh 3)
 #   IDENTITY_FILE: doi noi luu khoa rieng cua may (mac dinh instance\agent_identity.json)
+#   AUTO_NET_RECOVERY: mat ket noi qua ngan nay giay ma cau hinh mang da bi doi thi agent tu tra lai cau hinh luc con noi
+#     duoc (mac dinh 120, it nhat 30). Ghi 0 de tat, vd truoc khi doi dia chi IP cua may
 
 SERVER_URL=http://127.0.0.1:5000
 AGENT_TOKEN=

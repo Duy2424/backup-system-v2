@@ -43,27 +43,38 @@ def ui_backup_create():
     return _new_job("backup", params, _target_agent(data))
 
 
-@bp.post("/api/ui/backups/<int:backup_id>/restore")
-@ui_auth()
-def ui_restore(backup_id):
+def _own_backup(backup_id):
     b = database.get_backup(backup_id)
     if not b or b["user_id"] != g.user["id"]:
         raise ApiError(404, "Không tìm thấy bản sao lưu", "not_found")
     if b["status"] != "completed":
         raise ApiError(409, "Bản sao lưu chưa hoàn tất", "not_completed")
-    data = _body()
+    return b
+
+
+@bp.post("/api/ui/backups/<int:backup_id>/restore")
+@ui_auth()
+def ui_restore(backup_id):
+    return restore_job(_own_backup(backup_id), _body())
+
+
+def restore_job(b, data, from_cloud=False):
+    """Giao viec khoi phuc ban `b` theo lua chon `data` cua nguoi dung. from_cloud: agent lay thang tu cloud, khi do `b` co
+    the khong con trong CSDL (id la None)."""
     target = data.get("target_dir") or None
     if target is not None and (not isinstance(target, str) or len(target) > 1024):
         raise ApiError(400, "Thư mục đích không hợp lệ", "bad_target")
     params = {"filename": b["filename"], "dry_run": bool(data.get("dry_run")),
               "delete_extra": bool(data.get("delete_extra")), "target_dir": target,
               "restore_system": bool(data.get("restore_system", True))}
+    if from_cloud:
+        params["from_cloud"] = True
     if data.get("include") is not None:
         return _download(b, data, params)
     if backup_kind(b["filename"]) == "copy":  # ban sao kieu chep file: agent chep nguoc tu noi luu
         params["copy_items"] = (backup_out(b).get("copy") or {}).get("items") or []
     # Mac dinh khoi phuc ve chinh may da tao ban sao luu. Chon may khac la dung lai tren may moi.
-    return _new_job("restore", params, _target_agent(data, default=b.get("agent_id")), backup_id=backup_id)
+    return _new_job("restore", params, _target_agent(data, default=b.get("agent_id")), backup_id=b["id"])
 
 
 def _include_list(v):
@@ -98,7 +109,9 @@ def _download(b, data, params):
     resp = _new_job("restore", params, aid, backup_id=b["id"])
     names = ", ".join(p.rsplit("/", 1)[-1] for p in include[:5]) + (
         f" và {len(include) - 5} mục khác" if len(include) > 5 else "")
-    database.add_event("restore", f"Yêu cầu tải {len(include)} mục từ bản #{b['id']}",
+    name = (f"bản #{b['id']}" if b["id"] else f"bản {b['filename'][3:15]}") + (
+        " trên cloud" if params.get("from_cloud") else "")
+    database.add_event("restore", f"Yêu cầu tải {len(include)} mục từ {name}",
                        f"Bởi {g.user['username']}, về {params['target_dir']} trên máy "
                        f"{database.agent_label(database.get_agent(aid))}: {names}", "info", g.user["id"])
     return resp
@@ -130,17 +143,20 @@ def ui_backup_files(backup_id):
     ban nay. Agent chi giai ma danh sach ten, kich thuoc, ngay sua. Noi dung file van ma hoa trong kho va cloud, chi
     giai ma khi tai ve. Server khong luu lai danh sach.
     """
-    b = database.get_backup(backup_id)
-    if not b or b["user_id"] != g.user["id"]:
-        raise ApiError(404, "Không tìm thấy bản sao lưu", "not_found")
-    if b["status"] != "completed":
-        raise ApiError(409, "Bản sao lưu chưa hoàn tất", "not_completed")
+    b = _own_backup(backup_id)
     if backup_kind(b["filename"]) != "v2":
         raise ApiError(400, "Chỉ xem danh sách file được với bản sao lưu kho v2", "not_v2")
+    return list_files(b)
+
+
+def list_files(b, from_cloud=False):
+    """Nho agent liet ke file trong ban `b`. from_cloud: agent doc ban do tren cloud thay vi trong kho."""
     params = {"filename": b["filename"], "path": request.args.get("path", "")[:4096],
               "q": request.args.get("q", "").strip()[:200],
               "offset": _int(request.args.get("offset"), 0, 0, 10 ** 9),
               "limit": _int(request.args.get("limit"), 500, 1, 2000)}
+    if from_cloud:
+        params["from_cloud"] = True
     errors = []
     deadline = time.monotonic() + BROWSE_TIMEOUT  # tinh chung cho moi may thu, vi app chi cho ~2 phut
     for a in _browse_agents(b, request.args.get("agent_id")):

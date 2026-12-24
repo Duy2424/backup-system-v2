@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget
 
 from desktop import fmt, tasks, theme
+from desktop.os_image import OsImageDialog
 from desktop.pages.base import Page
 from desktop.picker import RemoteFolderDialog
 from desktop.widgets import (Card, Dialog, EmptyState, ListDetail, Table, agent_pill, agent_pill_cell, ask_text, boxed,
@@ -14,12 +15,42 @@ from desktop.widgets import (Card, Dialog, EmptyState, ListDetail, Table, agent_
 
 
 EXPIRY_CHOICES = (("1 giờ", 1), ("24 giờ", 24), ("3 ngày", 72), ("7 ngày", 168))
+MAX_JOBS = 8  # nhu MAX_JOBS_LIMIT cua server
+LIVE = ("last_seen", "running_jobs", "current_job")  # doi lien tuc, chi thay chu chu khong ve lai ca khung chi tiet
 CODE_STATUS = {"active": ("Còn hiệu lực", "ok"), "used": ("Đã dùng hết", ""), "expired": ("Hết hạn", ""),
                "revoked": ("Đã thu hồi", "err")}
 
 
 def install_cmd(url, code):
     return f"powershell -ExecutionPolicy Bypass -File deploy\\agent\\cai_dat_agent.ps1 -ServerUrl {url} -Token {code}"
+
+
+def mode_text(n):
+    return f"Đa luồng, tối đa {n} tác vụ cùng lúc" if n > 1 else "Đơn luồng, lần lượt từng tác vụ"
+
+
+def from_1_7(a):
+    """Agent truoc 1.7 dang chay mot viec thi khong hoi them, chon da luong cung nhu khong. No cung chua biet tao anh he
+    dieu hanh."""
+    try:
+        return tuple(int(x) for x in (a.get("version") or "").split(".")[:2]) >= (1, 7)
+    except ValueError:
+        return True
+
+
+class ModeBox(QComboBox):
+    """Chon don luong hay da luong, chon la doi ngay."""
+
+    def __init__(self, n):
+        super().__init__()
+        self.addItems([mode_text(i + 1) for i in range(MAX_JOBS)])
+        self.setCurrentIndex(n - 1)
+        self.setMaxVisibleItems(MAX_JOBS)
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # khung chi tiet hep thi co lai theo
+        self.setToolTip("Có hiệu lực ngay. Tác vụ đang chạy vẫn chạy tiếp.")
+
+    def wheelEvent(self, e):
+        e.ignore()  # dang cuon trang ma lan qua day thi khong duoc doi
 
 
 class AddMachineDialog(Dialog):
@@ -341,7 +372,7 @@ class AgentsPage(Page):
                 button("Thêm máy", "plus", "primary", on_click=self.add_machine))
 
     def build(self):
-        self.agents = []
+        self.agents, self.mode, self._detail_sig = [], None, ""
         left = Card(None).set_flush()
         self.table = Table(["Máy", "Trạng thái", "Điều khiển", "Địa chỉ IP", "RPO", "Sao lưu gần nhất",
                             "Phiên bản", "Engine"], stretch=0, optional=(7, 6, 3, 2), min_stretch=170)
@@ -394,14 +425,21 @@ class AgentsPage(Page):
 
     def _show_detail(self):
         a = self._current()
-        sig = repr(sorted((k, v) for k, v in a.items() if k != "last_seen")) if a else None
-        if sig == getattr(self, "_detail_sig", ""):
-            return  # khong doi thi khong ve lai, khoi nhap nhay moi lan tu lam moi
-        self._detail_sig = sig
-        self._render_detail(a)
+        sig = repr(sorted((k, v) for k, v in a.items() if k not in LIVE)) if a else None
+        # Khong doi thi khong ve lai, khoi nhap nhay moi lan tu lam moi. Danh sach chon dang so xuong thi doi lan sau
+        if sig != self._detail_sig and not (self.mode and self.mode.view().isVisible()):
+            self._detail_sig = sig
+            self._render_detail(a)
+        elif a:
+            self._show_live(a)
+
+    def _show_live(self, a):
+        self.doing.setText("\n".join(fmt.doing(a)) or "–")
+        self.seen.setText(fmt.fmt_relative(a.get("last_seen")))
 
     def _render_detail(self, a):
         clear_layout(self.dl)
+        self.mode = None
         if not a:
             self.dl.addWidget(label("Chọn một máy để xem chi tiết.", "muted"))
             self.dl.addStretch(1)
@@ -419,17 +457,26 @@ class AgentsPage(Page):
             r.addWidget(label(rpo.get("message") or "", "muted", wrap=True), 1)
             self.dl.addLayout(r)
         elev = a.get("elevated")
+        self.doing, self.seen = label("", wrap=True, select=True), label("", wrap=True, select=True)
+        self._show_live(a)
         self.dl.addWidget(kv_grid([
             ("Mã máy", a.get("uid") or "Chưa đăng ký (agent bản cũ - cần mã đăng ký)"),
             ("Hệ điều hành", a.get("os") or a.get("platform")),
             ("Quyền quản trị", "–" if elev is None else ("Có" if elev else "KHÔNG - cần chạy bằng SYSTEM")),
             ("Địa chỉ IP", a.get("ip")), ("Phiên bản agent", a.get("version")),
             ("Engine", (a.get("engine") or "–").upper()),
-            ("Liên lạc gần nhất", fmt.fmt_relative(a.get("last_seen"))),
+            ("Liên lạc gần nhất", self.seen),
             ("Đăng ký lúc", (fmt.fmt_date(a.get("enrolled_at")) if a.get("enrolled_at") else "–")
              + (f" · mã #{a['enroll_token_id']}" if a.get("enroll_token_id") else "")),
-            ("Đang làm", f"Tác vụ #{a['current_job']}" if a.get("current_job") else "–"),
+            ("Đang làm", self.doing),
         ], 120))
+        if a.get("max_jobs"):  # server ban cu khong gui
+            self.dl.addWidget(label("Cách chạy tác vụ", "muted"))
+            if from_1_7(a):
+                self.mode = ModeBox(a["max_jobs"])
+                self.mode.activated.connect(lambda i: self.set_mode(a, i + 1))
+            self.dl.addWidget(self.mode or label("Lần lượt từng tác vụ. Cập nhật agent để chạy nhiều tác vụ cùng lúc.",
+                                                 wrap=True))
         if elev is False:
             warn = label("Agent không chạy bằng quyền quản trị: vẫn sao lưu được nhưng Windows sẽ từ chối khi khôi phục IP, "
                          "tường lửa, route. Cài lại bằng deploy\\agent\\cai_dat_agent.ps1.", "errorText", wrap=True)
@@ -442,6 +489,9 @@ class AgentsPage(Page):
         self.dl.addWidget(b_backup)
         b_restore = button("Khôi phục về máy này", "restore", on_click=lambda: self.ctx.navigate("backups", agent_id=a["id"]))
         self.dl.addWidget(b_restore)
+        b_image = button("Sao lưu hệ điều hành…", "computer", on_click=lambda: self.os_image(a))
+        b_image.setEnabled(not a.get("disabled"))
+        self.dl.addWidget(b_image)
         row = QHBoxLayout()
         b_fs = button("Duyệt thư mục", "folder", on_click=lambda: self.browse(a))
         b_info = button("Thông tin hệ thống", "info", on_click=self.sysinfo)
@@ -469,6 +519,9 @@ class AgentsPage(Page):
         if a:
             SysinfoDialog(self, self.api, a).exec()
 
+    def os_image(self, a):
+        self.job_dialog(OsImageDialog(self, self.api, a, old_agent=not from_1_7(a)))
+
     def browse(self, a):
         RemoteFolderDialog(self, self.api, a["id"], a["name"], "Duyệt thư mục", allow_files=True, pick=False).exec()
 
@@ -479,6 +532,16 @@ class AgentsPage(Page):
             return
         self.act(lambda: self.api.patch(f"/api/ui/agents/{a['id']}", {"display_name": name}),
                  lambda _r: self.refresh(), ok_msg="Đã đổi tên máy")
+
+    def set_mode(self, a, n):
+        def failed(e):
+            if getattr(e, "status", None) != 401:
+                toast(str(e), "err")
+            self._detail_sig = ""  # hien lai che do dang dung
+            self._show_detail()
+        if n != a["max_jobs"]:
+            self.act(lambda: self.api.patch(f"/api/ui/agents/{a['id']}", {"max_jobs": n}), lambda _r: self.refresh(),
+                     ok_msg=f"{a['name']}: {mode_text(n)}", on_err=failed)
 
     def toggle_lock(self, a):
         if not a.get("disabled") and not confirm(

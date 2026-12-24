@@ -13,6 +13,7 @@ Khung qua nua dem thi thu tinh theo ngay bat dau: 22:00 Thu Hai den 06:00 Thu Ba
 """
 import json
 import re
+import threading
 import time
 from datetime import datetime
 
@@ -72,7 +73,9 @@ class Schedule:
 
 
 class RateLimiter:
-    """Token bucket. Dung luong bang mot giay o toc do hien tai nen cho phep gui don trong choc lat."""
+    """Token bucket. Dung luong bang mot giay o toc do hien tai nen cho phep gui don trong choc lat.
+
+    Nhieu luong dung chung mot cai thi tong toc do cua chung khong vuot muc."""
 
     def __init__(self, schedule=None, rate=None, now=datetime.now, monotonic=time.monotonic, sleep=time.sleep):
         self.schedule = schedule
@@ -81,6 +84,7 @@ class RateLimiter:
         self.tokens = 0.0
         self.last = monotonic()
         self.rate = None
+        self._lock = threading.Lock()
 
     def current_rate(self):
         return self.schedule.rate_at(self.now()) if self.schedule else self.fixed
@@ -88,18 +92,20 @@ class RateLimiter:
     def consume(self, n):
         """Cho den khi duoc gui them n byte."""
         while n > 0:
-            rate = self.current_rate()
-            t = self.monotonic()
-            if rate != self.rate:  # vua qua moc gio, doi sang muc moi ngay
-                self.rate, self.tokens = rate, 0.0
+            with self._lock:
+                rate = self.current_rate()
+                t = self.monotonic()
+                if rate != self.rate:  # vua qua moc gio, doi sang muc moi ngay
+                    self.rate, self.tokens = rate, 0.0
+                    self.last = t
+                if rate is None:
+                    return
+                self.tokens = min(max(1.0, rate), self.tokens + (t - self.last) * rate)  # toi thieu 1 de du mot phan
                 self.last = t
-            if rate is None:
-                return
-            self.tokens = min(max(1.0, rate), self.tokens + (t - self.last) * rate)  # toi thieu 1 de du mot phan
-            self.last = t
-            piece = min(n, max(1.0, rate / 4))  # phan nho de kip doi muc
-            if self.tokens >= piece:
-                self.tokens -= piece
-                n -= piece
-                continue
-            self.sleep((piece - self.tokens) / rate)  # toi da 0,25 s nen qua moc gio la doi muc ngay
+                piece = min(n, max(1.0, rate / 4))  # phan nho de kip doi muc
+                if self.tokens >= piece:
+                    self.tokens -= piece
+                    n -= piece
+                    continue
+                wait = (piece - self.tokens) / rate  # toi da 0,25 s nen qua moc gio la doi muc ngay
+            self.sleep(wait)

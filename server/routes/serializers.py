@@ -25,9 +25,9 @@ def job_out(j, names=None, full=False):
     p = database.load_json(j.get("params")) or {}
     names = names or {}
     params = {k: p[k] for k in ("components", "paths", "filename", "dry_run", "delete_extra",
-                                "target_dir", "restore_system", "schedule_id", "dest", "copy_mode",
+                                "target_dir", "restore_system", "schedule_id", "schedule_name", "dest", "copy_mode",
                                 "profile_id", "profile_name", "name", "router_id", "router_name",
-                                "router_backup_id", "mode", "binary", "sample", "full") if k in p}
+                                "router_backup_id", "mode", "binary", "sample", "full", "from_cloud", "target") if k in p}
     if p.get("include"):  # tai ve tung muc: danh sach co the dai nen chi gui 20 muc dau kem tong so
         params.update(include=p["include"][:20], include_count=len(p["include"]))
     return {"id": j["id"], "type": j["job_type"], "status": j["status"], "progress": j.get("progress") or 0,
@@ -67,8 +67,9 @@ def schedule_out(s, names=None):
             "agent_id": s.get("agent_id"), "agent_name": (names or {}).get(s.get("agent_id"))}
 
 
-def agent_out(a, hub=None):
-    online = False
+def agent_out(a, hub=None, running=None):
+    """running la cac job may nay dang chay (database.running_jobs)."""
+    online, running = False, running or []
     try:
         seen = datetime.fromisoformat(a["last_seen"])
         online = (datetime.now(seen.tzinfo) - seen).total_seconds() < config.AGENT_ONLINE_SECONDS
@@ -79,7 +80,9 @@ def agent_out(a, hub=None):
     return {"id": a["id"], "hostname": a["hostname"], "name": database.agent_label(a),
             "display_name": a.get("display_name"), "ip": a.get("ip"), "version": a.get("version"),
             "platform": a.get("platform"), "last_seen": ts(a.get("last_seen")), "online": online or connected,
-            "connected": connected, "current_job": a.get("current_job"), "disabled": bool(a.get("disabled")),
+            "connected": connected, "current_job": running[0]["id"] if running else a.get("current_job"),
+            "running_jobs": [{k: j.get(k) for k in ("id", "job_type", "progress", "message")} for j in running],
+            "max_jobs": a.get("max_jobs"), "disabled": bool(a.get("disabled")),
             "enrolled": bool(a.get("agent_uid")), "enrolled_at": ts(a.get("enrolled_at")),
             "engine": info.get("engine"), "elevated": info.get("elevated"), "os": info.get("os"),
             "uid": (a.get("agent_uid") or "")[:8] or None, "enroll_token_id": a.get("enroll_token_id")}

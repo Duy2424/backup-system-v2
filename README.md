@@ -43,6 +43,16 @@ và bản thân nó không mở cổng nào. Khi app cần duyệt thư mục ha
 theo chính kết nối mà agent đã mở (trong mã gọi là kênh điều khiển ngược). Nhờ vậy máy trạm nằm sau NAT hay đi qua
 Tailscale đều dùng được.
 
+### Nhiều tác vụ trên một máy
+
+Một máy chạy được nhiều tác vụ cùng lúc, mặc định tối đa 3. Lịch hẹn 9h30 tới giờ là chạy, dù lịch 9h00 chưa xong, và
+đang sao lưu vẫn khôi phục được. Ô "Cách chạy tác vụ" ở trang Máy trạm đổi mức này từ 2 tới 8, hoặc chọn đơn luồng để các
+tác vụ xếp hàng chạy lần lượt. Đổi xong có hiệu lực ngay, tác vụ đang chạy không bị dừng.
+
+Hai tác vụ chỉ chờ nhau khi cùng đọc hay đổi cấu hình Windows, cùng ghi vào một thư mục, cùng làm việc với một router,
+hoặc cùng tạo ảnh hệ điều hành. Lúc đó tác vụ đến sau ghi rõ nó đang chờ gì và vẫn huỷ được. Giới hạn tốc độ gửi tính
+chung cho cả máy, không nhân lên theo số tác vụ.
+
 ### Chép file ra nơi khác
 
 Dữ liệu có thể vào kho v2 (mục sau) hoặc được chép nguyên file, nguyên thư mục ra ổ USB, NAS hay thư mục chia sẻ. Ở cách
@@ -62,7 +72,8 @@ theo nội dung (FastCDC), lấy HMAC-SHA256 làm ID của từng mẩu, hỏi k
 không đổi thì lần sau gần như không phải gửi gì.
 
 Mẩu được nén zstd, mã hoá AES-256-GCM và gom thành pack khoảng 16 MiB. Snapshot, tức danh sách file của lần sao lưu, ghi
-sau cùng. Mạng đứt giữa chừng thì lần sau agent chỉ gửi nốt phần còn thiếu.
+sau cùng. Mạng đứt giữa chừng thì tác vụ đợi nối lại, tối đa 30 phút, rồi chạy tiếp từ chỗ dở. Quá hạn thì tác vụ thất
+bại, và lần sao lưu sau chỉ gửi nốt phần còn thiếu.
 
 Phần được chọn có thể chứa luôn cả kho, ví dụ chọn cả ổ `D:` trong khi kho ở `D:\kho-v2`. Khi đó agent bỏ qua kho và
 ghi rõ trong kết quả. File mật khẩu kho và khoá riêng của máy cũng không được đưa vào bản sao lưu.
@@ -112,6 +123,20 @@ RouterOS. Nhập `.rsc` thì chỉ thêm vào cấu hình đang chạy, gặp m�
 hợp với router vừa xoá trắng. Hai file nằm trong `storage\` của server và có cả mật khẩu đặt trên router, nên thư mục
 cài đặt phải được khoá quyền như ở phần Triển khai.
 
+### Sao lưu hệ điều hành
+
+Nút "Sao lưu hệ điều hành…" ở trang Máy trạm bảo agent gọi `wbadmin` có sẵn trong Windows. Nó tạo một ảnh hệ thống
+(system image) gồm Windows, chương trình, cài đặt và các phân vùng khởi động, trong lúc đó máy vẫn dùng bình thường.
+Ảnh lưu ra một ổ NTFS khác của máy đó hoặc một thư mục chia sẻ. Hộp thoại ghi sẵn ổ nào còn bao nhiêu chỗ và ảnh gần
+nhất nằm ở đâu.
+
+Trên thư mục chia sẻ, Windows ghi đè ảnh cũ của cùng máy, lần mới mà hỏng giữa chừng thì mất cả hai. Vì vậy mỗi lần
+agent tạo một thư mục con riêng có ngày giờ, tác vụ hỏng hoặc bị huỷ thì chỉ dọn thư mục của lần đó. Ảnh nào không
+cần nữa thì tự xoá tay.
+
+Dựng lại máy từ ảnh làm trong Windows Recovery, mục System Image Recovery, không cần agent hay server. Hộp thoại có
+sẵn từng bước. Cả ổ hệ thống trở về lúc tạo ảnh, file mới hơn thì lấy lại từ kho.
+
 ### Khôi phục
 
 Nút Chạy thử cho biết trước sẽ thêm, ghi đè, xoá bao nhiêu file và đổi mục cấu hình nào, danh sách nằm ở ô Kết quả chi
@@ -133,6 +158,27 @@ metric, share lấy lại cả quyền truy cập và thiết lập. Gỡ share 
 Card mạng chỉ được đặt lại phần đặt tay. Phần do DHCP hay router cấp thì không so, vì mỗi lần cấp một khác. Card giống
 bản sao lưu thì agent không chạy lệnh nào lên nó. Áp xong, agent đọc lại máy và so thêm một lần, mục nào Windows không
 cho đổi thì ghi rõ trong kết quả tác vụ. Agent không có quyền quản trị thì tác vụ báo thất bại.
+
+### Khi hai máy mất kết nối
+
+Đổi nhầm IP, tắt nhầm card hay thêm một rule tường lửa là máy trạm không gọi được server nữa, mà khôi phục từ app lại cần
+đúng kết nối đó. Vì vậy agent tự lo phần này. Lúc còn nối được, cứ 10 phút nó ghi lại cấu hình mạng của máy vào
+`instance\mang_tot.json`. Mất kết nối quá 2 phút mà cấu hình đã khác bản ghi thì agent trả lại cấu hình cũ, nối lại rồi
+báo lên app đã sửa những gì. Vẫn không nối được thì nó hoàn lại như trước khi thử, và thử lại sau 30 phút, 1, 2, 4, 8
+giờ. Agent chạy cùng máy với server thì theo dõi đường từ server tới máy kho.
+
+Agent chỉ sửa những thứ cắt được đường đi ra: card bị tắt, địa chỉ, gateway, DNS, route, proxy, dòng của server trong file
+hosts, và chiều ra của tường lửa (đang mặc định chặn hết, hoặc có rule chặn mới trúng địa chỉ và cổng của server). Nó
+không tắt tường lửa, không đụng tới chiều vào và Wi-Fi. Cấu hình không đổi, hay máy đã mang sang mạng khác, thì nó để
+nguyên và chỉ ghi nhật ký.
+
+Khi muốn đổi IP của máy thật thì đặt `AUTO_NET_RECOVERY=0` trong `agent\agent_config.txt` và chạy lại agent trước. Nếu
+không, địa chỉ mới mà chưa gọi được server thì 2 phút sau agent đưa về địa chỉ cũ. Số ghi ở đây là số giây chờ, ít nhất
+30.
+
+Máy kho không có agent thì dùng `khoi_phuc_mang.bat` (quyền Administrator). Lúc hai máy đang nối được, chọn 1 để ghi nhận.
+Sau này mất kết nối thì chọn 3 để trả lại, gồm cả chiều vào của tường lửa. File này chạy được trên cả máy trạm, khi không
+muốn đợi agent.
 
 ### Xem và tải từng file trong bản kho v2
 
@@ -226,8 +272,19 @@ những file kho còn giữ mà khoá còn dưới nửa hạn. Ngừng đẩy l
 liệt kê, đọc, ghi file và đọc, ghi hạn khoá (AWS gọi là `s3:GetObjectRetention` và `s3:PutObjectRetention`), không cần
 quyền xoá.
 
-Mất trắng máy chủ thì dùng "Dựng lại kho từ cloud". Server tải kho về, kiểm SHA-256 từng pack, sau đó khôi phục như bình
-thường.
+File dữ liệu trên bucket mang tên là mã băm, nhìn vào không biết của ngày nào. Vì vậy mỗi bản sao lưu có thêm một file nhỏ
+xếp theo năm, tháng, ngày, ví dụ `theo-ngay/2026/12/23/10-30-05_PC-KETOAN_1a2b3c4d5e6f.json`. File này ghi ngày giờ, tên
+máy và mã của bản đó, cũng bị khoá như dữ liệu. Ai xem được bucket thì đọc được ngày giờ và tên máy, còn tên file và nội
+dung vẫn mã hoá. Trang Cloud bất biến đọc các file này để liệt kê bản sao lưu theo tháng, ngày, giờ.
+
+Bản đẩy lên sau không thay bản trước. Đã đẩy bản ngày 23 rồi bản ngày 24, sau mới thấy bản 23 đúng hơn, thì chọn bản 23
+và bấm "Lấy bản này về…". Agent tải đúng những mẩu bản 23 cần, thẳng từ cloud, giải mã tại máy rồi ghi về chỗ cũ hoặc ra
+thư mục khác. Bản 24 vẫn nằm trên cloud. Chỉ cần vài file thì bấm "Xem file và tải từng file…". Cả hai cách đều không cần
+kho trên máy chủ, nên hỏng kho vẫn lấy được. Phải đăng nhập bằng tài khoản quản trị, và máy nhận phải là agent đang trực
+tuyến có mật khẩu kho. Lần đầu server phải đọc phần mục lục ở cuối mỗi pack nên bucket lớn sẽ lâu hơn các lần sau.
+
+Mất trắng máy chủ thì dùng "Dựng lại kho từ cloud". Server tải cả kho về, kiểm SHA-256 từng pack, sau đó khôi phục như
+bình thường.
 
 ## Cài đặt
 
@@ -299,7 +356,8 @@ Phần này dành cho nhiều máy thật, không dùng localhost.
    `agent\agent_config.txt` và `instance\`.
 
    Có thể cập nhật server trước rồi tới từng máy trạm, vì agent cũ vẫn làm việc với server mới. Cột Phiên bản ở trang
-   Máy trạm cho biết máy nào chưa cập nhật.
+   Máy trạm cho biết máy nào chưa cập nhật. Agent trước bản 1.7 vẫn chạy lần lượt từng tác vụ, không tự trả lại cấu hình
+   mạng, và khi được yêu cầu lấy một bản từ cloud thì đọc bản đó từ kho.
 
 3. Trên máy của quản trị viên, chạy `desktop\start_console.bat` (hoặc `BackupConsole.exe`), nhập địa chỉ server và đăng
    nhập. Nếu server dùng HTTPS với chứng chỉ riêng của công ty thì tick "CA tự ký" và chọn file CA.
@@ -442,6 +500,14 @@ Nên biết trước khi dùng thật:
   chỉ cho gửi 1 MB. Chứng chỉ do CA riêng của công ty cấp thì chép file CA sang từng máy trạm rồi khai ở `SERVER_CA`
   trong `agent\agent_config.txt`.
 - Chỉ có một server, chưa có máy dự phòng tự thay. Server dừng thì lịch tự động cũng dừng.
+- Mất kết nối giữa chừng thì chỉ tác vụ dùng kho v2 mới đợi rồi chạy tiếp. Chép file ra thư mục chia sẻ và bản `.bkup`
+  thì báo lỗi, phải chạy lại.
+- Khi mất kết nối, agent không tự sửa Wi-Fi và chiều vào của tường lửa. `khoi_phuc_mang.bat` cần `.venv`, nên không dùng
+  được với agent đóng gói `.exe`.
+- Ảnh hệ điều hành do Windows tạo nên không mã hoá, không vào kho v2, không lên cloud và chưa hẹn lịch được. Microsoft
+  đã ngừng phát triển công cụ này, tuy Windows 11 vẫn còn. Phần này mới chạy với `wbadmin` giả trong test, phải thử
+  cả tạo ảnh lẫn dựng lại trên máy ảo trước khi dùng thật.
+- Danh sách theo ngày trên cloud chỉ có các bản nằm trong kho v2. Bản chép file và bản `.bkup` không lên cloud.
 - Rule tường lửa được thêm hay bật sau lúc sao lưu thì agent để yên và không nhắc tới. Rule đang tắt mà trùng tên với
   rule được tạo lại sẽ mất, và rule có sẵn của Windows khi tạo lại không còn tên nhóm.
 - NAT, ánh xạ cổng và ARP tĩnh chỉ được thêm lại, không gỡ mục thừa, vì WSL, Docker và Hyper-V cũng tự tạo các mục này.
@@ -494,8 +560,10 @@ V2_PASSWORD_FILE=D:\ThuBackup\mat_khau.txt
 ```
 desktop/       app quản trị Backup Console (PySide6): app.py khởi động, mainwindow.py, pages/ từng màn hình
 server/        API: server.py lắp app, routes/ chứa route theo nhóm chức năng (Flask blueprint), agenthub.py lo
-               long-poll và kênh điều khiển, cloud.py lo S3 Object Lock, ngoài ra có lịch, RPO, thông báo
-agent/         vòng nhận việc, chép file, cổng chặn, cấu hình Windows, router
+               long-poll và kênh điều khiển, cloud.py lo S3 Object Lock, cloud_days.py danh sách theo ngày,
+               cloud_kho.py đọc thẳng từ cloud, ngoài ra có lịch, RPO, thông báo
+agent/         vòng nhận việc, chạy nhiều tác vụ, chép file, cổng chặn, cấu hình Windows, tự khôi phục mạng, router,
+               ảnh hệ điều hành
 kho/           API kho v2 chỉ cho thêm
 core/          chia mẩu, mã hoá, pack, kho, cổng chặn bất thường, CLI (python -m core)
 shared/        cấu hình, CSDL SQLite, mã hoá file .bkup

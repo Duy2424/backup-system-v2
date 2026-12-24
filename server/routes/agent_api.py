@@ -4,6 +4,7 @@ profile mang va sao luu router.
 Tru buoc dang ky, route nao cung xac thuc bang khoa rieng cua may (agent_auth), token tai khoan khong dung duoc o
 day."""
 import base64
+import ipaddress
 import json
 import logging
 import os
@@ -13,7 +14,9 @@ import re
 import time
 from contextlib import nullcontext
 from datetime import datetime
+from urllib.parse import urlsplit
 
+import requests
 from flask import Blueprint, current_app, g, jsonify, request
 
 from shared import config, database
@@ -24,6 +27,7 @@ from server.routes.common import (FILENAME_RE, MAX_STAT, ApiError, _agent_id, _b
 
 JOB_STATUSES = ("running", *database.FINISHED)
 RESCAN = 5.0          # giay; long-poll nhan viec quet lai CSDL theo nhip nay
+MAX_HELD = 64         # so viec toi da doc tu danh sach may noi dang giu
 BUSY_RETRY = (2, 6)   # giay; het cho long-poll thi agent quay lai sau mot luc ngau nhien, de khong don cuc
 
 log = logging.getLogger("server")
@@ -134,15 +138,24 @@ def api_agent_rpc_result(cid):
     return jsonify({"ok": rt().hub.deliver(_agent_id(), cid, d.get("result"), d.get("error"))})
 
 
+def _held_jobs():
+    """Id cac viec may dang giu (jobs=12,15), de server giao them viec ma khong tuong may dang ranh. None la agent ban
+    cu, no chi hoi khi da lam xong viec truoc."""
+    v = request.args.get("jobs")
+    if v is None:
+        return None
+    return [int(x) for x in v.split(",")[:MAX_HELD] if re.fullmatch(r"[0-9]{1,18}", x)]
+
+
 @bp.get("/api/jobs/poll")
 @agent_auth
 def api_poll():
     """Agent hoi viec. wait=N (giay, toi da 25) la long-poll, giu ket noi toi khi co job cho may nay."""
-    uid = g.agent_user["id"]
-    aid = _touch_agent(current_job=None)
+    uid, held = g.agent_user["id"], _held_jobs()
+    aid = _touch_agent(current_job=held[0] if held else None)
     me = rt().hub.open_poll("job", aid)
     # Lam truoc: job giao vao ket noi cua agent vua tat thi agent moi khong he biet, chay lai chu khong bao that bai
-    for jid in database.requeue_lost_jobs(uid, aid):
+    for jid in database.requeue_lost_jobs(uid, aid, held or ()):
         log.warning("Job #%s: máy #%s hỏi việc tiếp mà chưa nhận được job này - giao lại", jid, aid)
     if request.args.get("startup") == "1":
         for j in database.fail_running_jobs(aid, "Agent khởi động lại khi tác vụ đang chạy"):
@@ -152,14 +165,16 @@ def api_poll():
     st = rt()
     busy = wait > 0 and not st.gate.try_enter()
     try:
-        job, call = _wait_work(uid, aid, me, 0 if busy else wait, with_rpc)
+        job, call = _wait_work(uid, aid, me, 0 if busy else wait, with_rpc, held)
     finally:
         if wait > 0 and not busy:
             st.gate.leave()
+    slots = {"max_jobs": database.get_agent(aid)["max_jobs"]}
     if call:
-        return jsonify({"job": None, "call": _call_out(call), "rpc": True})
+        return jsonify({"job": None, "call": _call_out(call), "rpc": True, **slots})
     if not job:
-        return _busy({"job": None, "rpc": with_rpc}) if busy else jsonify({"job": None, "rpc": with_rpc})
+        none = {"job": None, "rpc": with_rpc, **slots}
+        return _busy(none) if busy else jsonify(none)
     database.touch_agent_row(aid, current_job=job["id"])
     with st.touched_lock:
         st.touched.pop(aid, None)  # current_job vua doi ngoai bo nho dem, lan bao tiep theo phai ghi
@@ -174,13 +189,19 @@ def api_poll():
                             completed_at=database.now_iso())
         database.touch_agent_row(aid, current_job=None)  # may khong chay job nay
         notify.job_finished(database.get_job(job["id"]), host=database.agent_label(g.agent), user_id=uid)
-        return jsonify({"job": None})
-    return jsonify({"job": job})
+        return jsonify({"job": None, **slots})
+    return jsonify({"job": job, **slots})
 
 
-def _wait_work(uid, aid, me, wait, with_rpc):
+def _has_room(aid, held):
+    """May con cho cho mot viec nua khong. Hoi lai CSDL moi lan vi nguoi dung co the vua doi don luong / da luong."""
+    return not held or len(held) < database.get_agent(aid)["max_jobs"]
+
+
+def _wait_work(uid, aid, me, wait, with_rpc, held):
     """Cho job cho may nay, hoac ca yeu cau dieu khien neu with_rpc. Chi thuc day khi co viec cua chinh may nay, nhung
-    van quet lai CSDL moi RESCAN giay phong job tao tu tien trinh khac. me la so cua long-poll nay (hub.open_poll)."""
+    van quet lai CSDL moi RESCAN giay phong job tao tu tien trinh khac. me la so cua long-poll nay (hub.open_poll), held
+    la cac viec may dang giu."""
     deadline = time.monotonic() + wait
     keys = agenthub.JobSignal.keys(uid, aid) + ((("rpc", aid),) if with_rpc else ())
     hub, wake = rt().hub, rt().wake
@@ -196,7 +217,7 @@ def _wait_work(uid, aid, me, wait, with_rpc):
                     c = hub.try_next(aid)
                     if c:
                         return None, c
-                if newest:
+                if newest and _has_room(aid, held):
                     job = database.claim_next_job(uid, aid)
                 left = deadline - time.monotonic()
                 if job or left <= 0:
@@ -237,6 +258,41 @@ def _attach_secrets(job):
             job["_payload"] = {"rsc": text}
 
 
+def _is_loopback(host):
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@bp.get("/api/agent/link")
+@agent_auth
+def api_agent_link():
+    """Duong tu server toi may kho con thong khong. Agent chay cung may voi server hoi, vi no khong tu thay duoc may kho.
+    kho la None neu kho nam ngay tren may nay. Agent cho cau tra loi nay ASK_LINK giay (agent/net_recovery.py)."""
+    url = config.KHO_URL.rstrip("/")
+    if not url or _is_loopback(urlsplit(url).hostname or ""):
+        return jsonify({"kho": None})
+    try:
+        ok = rt().kho_http.get(url + "/health", timeout=5, verify=config.KHO_CA or True,
+                               cert=(config.KHO_CERT, config.KHO_KEY) if config.KHO_CERT else None).ok
+    except requests.RequestException:
+        ok = False
+    return jsonify({"kho": url, "ok": ok})
+
+
+@bp.post("/api/agent/net_recovery")
+@agent_auth
+def api_net_recovery():
+    """May vua tu tra lai cau hinh mang de noi lai. Ghi su kien va bao Telegram."""
+    d = _json_obj()
+    minutes = max(1, round(_int(d.get("offline_seconds"), 0, 0, 10 ** 8) / 60))
+    notify.notify("network", f"Máy tự khôi phục cấu hình mạng · {database.agent_label(g.agent)}",
+                  f"Mất kết nối khoảng {minutes} phút. Đã trả lại: " + "; ".join(_strs(d.get("changes"), 20, 200)),
+                  "warn", g.agent_user["id"])
+    return jsonify({"ok": True})
+
+
 def _agent_job(job_id):
     """Job ma chinh may nay da nhan. May khac cung tai khoan khong bao hay sua duoc ket qua."""
     j = database.get_job(job_id)
@@ -265,7 +321,8 @@ def api_job_update(job_id):
         notify.job_finished(j, host=database.agent_label(g.agent), user_id=g.agent_user["id"])
     _touch_agent(current_job=None if status in database.FINISHED else job_id)
     # _pressure() bao agent biet server dong may, de no bao tien do thua hon va khong giu ket noi ranh giua hai lan bao
-    return jsonify({"ok": True, "cancel": bool(j and j["cancel_requested"]), **_pressure()})
+    # max_jobs: may dang het cho thi khong hoi viec, nho day ma biet ngay khi duoc chuyen sang da luong
+    return jsonify({"ok": True, "cancel": bool(j and j["cancel_requested"]), "max_jobs": g.agent["max_jobs"], **_pressure()})
 
 
 def _host():
