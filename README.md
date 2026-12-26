@@ -302,6 +302,10 @@ install.bat dev        rem máy phát triển: thêm PyInstaller để đóng g�
 mục `wheels\` sang, trường hợp này phải dùng đúng Python 3.11. Khi gọi hai file này từ script khác, đặt `NO_PAUSE=1` để
 chúng không dừng chờ bấm phím.
 
+Lần đầu chạy, server tạo sẵn tài khoản `admin` với mật khẩu mặc định `anhduy7755`. Ai đọc trang này cũng biết mật khẩu
+đó, nên dùng thật thì đổi ngay ở Cài đặt > Tài khoản, hoặc đặt biến môi trường `BACKUP_ADMIN_PASSWORD` trước lần chạy
+đầu tiên. Máy đã có dữ liệu thì vẫn giữ mật khẩu đang dùng.
+
 ## Triển khai trong doanh nghiệp
 
 Phần này dành cho nhiều máy thật, không dùng localhost.
@@ -323,7 +327,7 @@ Phần này dành cho nhiều máy thật, không dùng localhost.
 
    Tường lửa chỉ mở cổng 5000 cho dải Tailscale `100.64.0.0/10`. Thêm `-AllowLan` để mở cho mạng LAN cùng dải, hoặc tự
    kê các dải được vào nếu công ty chia nhiều VLAN, ví dụ `-AllowFrom 10.1.0.0/16,10.2.0.0/16`. Cài xong script gọi thử
-   server rồi mới báo đang chạy. Mật khẩu admin lần đầu nằm ở `instance\admin_password.txt`.
+   server rồi mới báo đang chạy. Đăng nhập lần đầu bằng mật khẩu mặc định ở mục Cài đặt, xong thì đổi ngay.
 
    Kho chạy riêng bằng `kho\start_kho.bat`. Nó chỉ nghe 127.0.0.1, agent gửi dữ liệu tới kho qua server.
 

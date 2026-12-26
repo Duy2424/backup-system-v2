@@ -144,7 +144,7 @@ class AgentHub:
         self._pending = {}  # {call id: (agent_id, _Call)}
         self._last_poll = {}  # {agent_id: monotonic luc agent bat dau / ket thuc long-poll gan nhat}
         self._polling = {}  # {agent_id: so long-poll dang mo, nhan duoc yeu cau dieu khien}
-        self._takeover = {}  # {agent_id: so lan long-poll nhan viec (rpc=1) da bat dau}
+        self._takeover = {}  # {agent_id: so lan long-poll dieu khien rieng phai tra ve som, xem end_rpc_poll}
         self._newest = {}  # {(loai long-poll, agent_id): so cua long-poll mo sau cung}
         self._ids = itertools.count(1)
         self.connected_ttl = connected_ttl
@@ -224,9 +224,9 @@ class AgentHub:
                     self._polling.pop(agent_id, None)
                 self._last_poll[agent_id] = time.monotonic()
 
-    def job_poll_took_over(self, agent_id):
-        """Agent xong viec, vua mo long-poll nhan viec co mang yeu cau dieu khien. Long-poll dieu khien rieng khong can
-        nua nen tra ve ngay, de luc ranh moi may chi chiem mot luong."""
+    def end_rpc_poll(self, agent_id):
+        """Cho long-poll dieu khien rieng cua may tra ve ngay: may vua mo long-poll nhan viec co mang yeu cau dieu khien nen
+        khong can no nua (luc ranh moi may chi chiem mot luong), hoac may dang het cho can biet so viec cung luc vua doi."""
         with self._lock:
             self._takeover[agent_id] = self._takeover.get(agent_id, 0) + 1
         self.wake.notify(("rpc-yield", agent_id))
@@ -234,7 +234,7 @@ class AgentHub:
     def next_call(self, agent_id, wait=20.0, yield_to_job_poll=False):
         """Long-poll cua agent: tra ve yeu cau ke tiep, hoac None sau `wait` giay.
 
-        yield_to_job_poll: tra ve None som khi may mo long-poll nhan viec co mang yeu cau dieu khien."""
+        yield_to_job_poll: tra ve None som khi co end_rpc_poll."""
         deadline = time.monotonic() + max(0.0, min(float(wait), 30.0))
         w = self.wake.subscribe(("rpc", agent_id), *((("rpc-yield", agent_id),) if yield_to_job_poll else ()))
         me = self.open_poll("rpc", agent_id)

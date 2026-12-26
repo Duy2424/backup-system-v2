@@ -195,9 +195,10 @@ class ControlChannel(threading.Thread):
                     continue
                 r.raise_for_status()
                 backoff = 2
-                call = (r.json() or {}).get("call")
-                if call:
-                    self._reply(call, s)
+                d = r.json() or {}
+                self.api.heard(d)
+                if d.get("call"):
+                    self._reply(d["call"], s)
                 if pressured:
                     s.close()
                     self._halt.wait(PRESSURE_POLL + random.random())

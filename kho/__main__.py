@@ -13,7 +13,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from shared.log import setup_logging  # noqa: E402
-from shared.startup import installed, open_port  # noqa: E402
+from shared.startup import installed, open_port, vietnamese_console  # noqa: E402
 from shared.text import os_reason  # noqa: E402
 
 with installed("install.bat"):
@@ -33,9 +33,7 @@ def web_server(app, host, port, threads=THREADS):
 
 
 def main(argv=None):
-    for s in (sys.stdout, sys.stderr):  # --help va thong bao loi tieng Viet khi output bi chuyen huong (cp1252)
-        if hasattr(s, "reconfigure"):
-            s.reconfigure(encoding="utf-8", errors="replace")
+    vietnamese_console()  # truoc khi doc tham so, vi --help va loi tham so cung la tieng Viet
     ap = argparse.ArgumentParser(prog="python -m kho", description="API kho v2 - chỉ thêm, không xoá (chạy sau Caddy mTLS)")
     ap.add_argument("--kho", default=os.environ.get("KHO_DIR", ""), help="thư mục kho (hoặc biến KHO_DIR)")
     ap.add_argument("--host", default=os.environ.get("KHO_HOST", "127.0.0.1"),

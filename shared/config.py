@@ -4,7 +4,7 @@ dinh.
 
   BACKUP_HOST / BACKUP_PORT              dia chi server (mac dinh 0.0.0.0:5000)
   BACKUP_SECRET_KEY                      khoa phien (khong dat thi tu sinh)
-  BACKUP_ADMIN_PASSWORD                  mat khau admin luc khoi tao
+  BACKUP_ADMIN_PASSWORD                  mat khau admin luc khoi tao, khong dat thi dung mat khau mac dinh
   BACKUP_WORK_DIR / BACKUP_STORAGE_DIR / BACKUP_DB
   BACKUP_SERVER_URL / BACKUP_AGENT_TOKEN cho agent; token o day la ma dang ky may, khong phai token tai khoan
 """
@@ -55,7 +55,9 @@ if DB_SYNC not in ("OFF", "NORMAL", "FULL", "EXTRA"):
 SERVER_HOST = _env("BACKUP_HOST", "0.0.0.0")
 SERVER_PORT = int(_env("BACKUP_PORT", "5000"))
 SECRET_KEY = _env("BACKUP_SECRET_KEY")  # khong dat thi server tu sinh va luu
-ADMIN_PASSWORD = _env("BACKUP_ADMIN_PASSWORD")  # chi dung khi CSDL chua co user nao
+# Hai mat khau nay chi dung khi CSDL chua co user nao. Mat khau mac dinh ghi ca trong README de tai ve la dang nhap duoc.
+DEFAULT_ADMIN_PASSWORD = "anhduy7755"
+ADMIN_PASSWORD = _env("BACKUP_ADMIN_PASSWORD", DEFAULT_ADMIN_PASSWORD)
 COOKIE_SECURE = _env("BACKUP_COOKIE_SECURE", "0") == "1"
 # Server dung sau reverse proxy: dia chi cua proxy, de lay dia chi that cua tung may trong X-Forwarded-For. Khong khai thi
 # may nao cung mang dia chi cua proxy, mot may do mat khau la tat ca bi khoa dang nhap.

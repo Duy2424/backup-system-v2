@@ -933,6 +933,8 @@ def restack_toasts(win):
     """Xep lai cac thong bao cua mot cua so, cai moi nhat o duoi cung."""
     main = hasattr(win, "statusBar")
     y = win.height() - (win.statusBar().height() + 16 if main else 64)  # hop thoai: chua hang nut cuoi hop
+    if hasattr(win, "stack"):
+        y -= getattr(win.stack.currentWidget(), "toast_lift", 0)
     for t in reversed([c for c in win.children() if isinstance(c, Toast) and c.isVisible()]):
         t.fit(min(460, win.width() - 24))
         y -= t.height()

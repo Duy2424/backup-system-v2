@@ -25,7 +25,6 @@ from flask import Flask, g, jsonify, request  # noqa: E402
 from werkzeug.routing import IntegerConverter  # noqa: E402
 
 from shared import config, database  # noqa: E402
-from shared.fsacl import restrict_to_owner  # noqa: E402
 from shared.log import setup_logging  # noqa: E402
 from shared.startup import hold_alone, open_port  # noqa: E402
 from server import agenthub, cloud, monitor, netinfo, notify, scheduler  # noqa: E402
@@ -125,18 +124,13 @@ def create_app(start_scheduler=False):
                       enroll_limiter=LoginLimiter(max_fails=10, lock_seconds=300))
     app.extensions["backup_server"] = runtime
 
-    created_pw = database.init_db()
-    if created_pw and config.ADMIN_PASSWORD and created_pw == config.ADMIN_PASSWORD:
-        log.warning("Tạo tài khoản quản trị lần đầu: admin (mật khẩu lấy từ BACKUP_ADMIN_PASSWORD)")
-    elif created_pw:
-        # Mat khau ngau nhien chi ghi ra file chi chu so huu doc duoc va hien o console, khong ghi vao file log
-        pw_file = os.path.join(config.INSTANCE_DIR, "admin_password.txt")
-        os.makedirs(config.INSTANCE_DIR, exist_ok=True)
-        with open(pw_file, "w", encoding="utf-8") as f:
-            f.write(f"admin / {created_pw}\n")
-        restrict_to_owner(pw_file)
-        log.warning("Tạo tài khoản quản trị lần đầu: admin - mật khẩu ở %s (đổi mật khẩu rồi xoá file này)", pw_file)
-        print(f"Mật khẩu admin lần đầu: {created_pw}", file=sys.stderr)
+    if database.init_db():
+        # Khong ghi mat khau vao file log. Mat khau mac dinh thi in ra cua so, ai cai cung can biet de dang nhap
+        default = config.ADMIN_PASSWORD == config.DEFAULT_ADMIN_PASSWORD
+        log.warning("Tạo tài khoản quản trị lần đầu: admin, %s", "mật khẩu mặc định ghi trong README. Đăng nhập xong nên "
+                    "đổi ở Cài đặt > Tài khoản" if default else "mật khẩu lấy từ BACKUP_ADMIN_PASSWORD")
+        if default:
+            print(f"Đăng nhập lần đầu: admin / {config.DEFAULT_ADMIN_PASSWORD}", file=sys.stderr)
 
     # --- loi va header
     @app.errorhandler(ApiError)
