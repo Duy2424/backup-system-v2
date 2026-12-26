@@ -5,6 +5,7 @@ MinIO tu dung). Cloudflare R2 khong co Object Lock qua S3 nen chi dung duoc voi 
   - Chi them: file nao cloud chua co thi day len, khong xoa hay ghi de. Pack, snapshot, key dat ten theo SHA-256 noi
     dung nen cung ten la cung noi dung. File hong trong kho (noi dung khac ten) khong duoc day len, vi da khoa tren
     cloud thi khong thay lai duoc. "Kiem tra" doi chieu du file va kich thuoc.
+  - Moi kho mot thu muc tren bucket. Thu muc dang chua kho khac thi khong day gi vao.
   - Moi file day len kem Object Lock (COMPLIANCE hoac GOVERNANCE, giu N ngay). Ransomware co lay duoc khoa truy cap
     cloud cung khong xoa duoc truoc han.
   - Thu tu day: config, keys, packs roi moi toi snapshots, de snapshot chi xuat hien khi moi pack no can da nam tren
@@ -229,6 +230,11 @@ def _code(e):
         return None
 
 
+def _no_answer(e):
+    """Dut mang hay cloud dang loi (5xx), khac voi bi cloud tu choi."""
+    return not _code(e) or (e.response.get("ResponseMetadata") or {}).get("HTTPStatusCode", 0) >= 500
+
+
 def _k(s, rel):
     return f"{s['prefix']}/{rel}" if s["prefix"] else rel
 
@@ -253,9 +259,14 @@ def _history():
     return database.load_json(database.get_setting("cloud_history")) or []
 
 
-def _last():
-    """Ket qua lan day gan nhat, None neu chua day lan nao."""
-    return database.load_json(database.get_setting("cloud_last"))
+def _last(s):
+    """Ban sao tren cloud dang ra sao: ket qua lan day gan nhat, hoac lan kiem tra sau do neu no khong dat. None neu
+    chua day vao thu muc dang chon."""
+    last = database.load_json(database.get_setting("cloud_last"))
+    if last and "bucket" in last and (last["bucket"], last["prefix"]) != (s["bucket"], s["prefix"]):
+        return None
+    newest = next((h for h in _history() if h["op"] in ("sync", "verify")), last)
+    return newest if newest and newest["status"] != "ok" else last
 
 
 def _record(result):
@@ -269,12 +280,13 @@ def state():
     s = load_settings()
     pub = {k: s[k] for k in DEFAULTS}
     pub["has_secret"] = bool(s.get("secret_sealed"))
-    return {"settings": pub, "configured": configured(s), "status": _status(), "last_sync": _last(),
+    return {"settings": pub, "configured": configured(s), "status": _status(), "last_sync": _last(s),
             "history": _history(), "next_auto": _next_auto(s), "source": _source_desc()}
 
 
 def summary():
-    s, last, st = load_settings(), _last(), _status()
+    s, st = load_settings(), _status()
+    last = _last(s)
     return {"configured": configured(s), "enabled": s["enabled"], "bucket": s["bucket"], "lock_mode": s["lock_mode"],
             "retention_days": s["retention_days"], "running": st["running"], "op": st["op"],
             "last": {k: last.get(k) for k in ("status", "finished_at", "uploaded", "bytes", "errors_count", "message")}
@@ -344,9 +356,42 @@ def _remote_index(cli, s, sub=""):
         kw["ContinuationToken"] = r["NextContinuationToken"]
 
 
+def _repo_id(data):
+    """repo_id ghi trong file config cua kho, None neu config hong."""
+    from core.errors import RepoError
+    from core.repoconfig import parse_config
+    try:
+        return parse_config(data, allow_newer=True)["repo_id"]
+    except RepoError:
+        return None
+
+
+def _same_repo(cli, s, src, remote):
+    """Nem CloudError neu thu muc tren bucket dang chua kho khac voi kho dang dung. Moi kho mot khoa rieng ma config chi co
+    mot, nen kho day sau du moi file van khong dung lai duoc.
+
+    Tra ve "", hoac cau bao chua so duoc khi cloud khong cho doc config (access key chi duoc liet ke va ghi)."""
+    if "config" not in remote:
+        return ""
+    try:
+        theirs = _repo_id(cli.get_object(Bucket=s["bucket"], Key=_k(s, "config"))["Body"].read())
+    except Exception as e:  # noqa: BLE001
+        if _no_answer(e):
+            raise
+        return f". Không đọc được config trên cloud ({_err_text(e)}) nên chưa so được đó có đúng là kho đang dùng không"
+    mine = _repo_id(src.get_config())
+    if not mine:
+        raise CloudError("config của kho đang dùng đã hỏng, hãy chạy Kiểm tra kho")
+    if theirs != mine:
+        what = "đang chứa một kho KHÁC" if theirs else "có file config đã hỏng"
+        raise CloudError(f"thư mục {s['bucket']}/{s['prefix']} trên cloud {what}, đẩy chung vào đó thì kho đang dùng không "
+                         "dựng lại được. Đổi ô Thư mục trên bucket sang tên mới, bấm Lưu cấu hình rồi đẩy lại")
+    return ""
+
+
 def _intact(rel, data):
     """Noi dung co dung voi ten (SHA-256) khong. Rieng config thi phai doc duoc."""
-    return _config_ok(data) if rel == "config" else hashlib.sha256(data).hexdigest() == rel.rsplit("/", 1)[-1]
+    return bool(_repo_id(data)) if rel == "config" else hashlib.sha256(data).hexdigest() == rel.rsplit("/", 1)[-1]
 
 
 def _put(cli, s, rel, data):
@@ -423,6 +468,9 @@ def _renew_locks(cli, s, rels):
     return renewed, errors
 
 
+_FAILED = {"sync": "Đẩy kho lên cloud: LỖI", "verify": "Kiểm tra cloud: LỖI", "restore": "Dựng lại kho từ cloud: LỖI"}
+
+
 def _finish(op, t0, by, status, message, extra=None, level=None, notify_title=None):
     res = {"op": op, "status": status, "message": message, "seconds": round(time.monotonic() - t0, 1),
            "finished_at": database.now_iso(), "by": by, **(extra or {})}
@@ -433,7 +481,7 @@ def _finish(op, t0, by, status, message, extra=None, level=None, notify_title=No
     _set(running=False, message=message)
     try:
         from server import notify
-        notify.notify("cloud", notify_title or message, message, level or ("ok" if status == "ok" else "err"), None,
+        notify.notify("cloud", notify_title or _FAILED[op], message, level or ("ok" if status == "ok" else "err"), None,
                       data=res, buttons=status != "ok")
     except Exception:  # noqa: BLE001
         log.exception("Không ghi được sự kiện cloud")
@@ -479,6 +527,7 @@ def sync(secret, by="lịch"):
         _set(message="Đang liệt kê kho và bucket…")
         items = _inventory(src)
         remote = _remote_index(cli, s)
+        unsure = _same_repo(cli, s, src, remote)
         todo = []
         for rel, fetch in items:
             r = remote.get(rel)
@@ -533,26 +582,26 @@ def sync(secret, by="lịch"):
     if errors:
         msg = (f"Đẩy kho lên cloud: {len(errors)} lỗi, đã đẩy {vn_int(uploaded)} file ({vn_bytes(nbytes)}); "
                f"snapshot mới chưa đẩy. Lỗi đầu: {errors[0][:200]}")
-        return _finish("sync", t0, by, "error", msg, extra, notify_title="Đẩy kho lên cloud: CÓ LỖI")
+        return _finish("sync", t0, by, "error", msg + unsure, extra, notify_title="Đẩy kho lên cloud: CÓ LỖI")
     if unlocked:
         msg = (f"Đẩy kho lên cloud: đủ {vn_int(uploaded)} file mới nhưng không gia hạn khoá được cho {vn_int(len(unlocked))} "
                f"file cũ, để hết hạn là xoá được. Lỗi đầu: {unlocked[0][:200]}")
-        return _finish("sync", t0, by, "error", msg, extra, notify_title="Đẩy kho lên cloud: khoá sắp hết hạn")
+        return _finish("sync", t0, by, "error", msg + unsure, extra, notify_title="Đẩy kho lên cloud: khoá sắp hết hạn")
     if undated:
         msg = (f"Đẩy kho lên cloud: đủ {vn_int(uploaded)} file mới nhưng chưa ghi được ngày giờ của bản sao lưu mới, "
                f"lần đẩy sau sẽ ghi bù. Lỗi: {undated[:200]}")
-        return _finish("sync", t0, by, "error", msg, extra, notify_title="Đẩy kho lên cloud: thiếu ngày giờ")
+        return _finish("sync", t0, by, "error", msg + unsure, extra, notify_title="Đẩy kho lên cloud: thiếu ngày giờ")
     msg = (f"Đẩy kho lên cloud: {vn_int(uploaded)} file mới ({vn_bytes(nbytes)}), {vn_int(skipped)} đã có"
            + (f", gia hạn khoá {vn_int(renewed)} file" if renewed else "")
            + f"; {s['bucket']}/{s['prefix']}, {lock}, {vn_secs(time.monotonic() - t0)}")
-    return _finish("sync", t0, by, "ok", msg, extra, notify_title="Đẩy kho lên cloud: OK")
+    return _finish("sync", t0, by, "ok", msg + unsure, extra, notify_title="Đẩy kho lên cloud: OK")
 
 
 def start_sync(secret, by="?"):
     return _start("sync", by, sync, secret)
 
 
-# --- kiem tra: moi file kho da co tren cloud va dung kich thuoc
+# --- kiem tra: dung kho nay, moi file kho da co tren cloud va dung kich thuoc
 def verify(secret, by="?"):
     t0 = time.monotonic()
     s = load_settings()
@@ -561,6 +610,7 @@ def verify(secret, by="?"):
         src = _source()
         items = _inventory(src)
         remote = {rel: r for rel, r in _remote_index(cli, s).items() if KHO_REL.fullmatch(rel)}
+        unsure = _same_repo(cli, s, src, remote)
         _set(total=len(items), message="Đang so sánh kho với cloud…")
         missing, bad = [], []
         for i, (rel, _fetch) in enumerate(items, 1):
@@ -587,7 +637,8 @@ def verify(secret, by="?"):
                 lock_text = f", khoá {mode} tới {until.astimezone().strftime('%d/%m/%Y')}"
             elif not (lock_text or missing or bad):
                 return _finish("verify", t0, by, "error", "Kiểm tra cloud: đủ file nhưng pack cũ nhất đã hết khoá nên xoá "
-                               "được. Bấm Đẩy lên cloud ngay để khoá lại", {"retention_sample": locked, "missing_count": 0},
+                               f"được. Bấm Đẩy lên cloud ngay để khoá lại{unsure}",
+                               {"retention_sample": locked, "missing_count": 0},
                                notify_title="Kiểm tra cloud: HẾT KHOÁ")
     except CloudError as e:
         return _finish("verify", t0, by, "error", f"Kiểm tra cloud LỖI: {e}")
@@ -599,11 +650,11 @@ def verify(secret, by="?"):
     if missing or bad:
         return _finish("verify", t0, by, "error",
                        f"Kiểm tra cloud: thiếu {vn_int(len(missing))} file, {vn_int(len(bad))} file khác kích thước "
-                       f"(kho {vn_int(len(items))}, cloud {vn_int(len(remote))})", extra,
+                       f"(kho {vn_int(len(items))}, cloud {vn_int(len(remote))}){unsure}", extra,
                        notify_title="Kiểm tra cloud: THIẾU DỮ LIỆU")
     return _finish("verify", t0, by, "ok",
-                   f"Kiểm tra cloud: đủ {vn_int(len(items))}/{vn_int(len(items))} file của kho đã nằm trên cloud{lock_text}", extra,
-                   notify_title="Kiểm tra cloud: OK")
+                   f"Kiểm tra cloud: đủ {vn_int(len(items))}/{vn_int(len(items))} file của kho đã nằm trên cloud{lock_text}"
+                   f"{unsure}", extra, notify_title="Kiểm tra cloud: OK")
 
 
 def start_verify(secret, by="?"):
@@ -695,7 +746,7 @@ def create_bucket(secret):
 
 def _no_verdict(e):
     """Dut mang hay cloud dang loi thi chua biet co xoa duoc khong, dung ket luan ve khoa."""
-    if not _code(e) or (e.response.get("ResponseMetadata") or {}).get("HTTPStatusCode", 0) >= 500:
+    if _no_answer(e):
         raise CloudError(f"Cloud không trả lời giữa lúc thử nên chưa kết luận được, hãy thử lại: {_err_text(e)}", 502,
                          "probe_failed") from None
 
@@ -736,6 +787,10 @@ def test_delete(secret):
         survived = still["ContentLength"] == len(body)
     except Exception as e:  # noqa: BLE001
         _no_verdict(e)
+        if _code(e) != "404" and all(a["denied"] for a in attempts):
+            raise CloudError("Cloud không cho xoá, nhưng cũng không cho đọc lại file thử nên chưa kết luận được. "
+                             f"Hãy cấp thêm quyền đọc file cho khoá truy cập rồi thử lại: {_err_text(e)}", 502,
+                             "probe_failed") from None
         survived = False
     ok = bool(attempts) and survived and attempts[0]["denied"]
     if s["lock_mode"] == "COMPLIANCE":
@@ -748,16 +803,6 @@ def test_delete(secret):
 
 
 # --- dung lai kho tu cloud (DR)
-def _config_ok(data):
-    from core.errors import RepoError
-    from core.repoconfig import parse_config
-    try:
-        parse_config(data, allow_newer=True)
-        return True
-    except RepoError:
-        return False
-
-
 def _fetch(cli, s, rel, size, target_dir):
     """Tai mot file kho ve. Tra ve so byte da ghi, None neu da co san, False neu noi dung hong (khong ghi)."""
     dest = os.path.join(target_dir, *rel.split("/"))

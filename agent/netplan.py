@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass, field
 
 from agent import network_advanced, router_win, system_state, winexec
+from shared.startup import vietnamese_console
 from shared.text import file_error, os_reason
 
 NET_COMPONENTS = system_state.NETWORK_COMPONENTS
@@ -244,11 +245,7 @@ def read_state(path):
 
 
 def main(argv=None):
-    for st in (sys.stdout, sys.stderr):
-        try:
-            st.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError):
-            pass
+    vietnamese_console()
     ap = argparse.ArgumentParser(prog="python -m agent.netplan")
     sub = ap.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("export", help="ghi nhận cấu hình máy này ra JSON (chỉ đọc)")

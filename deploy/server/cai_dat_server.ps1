@@ -112,6 +112,5 @@ if (-not (Wait-Until { Invoke-RestMethod -Uri "http://${name}:$Port/api/ping" -T
     throw "Sau $WaitSeconds giay van chua goi duoc http://${name}:$Port - xem ly do trong $RepoDir\work\logs\server.log"
 }
 Write-Host "Server dang chay o http://${name}:$Port. Log: $RepoDir\work\logs\server.log"
-$pw = Join-Path $RepoDir 'instance\admin_password.txt'  # lan dau, server chay len moi tao file nay
-if (Test-Path -LiteralPath $pw) { Write-Host "Mat khau admin lan dau o $pw - dang nhap app quan tri, doi mat khau roi xoa file nay." }
 Write-Host 'App quan tri: desktop\start_console.bat (hoac BackupConsole.exe), nhap dia chi server o man hinh dang nhap.'
+Write-Host 'Cai lan dau: dang nhap admin bang mat khau mac dinh ghi trong README.md, roi doi o Cai dat > Tai khoan.'

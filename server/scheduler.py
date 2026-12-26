@@ -137,6 +137,16 @@ def _mark_run(s, now, nxt):
                      (now.isoformat(timespec="seconds"), nxt.isoformat(timespec="seconds"), s["id"]))
 
 
+def run_now(s):
+    """Nguoi dung bam Chay ngay: tao job nhu luc toi gio, moc hen ke tiep giu nguyen."""
+    jid = database.create_job(s["user_id"], s.get("job_type") or "backup", params=job_params(s),
+                              agent_id=s.get("agent_id"))
+    now = datetime.now().isoformat(timespec="seconds")
+    with database.get_db() as conn:
+        conn.execute("UPDATE schedules SET last_run=? WHERE id=?", (now, s["id"]))
+    return jid
+
+
 def _turn_off(s, reason):
     """Lich khong chay duoc nua: tat di va bao mot lan, dung thu lai moi 30 giay."""
     with database.get_db() as conn:

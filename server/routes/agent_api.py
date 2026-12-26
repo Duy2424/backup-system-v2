@@ -128,7 +128,8 @@ def api_agent_rpc_poll():
         if wait > 0:
             gate.leave()
     _touch_agent(seen_only=True)
-    return jsonify({"call": _call_out(c)})
+    # max_jobs: may dang het cho thi khong hoi viec, nho day ma biet ngay khi duoc chuyen sang da luong
+    return jsonify({"call": _call_out(c), "max_jobs": database.get_agent(aid)["max_jobs"]})
 
 
 @bp.post("/api/agent/rpc/<cid>")
@@ -207,7 +208,7 @@ def _wait_work(uid, aid, me, wait, with_rpc, held):
     hub, wake = rt().hub, rt().wake
     w = wake.subscribe(*keys)
     if with_rpc and wait > 0:  # long-poll dieu khien rieng cua may khong can nua, cho no tra ve ngay
-        hub.job_poll_took_over(aid)
+        hub.end_rpc_poll(aid)
     try:
         with hub.polling(aid) if with_rpc else nullcontext():
             while True:
@@ -321,7 +322,6 @@ def api_job_update(job_id):
         notify.job_finished(j, host=database.agent_label(g.agent), user_id=g.agent_user["id"])
     _touch_agent(current_job=None if status in database.FINISHED else job_id)
     # _pressure() bao agent biet server dong may, de no bao tien do thua hon va khong giu ket noi ranh giua hai lan bao
-    # max_jobs: may dang het cho thi khong hoi viec, nho day ma biet ngay khi duoc chuyen sang da luong
     return jsonify({"ok": True, "cancel": bool(j and j["cancel_requested"]), "max_jobs": g.agent["max_jobs"], **_pressure()})
 
 

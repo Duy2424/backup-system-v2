@@ -76,8 +76,7 @@ def ui_schedule_toggle(sid):
 def ui_schedule_run(sid):
     s = _own_schedule(sid)
     _machine_ok(s)
-    jid = database.create_job(s["user_id"], s.get("job_type") or "backup", scheduler.job_params(s),
-                              agent_id=s.get("agent_id"))
+    jid = scheduler.run_now(s)
     return jsonify({"job": job_out(database.get_job(jid), _agent_names(g.user["id"]))}), 201
 
 

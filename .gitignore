@@ -65,7 +65,7 @@ secret_key.txt
 agent_config.local.txt
 config.local.py
 
-# Khoa phien va mat khau admin lan dau cua server
+# Khoa phien cua server va danh tinh cua agent
 instance/
 
 .pytest_cache/

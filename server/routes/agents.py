@@ -51,6 +51,7 @@ def ui_agent_update(aid):
                           disabled=bool(d["disabled"]) if "disabled" in d else None, max_jobs=slots)
     if slots:
         rt().signal.notify(agent_id=aid)  # viec dang cho duoc giao ngay, khoi doi long-poll quet lai
+        rt().hub.end_rpc_poll(aid)  # may dang het cho chi giu long-poll nay, viec dang chay co the ca phut moi bao mot lan
     return jsonify({"agent": agent_out(database.get_agent(aid), rt().hub, database.running_jobs(a["user_id"]).get(aid))})
 
 

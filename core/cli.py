@@ -16,15 +16,8 @@ from core.chunker import ChunkerParams, KiB
 from core.errors import CoreError, WrongPassword
 from core.repo_local import LocalRepo
 from core.repository import Repository, init_repo
+from shared.startup import vietnamese_console
 from shared.text import file_error, vn_int, vn_mb, vn_num
-
-
-def _console():
-    for s in (sys.stdout, sys.stderr):
-        try:
-            s.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError):
-            pass
 
 
 def _password(args, confirm=False):
@@ -224,7 +217,7 @@ def cmd_prune(args):
 
 
 def main(argv=None):
-    _console()
+    vietnamese_console()
     ap = argparse.ArgumentParser(prog="python -m core", description="Backup v2: chia mẩu + khử trùng lặp + AES-GCM")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--repo", required=True, help="thư mục kho, hoặc https://<IP Tailscale PC>:<cổng> (API kho)")
