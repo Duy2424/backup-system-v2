@@ -41,20 +41,24 @@ def _clamp(v, default, lo, hi):
 
 
 class _Rep:
-    """progress_cb nho so phan tram gan nhat, de dong "đang đợi nối lại" khong lam tien do nhay lui."""
+    """progress_cb nho lan bao gan nhat, de dong "đang đợi nối lại" khong lam tien do nhay lui."""
 
     def __init__(self, cb):
-        self.cb, self.last = cb, 1
+        self.cb, self.last = cb or (lambda p, msg: None), (1, "Đang gửi lên kho")
 
     def __call__(self, p, msg):
-        self.last = p
-        if self.cb:
-            self.cb(p, msg)
+        self.last = p, msg
+        self.cb(p, msg)
 
     def offline(self, waited):
         minutes = int(waited // 60)
-        self(self.last, "Mất kết nối với kho, đợi nối lại rồi chạy tiếp (" + (f"đã đợi {minutes} phút, " if minutes else "")
-             + f"tối đa {OFFLINE_WAIT // 60} phút)…")
+        self.cb(self.last[0], "Mất kết nối với kho, đợi nối lại rồi chạy tiếp ("
+                + (f"đã đợi {minutes} phút, " if minutes else "") + f"tối đa {OFFLINE_WAIT // 60} phút)…")
+
+    def sending(self):
+        """Bi gioi han toc do thi mot pack gui ca phut. Trong luc do van bao deu, vi server tra loi lan bao nao thi moi
+        cho biet nguoi dung co bam Huy hay khong."""
+        self.cb(*self.last)
 
 
 def _progress(cb):
@@ -102,7 +106,8 @@ class V2Engine:
     def _open(self, rep=None, cloud=False):
         """rep: _Rep cua job dang chay, mat ket noi thi doi. Khong co rep la viec duyet file, nguoi dung dang ngoi cho nen
         bao loi som. cloud: mo ban sao cua kho tren cloud, server doc ho va chi cho doc."""
-        c, waits = self.cfg, {"offline_wait": OFFLINE_WAIT, "on_offline": rep.offline} if rep else {}
+        c = self.cfg
+        waits = {"offline_wait": OFFLINE_WAIT, "on_offline": rep.offline, "on_send": rep.sending} if rep else {}
         if not c.V2_PASSWORD_FILE:
             raise RuntimeError("ENGINE=v2 nhưng thiếu V2_PASSWORD_FILE (file mật khẩu kho) trong agent_config.txt")
         with open(c.V2_PASSWORD_FILE, encoding="utf-8-sig") as f:
@@ -201,6 +206,7 @@ class V2Engine:
     def backup(self, paths, components, progress_cb=None, capture_state=None, force=False):
         """Tra ve payload backup_done de gui server."""
         from agent import system_state
+        t0 = time.perf_counter()  # core chi tinh luc ghi vao kho, chua co phan doc cau hinh Windows
         comps = list(components or config.BACKUP_COMPONENTS)
         want = (paths or config.DEFAULT_BACKUP_PATHS) if "files" in comps else []
         sources = [p for p in want if os.path.exists(p)]
@@ -242,7 +248,7 @@ class V2Engine:
             "size": s["bytes_uploaded"], "components": comps, "paths": [p for p in sources if p != state_dir],
             "snapshot_summary": {"total_files": s["files"], "total_size": s["bytes"], "components": comps},
             "missing": missing, "kho_skipped": res["kho_skipped"], "unreadable": res["errors"],
-            "stats": {**s, "skipped": len(res["errors"]),
+            "stats": {**s, "seconds": round(time.perf_counter() - t0, 3), "skipped": len(res["errors"]),
                       "anomaly_alarm": bool((res.get("anomaly") or {}).get("alarm"))},
         }
 

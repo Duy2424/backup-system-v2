@@ -93,7 +93,7 @@ class ServerApi:
         api.s.verify = self.s.verify
         return api
 
-    def _heard(self, answer):
+    def heard(self, answer):
         """Doc phan chung trong moi cau tra loi cua server."""
         n = answer.get("max_jobs")  # server ban cu khong gui
         if isinstance(n, int) and self.main.on_limit:
@@ -146,7 +146,7 @@ class ServerApi:
         self.rejected = False
         r.raise_for_status()
         d = r.json()
-        self._heard(d)
+        self.heard(d)
         if "rpc" in params:
             self.rpc_in_poll = bool(d.get("rpc"))
             self.rpc_known.set()
@@ -188,7 +188,7 @@ class ServerApi:
             if final and r.status_code < 500:
                 self.unsent.pop(job_id, None)
             d = r.json() if r.ok else {}
-            self._heard(d)
+            self.heard(d)
             self.pressure = self.main.pressure = bool(d.get("close"))
             if self.pressure:  # server dong may: khong giu ket noi ranh giua hai lan bao tien do
                 self.s.close()
@@ -552,8 +552,9 @@ def handle_net_capture(api, job):
     rep(80, "Đang lưu profile lên server…", force=True)
     r = api.post(job["id"], "net_profile", {"state": state})
     ads = state.get("adapters") or []
+    more = f" và {len(ads) - 3} card khác" if len(ads) > 3 else ""
     return (f"Đã {'chụp lại' if params.get('profile_id') else 'lưu'} profile '{r.get('name')}': {len(ads)} card mạng"
-            + (f" ({', '.join(a['name'] for a in ads[:3])})" if ads else ""))
+            + (f" ({', '.join(a['name'] for a in ads[:3])}{more})" if ads else ""))
 
 
 def handle_net_apply(api, job):
@@ -855,7 +856,7 @@ def main_loop():
         NetRecovery(api).start()
     slots = JobSlots(lambda job: run_job(api.for_job(), job))
     api.on_limit, api.others = slots.set_limit, lambda: len(slots.held()) > 1
-    startup, backoff = True, config.AGENT_POLL_INTERVAL
+    startup, lost, backoff = True, False, config.AGENT_POLL_INTERVAL
     refused, warned = set(), None
     log.info("Kết nối server %s (%s)", config.SERVER_URL,
              f"chờ việc tối đa {wait:g} giây/lần" if wait else f"hỏi việc mỗi {config.AGENT_POLL_INTERVAL:g} giây")
@@ -865,10 +866,11 @@ def main_loop():
             slots.wait_free()
             api.busy.clear()
         try:
-            job = api.poll(startup=startup, wait=wait, held=slots.held())
-            if startup:
-                log.info("Đã kết nối server - máy #%s", identity.agent_id)
-            startup, backoff = False, config.AGENT_POLL_INTERVAL
+            # Moi chay hay vua mat ket noi thi hoi mot luot ngan, noi duoc la bao ngay chu khong doi het long-poll
+            job = api.poll(startup=startup, wait=min(wait, 1) if startup or lost else wait, held=slots.held())
+            if startup or lost:
+                log.info("%s server - máy #%s", "Đã kết nối" if startup else "Đã nối lại với", identity.agent_id)
+            startup, lost, backoff = False, False, config.AGENT_POLL_INTERVAL
             if job:
                 slots.start(job)
                 continue
@@ -895,7 +897,7 @@ def main_loop():
             continue
         except requests.RequestException as e:
             log.warning("Mất kết nối server: %s", offline_reason(e, config.SERVER_URL))
-            backoff = min(backoff * 2, 60)
+            lost, backoff = True, min(backoff * 2, 60)
         except Exception:  # noqa: BLE001 - tra loi la (proxy tra HTML, JSON hong...) khong duoc lam chet agent
             log.exception("Lỗi không mong đợi khi hỏi việc - thử lại sau %s giây", backoff)
             backoff = min(backoff * 2, 60)

@@ -55,8 +55,10 @@ def run_ps(script, timeout=120):
         return "", 0
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
+        # Khong cho chung cua so voi agent: cua so UTF-8 bi PowerShell doi ve font "Terminal", mat chu Viet co dau
         r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                            "-EncodedCommand", enc], capture_output=True, timeout=timeout)
+                            "-EncodedCommand", enc], capture_output=True, timeout=timeout,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         out = r.stdout.decode("utf-8", errors="replace")
         if r.returncode != 0:
             out += r.stderr.decode("utf-8", errors="replace")

@@ -30,6 +30,7 @@ from agent.winexec import CaptureError, ps_str, read_json, run_ps
 from shared import config
 from shared.fileops import write_json
 from shared.fsacl import is_elevated, restrict_to_owner
+from shared.startup import vietnamese_console
 
 log = logging.getLogger("agent.net")
 
@@ -405,9 +406,7 @@ def _when(snap):
 
 
 def main(argv=None):
-    for s in (sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError):
-            s.reconfigure(encoding="utf-8", errors="replace")
+    vietnamese_console()
     ap = argparse.ArgumentParser(prog="python -m agent.net_recovery")
     ap.add_argument("cmd", choices=("save", "show", "restore"), help="ghi nhận cấu hình đang tốt, xem đã đổi gì, trả lại")
     ap.add_argument("--yes", action="store_true", help="trả lại luôn, không hỏi")
@@ -427,6 +426,9 @@ def _run(a):
         print(f"Đã ghi nhận cấu hình mạng lúc {_when(snap)}: {len(snap['on'])} card đang bật.")
         return 0
     good = load_good()
+    if not good and os.path.exists(good_path()) and not is_elevated():
+        print("Cần chạy bằng quyền Administrator mới đọc được cấu hình đã ghi nhận.")
+        return 1
     if not good:
         print("Máy này chưa ghi nhận cấu hình mạng nào. Lúc hai máy đang nối được với nhau, hãy ghi nhận trước.")
         return 1
