@@ -1,26 +1,58 @@
 """Ghi log ra console va file xoay vong trong work/logs/."""
+import contextlib
 import logging
 import os
+import queue
 import sys
 import threading
 from logging.handlers import RotatingFileHandler
 
+from shared.startup import vietnamese_console
 from shared.text import os_reason
 
 _FMT = "%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
 
 
+class Screen(logging.Handler):
+    """In log ra cua so dong lenh bang mot luong rieng.
+
+    Bam chuot vao cua so PowerShell thi Windows giu moi lenh ghi ra do toi khi bo chon. Ghi thang thi luong dang ghi log dung
+    lai ma van giu khoa cua logging, cac luong khac dung theo, may khac goi toi deu het gio."""
+
+    def __init__(self, stream):
+        super().__init__()
+        self.stream, self.lines = stream, queue.Queue(10_000)
+        threading.Thread(target=self._print, name="log-screen", daemon=True).start()
+
+    def emit(self, record):
+        try:
+            self.lines.put_nowait(self.format(record))
+        except queue.Full:  # cua so bi giu qua lau, dong nay chi con trong file log
+            pass
+        except Exception:  # noqa: BLE001 - dong log viet sai khong duoc lam hong viec dang chay
+            self.handleError(record)
+
+    def _print(self):
+        while True:
+            line = self.lines.get()
+            with contextlib.suppress(OSError, ValueError):  # cua so da dong
+                self.stream.write(line + "\n")
+                self.stream.flush()
+            self.lines.task_done()
+
+    def flush(self):
+        """logging goi luc thoat, de in not may dong cuoi. Cua so dang bi giu thi thoi, khong cho mai."""
+        with self.lines.all_tasks_done:
+            self.lines.all_tasks_done.wait_for(lambda: not self.lines.unfinished_tasks, 2)
+
+
 def setup_logging(name, logs_dir=None, level=logging.INFO):
     """Goi mot lan luc khoi dong server / agent. Tra ve logger goc cua ung dung."""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError):
-            pass
+    vietnamese_console()
     root = logging.getLogger()
     root.setLevel(level)
     if not any(getattr(h, "_backup_system", False) for h in root.handlers):
-        console = logging.StreamHandler(sys.stdout)
+        console = Screen(sys.stdout)
         console.setFormatter(logging.Formatter(_FMT, "%H:%M:%S"))
         console._backup_system = True
         root.addHandler(console)

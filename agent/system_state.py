@@ -274,6 +274,9 @@ def _family(a, fam):
     v = a.get(fam)
     if v is None and fam == "ipv4" and a.get("ip") is not None:  # dinh dang cu ghi IPv4 thang o card
         v = {k: a.get(k) for k in ("ip", "prefix", "gateway", "dns", "dhcp", "subnet_mask")}
+    # Dat IP tay luc card dang rut day thi Windows van ghi DHCP bat, nhin dia chi moi biet
+    if fam == "ipv4" and v and v.get("dhcp") and v.get("manual") and a.get("status") != "Up":
+        v = {**v, "dhcp": False, "still_dhcp": True}
     return v
 
 
@@ -298,7 +301,7 @@ def _own_settings(fam, v):
     gateway = v.get("gateway_manual", None if auto else v.get("gateway")) or None
     # fec0:0:0:ffff::1..3 la dia chi Windows tu dien khi card chua co DNS IPv6
     dns = [d for d in v.get("dns") or [] if not d.lower().startswith("fec0:0:0:ffff::")]
-    return {"auto": auto, "sure": sure, "addr": [] if auto and fam == "ipv4" else addr,
+    return {"auto": auto, "sure": sure, "still_dhcp": "still_dhcp" in v, "addr": [] if auto and fam == "ipv4" else addr,
             "gateway": gateway, "knows_gateway": fam == "ipv4" or not auto or "gateway_manual" in v,
             "dns": dns if v.get("dns_static", not auto) else [], "metric": v.get("metric"), "mtu": v.get("mtu")}
 
@@ -361,7 +364,7 @@ def restore_network_adapter(a, current=None):
         return
     for fam, fn in (("ipv4", _restore_ipv4), ("ipv6", _restore_ipv6)):
         v = _family(a, fam)
-        if not v or not (v.get("ip") or v.get("dhcp")):
+        if not v or not (v.get("ip") or v.get("dhcp") or "manual" in v):  # ban cu khong ghi 'manual' thi khong biet gi de go
             continue
         want = _own_settings(fam, v)
         for x in (*want["addr"], want["gateway"], *want["dns"]):
@@ -375,7 +378,11 @@ def restore_network_adapter(a, current=None):
 
 def _restore_ipv4(name, want, have):
     if want["auto"]:
-        if not have or not have["auto"]:
+        if have and have["still_dhcp"]:  # voi Windows card da la DHCP, "source=dhcp" khong go dia chi dat tay
+            for x in have["addr"]:
+                run_cmd(f'netsh interface ipv4 delete address name="{name}" address={bare_arg(x).partition("/")[0]} gateway=all')
+            log.info("%s IPv4 -> DHCP, gỡ %s", name, have["addr"])
+        elif not have or not have["auto"]:
             run_cmd(f'netsh interface ipv4 set address name="{name}" source=dhcp')
             log.info("%s IPv4 -> DHCP", name)
         return

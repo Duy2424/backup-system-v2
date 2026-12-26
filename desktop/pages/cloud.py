@@ -324,7 +324,8 @@ class CloudPage(Page):
             self.banner.set("ok", f"Bản sao bất biến cập nhật {fmt.fmt_relative(last.get('finished_at'))}",
                             last.get("message") or "", "cloud")
         elif last:
-            self.banner.set("err", "Lần đẩy gần nhất bị lỗi", last.get("message") or "", "cloud")
+            self.banner.set("err", "Lần kiểm tra cloud gần nhất không đạt" if last.get("op") == "verify" else
+                            "Lần đẩy gần nhất bị lỗi", last.get("message") or "", "cloud")
         else:
             self.banner.set("info", "Đã cấu hình - chưa đẩy lần nào", "Bấm Đẩy lên cloud ngay để tạo bản đầu tiên.", "cloud")
         self.versions.setVisible(bool(d.get("configured")))

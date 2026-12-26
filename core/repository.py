@@ -470,12 +470,12 @@ class Repository:
             snap["excludes"] = list(excludes)
         if anomaly_report is not None:
             snap["anomaly"] = {k: v for k, v in anomaly_report.items() if k != "examples"}
+        prog.final("xong")  # cho dung cuoi cung de huy: snapshot da ghi thi ban sao luu nam trong kho roi
         sid, snap_size = self.save_snapshot(snap)
         st["bytes_uploaded"] += snap_size
         log.info("Ghi snapshot %s (%d file, mẩu mới %d/%d, %d pack mới)", sid[:12], st["files"],
                  st["chunks_new"], st["chunks"], st["packs_new"])
         st["seconds"] = round(time.perf_counter() - t0, 3)
-        prog.final("xong")
         return {"snapshot_id": sid, "parent": parent_id, "stats": st, "errors": errors, "anomaly": anomaly_report,
                 "kho_skipped": list(khos.values())}
 

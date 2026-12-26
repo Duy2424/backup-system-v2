@@ -170,13 +170,8 @@ def _columns(conn, table):
     return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def init_db(admin_password=None):
-    """
-    Tao hoac nang cap bang.
-
-    Chua co user nao thi tao 'admin' voi mat khau `admin_password`, khong truyen thi lay config.ADMIN_PASSWORD hoac sinh
-    ngau nhien. Tra ve mat khau vua tao, None neu khong tao.
-    """
+def init_db():
+    """Tao hoac nang cap bang. Chua co user nao thi tao 'admin' voi config.ADMIN_PASSWORD va tra ve True."""
     with get_db() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript("""
@@ -403,14 +398,13 @@ def init_db(admin_password=None):
             conn.execute("ALTER TABLE agents ADD COLUMN max_jobs INTEGER")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
-        created_pw = None
-        if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
-            created_pw = admin_password or config.ADMIN_PASSWORD or secrets.token_urlsafe(9)
+        first = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+        if first:
             conn.execute(
                 "INSERT INTO users (username, password, role, token, encryption_key, created_at) "
                 "VALUES (?, ?, 'admin', ?, ?, ?)",
-                ("admin", hash_password(created_pw), generate_token(), generate_encryption_key(), now_iso()))
-        return created_pw
+                ("admin", hash_password(config.ADMIN_PASSWORD), generate_token(), generate_encryption_key(), now_iso()))
+        return first
 
 
 # --- users

@@ -1,4 +1,5 @@
-"""Viec cac chuong trinh lam luc khoi dong: bao thieu thu vien, mo cong, giu rieng thu muc du lieu cua minh."""
+"""Viec cac chuong trinh lam luc khoi dong: bao thieu thu vien, chinh cua so dong lenh, mo cong, giu rieng thu muc du lieu cua
+minh."""
 import contextlib
 import errno
 import os
@@ -27,6 +28,36 @@ def installed(command):
             import ctypes
             ctypes.windll.user32.MessageBoxW(None, text, "Backup System", 0x10)  # 0x10: bieu tuong loi
         sys.exit(text)
+
+
+def console_font():
+    """Tra ve (kernel32, cua so, CONSOLE_FONT_INFOEX), None neu chuong trinh khong co cua so dong lenh."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Font(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.ULONG), ("nFont", wintypes.DWORD), ("dwFontSize", wintypes._COORD),
+                    ("FontFamily", wintypes.UINT), ("FontWeight", wintypes.UINT), ("FaceName", wintypes.WCHAR * 32)]
+    k = ctypes.WinDLL("kernel32")
+    k.CreateFileW.restype = wintypes.HANDLE
+    window = wintypes.HANDLE(k.CreateFileW("CONOUT$", 0xC0000000, 3, None, 3, 0, None))  # dung ca khi output bi chuyen huong
+    font = Font(cbSize=ctypes.sizeof(Font))
+    return (k, window, font) if k.GetCurrentConsoleFontEx(window, False, ctypes.byref(font)) else None
+
+
+def vietnamese_console():
+    """In ra UTF-8, va cho cua so dong lenh hien duoc chu Viet. PowerShell mac dinh dung Lucida Console, font nay thieu qua
+    nua so chu Viet co dau nen cua so day o vuong; font diem anh cu (Terminal) con mat han chu. Gap hai font do thi doi rieng
+    cua so nay sang Consolas."""
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    found = console_font() if os.name == "nt" else None
+    if found and found[2].FaceName in ("Lucida Console", "Terminal"):
+        k, window, font = found
+        font.FaceName, font.FontFamily, font.nFont, font.dwFontSize.X = "Consolas", 54, 0, 0  # 54: TrueType, do rong co dinh
+        font.dwFontSize.Y = max(font.dwFontSize.Y, 16)
+        k.SetCurrentConsoleFontEx(window, False, font)
 
 
 def open_port(host, port):

@@ -25,8 +25,8 @@ class _LimitedBody:
     """Than request doc tung 64 KiB qua bo gioi han toc do. Co __len__ de requests gui Content-Length that (API kho bat
     buoc) thay vi Transfer-Encoding: chunked."""
 
-    def __init__(self, data, limiter):
-        self.data, self.limiter = data, limiter
+    def __init__(self, data, limiter, on_send):
+        self.data, self.limiter, self.on_send = data, limiter, on_send
 
     def __len__(self):
         return len(self.data)
@@ -34,6 +34,8 @@ class _LimitedBody:
     def __iter__(self):
         for i in range(0, len(self.data), PIECE):
             piece = self.data[i:i + PIECE]
+            if self.on_send:
+                self.on_send()
             if self.limiter:
                 self.limiter.consume(len(piece))
             yield piece
@@ -42,16 +44,17 @@ class _LimitedBody:
 class HttpRepo(Backend):
     def __init__(self, base_url, cert=None, key=None, ca=None, timeout=(10, 120), retries=6,
                  backoff=1.0, limiter=None, sleep=time.sleep, headers=None, verify=None,
-                 offline_wait=0, on_offline=None):
+                 offline_wait=0, on_offline=None, on_send=None):
         """headers: them header xac thuc, vd X-Agent-Id va X-Agent-Key khi di qua proxy kho cua server.
         verify: False hoac duong dan file CA cho HTTPS tu ky. ca= van dung cho mTLS.
         offline_wait: da goi duoc kho roi moi mat ket noi thi doi toi ngan nay giay. Chua goi duoc lan nao thi co the la
         khai sai dia chi, van bao loi sau `retries` lan nhu thuong.
-        on_offline(so giay da doi): goi truoc moi lan thu lai trong luc doi, nem loi thi thoi doi."""
+        on_offline(so giay da doi): goi truoc moi lan thu lai trong luc doi, nem loi thi thoi doi.
+        on_send(): goi truoc moi 64 KiB gui di, nem loi thi bo do lan gui do."""
         self.base = base_url.rstrip("/")
         self.timeout, self.retries, self.backoff = timeout, retries, backoff
         self.limiter, self.sleep = limiter, sleep
-        self.offline_wait, self.on_offline = offline_wait, on_offline
+        self.offline_wait, self.on_offline, self.on_send = offline_wait, on_offline, on_send
         self.reached, self.lost_at = False, None  # da goi duoc kho chua; mat ket noi tu luc nao
         self.s = requests.Session()
         self.s.headers["User-Agent"] = f"backup-system-v2/{FORMAT_VERSION}"
@@ -103,12 +106,15 @@ class HttpRepo(Backend):
         return min(self.backoff * (1 + waited / 4), OFFLINE_RETRY)
 
     def _req(self, method, path, ok=(200,), body=None, json_body=None, headers=None):
-        url, attempt = self.base + path, 0
+        url, attempt, ask = self.base + path, 0, False
         while True:
             offline = True
             try:
-                data = body() if callable(body) else body
-                r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
+                if ask:
+                    r = self.s.request("GET", self.base + "/health", timeout=self.timeout)
+                else:
+                    data = body() if callable(body) else body
+                    r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
             except requests.exceptions.SSLError as e:
                 raise RepoError(f"Lỗi HTTPS với {self.base}: {tls_reason(e, 'Xem lại file CA đã khai.')}") from None
             except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError,
@@ -117,6 +123,9 @@ class HttpRepo(Backend):
             else:
                 last = f"HTTP {r.status_code}"
                 offline = r.status_code in OFFLINE_STATUS and self._code(r) != "no_kho"
+                if ask and not offline:
+                    ask = False
+                    continue
                 if not offline:
                     if self.lost_at is not None:
                         log.info("Đã nối lại với kho sau %.0f giây", time.monotonic() - self.lost_at)
@@ -126,6 +135,8 @@ class HttpRepo(Backend):
                 if r.status_code not in RETRY_STATUS:
                     raise self._error(r)
             if offline and self.reached and self.offline_wait:
+                # Gioi han toc do thi gui lai ca pack mat ca phut moi biet kho chua len, nen hoi mot cau ngan truoc
+                ask = body is not None
                 self.sleep(self._wait_for_link(last))
                 continue
             if attempt == self.retries:
@@ -149,7 +160,7 @@ class HttpRepo(Backend):
         return value
 
     def _put_bytes(self, path, data):
-        r = self._req("PUT", path, ok=(200, 201), body=lambda: _LimitedBody(data, self.limiter),
+        r = self._req("PUT", path, ok=(200, 201), body=lambda: _LimitedBody(data, self.limiter, self.on_send),
                       headers={"Content-Type": "application/octet-stream"})
         self.bytes_sent += len(data)
         try:
