@@ -529,7 +529,7 @@ ngay, không cần server:
 ```powershell
 $env:PYTHONIOENCODING = "utf-8"
 New-Item -ItemType Directory -Force D:\ThuBackup | Out-Null
-Set-Content D:\ThuBackup\mat_khau.txt "mot-mat-khau-dai-cho-kho" -Encoding UTF8
+Set-Content D:\ThuBackup\mat_khau.txt "anhduy7755" -Encoding UTF8
 $PW = "D:\ThuBackup\mat_khau.txt"; $KHO = "D:\ThuBackup\kho"
 .venv\Scripts\python -m core init --repo $KHO --password-file $PW
 .venv\Scripts\python -m core backup --repo $KHO --password-file $PW C:\Users\Public\Documents
@@ -538,6 +538,9 @@ $PW = "D:\ThuBackup\mat_khau.txt"; $KHO = "D:\ThuBackup\kho"
 .venv\Scripts\python -m core restore --repo $KHO --password-file $PW latest --target D:\ThuBackup\khoi_phuc
 .venv\Scripts\python -m core check --repo $KHO --password-file $PW               # giải mã và kiểm từng mẩu
 ```
+
+Mật khẩu kho ở trên cũng là mật khẩu mặc định `anhduy7755`, ai đọc trang này cũng biết. Dùng thật thì thay bằng chuỗi
+riêng trước khi chạy `core init`, vì kho tạo xong không có lệnh đổi mật khẩu.
 
 Muốn chạy đủ bộ trên cùng máy thì mở bốn cửa sổ, mỗi lệnh một cửa sổ, theo thứ tự này:
 
