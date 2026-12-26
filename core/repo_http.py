@@ -106,12 +106,15 @@ class HttpRepo(Backend):
         return min(self.backoff * (1 + waited / 4), OFFLINE_RETRY)
 
     def _req(self, method, path, ok=(200,), body=None, json_body=None, headers=None):
-        url, attempt = self.base + path, 0
+        url, attempt, ask = self.base + path, 0, False
         while True:
             offline = True
             try:
-                data = body() if callable(body) else body
-                r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
+                if ask:
+                    r = self.s.request("GET", self.base + "/health", timeout=self.timeout)
+                else:
+                    data = body() if callable(body) else body
+                    r = self.s.request(method, url, data=data, json=json_body, headers=headers, timeout=self.timeout)
             except requests.exceptions.SSLError as e:
                 raise RepoError(f"Lỗi HTTPS với {self.base}: {tls_reason(e, 'Xem lại file CA đã khai.')}") from None
             except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError,
@@ -120,6 +123,9 @@ class HttpRepo(Backend):
             else:
                 last = f"HTTP {r.status_code}"
                 offline = r.status_code in OFFLINE_STATUS and self._code(r) != "no_kho"
+                if ask and not offline:
+                    ask = False
+                    continue
                 if not offline:
                     if self.lost_at is not None:
                         log.info("Đã nối lại với kho sau %.0f giây", time.monotonic() - self.lost_at)
@@ -129,6 +135,8 @@ class HttpRepo(Backend):
                 if r.status_code not in RETRY_STATUS:
                     raise self._error(r)
             if offline and self.reached and self.offline_wait:
+                # Gioi han toc do thi gui lai ca pack mat ca phut moi biet kho chua len, nen hoi mot cau ngan truoc
+                ask = body is not None
                 self.sleep(self._wait_for_link(last))
                 continue
             if attempt == self.retries:

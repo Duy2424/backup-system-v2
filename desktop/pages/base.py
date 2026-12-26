@@ -57,6 +57,7 @@ class Page(QWidget):
     admin_only = False
     refresh_ms = 0          # tu lam moi khi man hinh dang hien, 0 la khong
     scrollable = False      # True cho trang dang form dai, de cuon duoc
+    toast_lift = 0          # trang co hang nut o cuoi thi thong bao nam cao len chung nay, khong de len nut
 
     def __init__(self, ctx):
         super().__init__()

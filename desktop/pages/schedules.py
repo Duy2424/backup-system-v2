@@ -168,6 +168,7 @@ class SchedulesPage(Page):
     subtitle = "Sao lưu và khôi phục thử định kỳ cho từng máy"
     icon = "calendar"
     refresh_ms = 20000
+    toast_lift = 48
 
     def header_actions(self):
         return (button("Làm mới", "refresh", on_click=self.refresh),

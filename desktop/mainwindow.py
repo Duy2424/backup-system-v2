@@ -250,6 +250,7 @@ class MainWindow(QMainWindow):
         if cur is not None and cur is not page and hasattr(cur, "deactivate"):
             cur.deactivate()
         self.stack.setCurrentWidget(page)
+        restack_toasts(self)
         self.buttons[key].setChecked(True)
         if kw:
             page.open_with(**kw)
